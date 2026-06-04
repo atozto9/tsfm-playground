@@ -92,6 +92,11 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "synth_csv1_2026-04-06__2026-04-12.json" in resp.text
     assert "window_open" in resp.text
     assert "temperature_living" in resp.text
+    assert "contextMode: \"range\"" in resp.text
+    assert "contextEnd: 5" in resp.text
+    assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
+    assert "actual_window" in resp.text
+    assert "forecast_quantile_band" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
 
 
@@ -217,7 +222,7 @@ def test_usecases_lists_demo_scenarios(client):
     assert capabilities["occupancy_classification"]["llm_description"] is False
     assert capabilities["power_tax_forecast"]["requires_forecast"] is True
     assert capabilities["power_tax_forecast"]["llm_description"] is True
-    assert capabilities["temperature_anomaly"]["requires_forecast"] is False
+    assert capabilities["temperature_anomaly"]["requires_forecast"] is True
     assert capabilities["temperature_anomaly"]["llm_description"] is False
 
 
@@ -485,6 +490,120 @@ def test_temperature_usecase_reports_anomaly_event(client):
     assert body["kind"] == "anomaly"
     assert body["status"] in {"warning", "critical"}
     assert body["events"][0]["index"] == 4
+
+
+def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+        "2026-04-12T11:00:00",
+        "2026-04-12T11:10:00",
+        "2026-04-12T11:20:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:5],
+            },
+            {
+                "id": "bed1",
+                "name": "temperature_bed1",
+                "values": [21.4, 21.4, 21.4, 21.4, 21.4],
+                "timestamps": full_timestamps[:5],
+            },
+        ],
+        "horizon": 6,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 11, "bed1": 11},
+        },
+        "model_options": {
+            "temperature_context": {
+                "source": {
+                    "dataset": "synthetic_corpus",
+                    "sample_id": "solo-w1w2-2026-04-12_10-39-00-tempanom",
+                },
+                "scenario_tag": "ventilation",
+                "observed": {
+                    "timestamp": "2026-04-12T10:40:00",
+                    "value": 19.7,
+                    "direction": "drop",
+                    "anomaly_score": 1.0,
+                },
+                "comparison": {"temperature_bed1_at_anchor": 21.4},
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 19.7, 19.7, 20.9, 21.5, 21.5],
+                    "timestamps": full_timestamps[5:],
+                },
+                "events": [
+                    {
+                        "type": "window_open",
+                        "label": "거실 창문 열림",
+                        "timestamp": "2026-04-12T10:30:00",
+                        "relation": "leading",
+                    },
+                    {
+                        "type": "window_closed",
+                        "label": "거실 창문 닫힘",
+                        "timestamp": "2026-04-12T10:55:00",
+                        "relation": "lagging",
+                    },
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["forecast"]["backend"] == "fake"
+    assert body["raw"]["detector"] == "forecast-quantile-band"
+    assert body["status"] == "critical"
+    assert body["label"] == "3 anomaly"
+    assert "q0.01~q0.99 band" in body["text_description"]
+    assert "10:30~11:20 실측" in body["text_description"]
+    assert "거실 창문" in body["text_description"]
+    metric_labels = [metric["label"] for metric in body["metrics"]]
+    assert metric_labels[:2] == ["원인 컨텍스트", "TSFM score"]
+    assert "판정 기준" in metric_labels
+    assert "비교 구간" in metric_labels
+    assert "예측 범위" in metric_labels
+    anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
+    assert [event["index"] for event in anomaly_events] == [5, 6, 7]
+    assert "forecast band q0.01~q0.99" in anomaly_events[0]["description"]
+    context_events = [
+        event for event in body["events"] if event["label"] in {"window_open", "window_closed"}
+    ]
+    assert [event["index"] for event in context_events] == [5, 7]
+    raw = body["raw"]["forecast_anomaly"]
+    assert raw["band"] == {"low_key": "0.01", "high_key": "0.99"}
+    assert raw["coverage"] == {
+        "matched_points": 6,
+        "actual_points": 6,
+        "forecast_points": 6,
+        "low_quantile_points": 6,
+        "high_quantile_points": 6,
+        "length_mismatch": False,
+    }
+    assert raw["actual_window"]["start_index"] == 5
+    assert raw["comparisons"][0]["direction"] == "drop"
+    assert raw["comparisons"][-1]["direction"] == "normal"
 
 
 def test_temperature_usecase_uses_synthetic_context(client):

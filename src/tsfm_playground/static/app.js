@@ -3033,6 +3033,69 @@ async function runUsecaseWithStream(usecaseId, body) {
   }, handleUsecaseStreamEvent);
 }
 
+function selectedTemperatureTargetSeries() {
+  const selected = selectedSeries();
+  return selected.find((series) => /temperature_living/i.test(series.name || ""))
+    || selected.find((series) => /temp|temperature|ambient/i.test(`${series.name || ""} ${series.id || ""}`))
+    || selected[0]
+    || null;
+}
+
+function quantileDetectionConfig(quantiles) {
+  const sorted = (quantiles || [])
+    .map((value) => Number(value))
+    .filter((value) => Number.isFinite(value) && value > 0 && value < 1)
+    .sort((a, b) => a - b);
+  if (sorted.length < 2) return null;
+  return {
+    method: "forecast_quantile_band",
+    low_quantile: sorted[0],
+    high_quantile: sorted[sorted.length - 1],
+    actual_source: "range_holdout",
+  };
+}
+
+function withTemperatureActualWindow(usecaseId, body) {
+  if (usecaseId !== "temperature_anomaly") return body;
+  const context = body.context || {};
+  if (context.mode !== "range" || context.end_index == null) return body;
+  const target = selectedTemperatureTargetSeries();
+  if (!target || !Array.isArray(target.values)) return body;
+  const start = Number(context.end_index);
+  const horizon = Number(body.horizon);
+  if (!Number.isInteger(start) || !Number.isInteger(horizon) || horizon <= 0) return body;
+  const end = Math.min(target.values.length, start + horizon);
+  if (end <= start) return body;
+  const timestamps = target.timestamps && target.timestamps.length === target.values.length
+    ? target.timestamps.slice(start, end)
+    : null;
+  const modelOptions = { ...(body.model_options || {}) };
+  const existingContext = modelOptions.temperature_context
+    && typeof modelOptions.temperature_context === "object"
+    && !Array.isArray(modelOptions.temperature_context)
+    ? modelOptions.temperature_context
+    : {};
+  const temperatureContext = {
+    ...existingContext,
+    actual_window: {
+      series_id: String(target.id),
+      series_name: target.name || "",
+      start_index: start,
+      values: target.values.slice(start, end),
+      ...(timestamps ? { timestamps } : {}),
+    },
+  };
+  const detection = quantileDetectionConfig(body.quantiles);
+  if (detection) temperatureContext.detection = detection;
+  return {
+    ...body,
+    model_options: {
+      ...modelOptions,
+      temperature_context: temperatureContext,
+    },
+  };
+}
+
 async function runSelectedUsecase() {
   const usecase = activeUsecase();
   if (!usecase) {
@@ -3048,7 +3111,10 @@ async function runSelectedUsecase() {
   updateForecastButton();
   renderUsecaseControls();
   try {
-    const body = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
+    const body = withTemperatureActualWindow(
+      usecase.id,
+      forecastUtils.buildForecastRequest(state.series, readForecastOptions()),
+    );
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
     await runUsecaseWithStream(usecase.id, body);
@@ -3223,6 +3289,11 @@ function temperatureDemoDefinitions() {
   ];
 }
 
+function temperatureDemoModelOptions() {
+  const context = JSON.parse(JSON.stringify(SYNTHETIC_TEMPERATURE_DEMO.context));
+  return { temperature_context: context };
+}
+
 function usecaseDemoConfig(usecaseId) {
   if (usecaseId === "occupancy_classification") {
     return {
@@ -3250,9 +3321,11 @@ function usecaseDemoConfig(usecaseId) {
   if (usecaseId === "temperature_anomaly") {
     return {
       horizon: 6,
-      modelOptions: {
-        temperature_context: SYNTHETIC_TEMPERATURE_DEMO.context,
-      },
+      quantiles: [0.01, 0.5, 0.99],
+      contextMode: "range",
+      contextStart: 0,
+      contextEnd: 5,
+      modelOptions: temperatureDemoModelOptions(),
       series: temperatureDemoDefinitions(),
     };
   }
@@ -3278,14 +3351,18 @@ function loadUsecaseDemo() {
   state.editorMode = "text";
   $("horizon-input").value = String(demo.horizon);
   state.horizonTouched = false;
+  if (demo.quantiles) {
+    setQuantilePreset(demo.quantiles);
+    state.quantilesTouched = false;
+  }
   $("model-options-input").value = demo.modelOptions
     ? JSON.stringify(demo.modelOptions, null, 2)
     : "";
   $("target-input").value = "value";
-  $("context-tail-input").value = "";
-  $("context-start-input").value = "";
-  $("context-end-input").value = "";
-  setContextMode("full");
+  $("context-tail-input").value = demo.contextTail == null ? "" : String(demo.contextTail);
+  $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
+  $("context-end-input").value = demo.contextEnd == null ? "" : String(demo.contextEnd);
+  setContextMode(demo.contextMode || "full");
   clearSeriesForm();
   clampRangeContextToSelectedLength();
   setStatus("");
