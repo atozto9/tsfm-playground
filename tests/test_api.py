@@ -92,8 +92,10 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "synth_csv1_2026-04-06__2026-04-12.json" in resp.text
     assert "window_open" in resp.text
     assert "temperature_living" in resp.text
+    assert "2026-04-12T07:00:00" in resp.text
+    assert "2026-04-12T13:00:00" in resp.text
     assert "contextMode: \"range\"" in resp.text
-    assert "contextEnd: 5" in resp.text
+    assert "contextEnd: 21" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
     assert "actual_window" in resp.text
     assert "forecast_quantile_band" in resp.text
