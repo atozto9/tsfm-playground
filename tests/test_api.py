@@ -49,8 +49,8 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
-    assert "forecast_utils.js?v=20260604-cumulative-interval" in resp.text
-    assert "app.js?v=20260604-cumulative-interval" in resp.text
+    assert "forecast_utils.js?v=20260604-temperature-range" in resp.text
+    assert "app.js?v=20260604-temperature-range" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -88,14 +88,15 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
 def test_app_js_embeds_synthetic_temperature_demo(client):
     resp = client.get("/app.js")
     assert resp.status_code == 200
-    assert "solo-w1w2-2026-04-12_10-39-00-tempanom" in resp.text
-    assert "synth_csv1_2026-04-06__2026-04-12.json" in resp.text
+    assert "solo-w1w2-2026-04-19_11-00-00-tempanom" in resp.text
+    assert "synth_csv2_2026-04-13__2026-04-19.json" in resp.text
     assert "window_open" in resp.text
     assert "temperature_living" in resp.text
-    assert "2026-04-12T07:00:00" in resp.text
-    assert "2026-04-12T13:00:00" in resp.text
+    assert "2026-04-15T21:40:00" in resp.text
+    assert "2026-04-19T13:30:00" in resp.text
     assert "contextMode: \"range\"" in resp.text
-    assert "contextEnd: 21" in resp.text
+    assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
+    assert "contextEnd: SYNTHETIC_TEMPERATURE_DEMO.contextLength" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
     assert "actual_window" in resp.text
     assert "forecast_quantile_band" in resp.text

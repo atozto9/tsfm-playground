@@ -928,15 +928,16 @@
       const xSelected = selected.timestamps || selected.values.map(
         (_value, index) => selected.startIndex + index,
       );
+      const showMarkers = selected.values.length <= 120;
       traces.push({
         type: "scatter",
-        mode: "lines+markers",
+        mode: showMarkers ? "lines+markers" : "lines",
         name: `${item.name || seriesKey(item)} context`,
         x: xSelected,
         y: selected.values,
         opacity: 1,
         line: { width: 3 },
-        marker: { size: 4 },
+        marker: { size: showMarkers ? 4 : 0 },
         meta: {
           role: "input-context",
           seriesId: seriesKey(item),
@@ -951,14 +952,6 @@
   function parseDateMillis(value) {
     const millis = Date.parse(value);
     return Number.isFinite(millis) ? millis : null;
-  }
-
-  function isoDateFromMillis(millis) {
-    return new Date(millis).toISOString();
-  }
-
-  function midpoint(left, right) {
-    return left + ((right - left) / 2);
   }
 
   function displayLabelFromTimestamp(value) {
@@ -1058,18 +1051,10 @@
       const timestamps = timestamped.timestamps.slice(0, length);
       const millis = timestamps.map(parseDateMillis);
       if (millis.every((value) => value != null)) {
-        const startGap = start > 0
-          ? millis[start] - millis[start - 1]
-          : millis[Math.min(1, length - 1)] - millis[0];
-        const endGap = end < length
-          ? millis[end] - millis[end - 1]
-          : millis[end - 1] - millis[Math.max(0, end - 2)];
-        const x0Millis = millis[start] - (startGap / 2);
-        const x1Millis = millis[end - 1] + (endGap / 2);
         return {
-          x0: isoDateFromMillis(x0Millis),
-          x1: isoDateFromMillis(x1Millis),
-          xMid: isoDateFromMillis(midpoint(x0Millis, x1Millis)),
+          x0: timestamps[start],
+          x1: timestamps[end - 1],
+          xMid: timestamps[Math.floor((start + end - 1) / 2)],
           axisType: "date",
         };
       }

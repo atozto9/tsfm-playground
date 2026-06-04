@@ -511,6 +511,16 @@ test("buildInputContextTraces overlays the selected context", () => {
   assert.deepEqual(traces[1].y, [2, 3]);
 });
 
+test("buildInputContextTraces hides markers for long selected context", () => {
+  const values = Array.from({ length: 140 }, (_item, index) => index);
+  const traces = utils.buildInputContextTraces(
+    [{ id: "a", name: "A", values, enabled: true }],
+    { mode: "range", startIndex: 0, endIndex: 140 },
+  );
+  assert.equal(traces[1].mode, "lines");
+  assert.equal(traces[1].marker.size, 0);
+});
+
 test("rangeAxisBounds returns numeric bounds for index axes", () => {
   const context = { mode: "range", startIndex: 1, endIndex: 3 };
   const bounds = utils.rangeAxisBounds(
@@ -525,7 +535,7 @@ test("rangeAxisBounds returns numeric bounds for index axes", () => {
   });
 });
 
-test("rangeAxisBounds converts timestamped ranges to date-axis boundaries", () => {
+test("rangeAxisBounds keeps timestamped ranges on the raw date axis", () => {
   const context = { mode: "range", startIndex: 1, endIndex: 3 };
   const bounds = utils.rangeAxisBounds(
     [{
@@ -537,9 +547,9 @@ test("rangeAxisBounds converts timestamped ranges to date-axis boundaries", () =
     context,
   );
   assert.equal(bounds.axisType, "date");
-  assert.equal(bounds.x0, "2026-01-01T12:00:00.000Z");
-  assert.equal(bounds.x1, "2026-01-03T12:00:00.000Z");
-  assert.equal(bounds.xMid, "2026-01-02T12:00:00.000Z");
+  assert.equal(bounds.x0, "2026-01-02");
+  assert.equal(bounds.x1, "2026-01-03");
+  assert.equal(bounds.xMid, "2026-01-02");
 });
 
 test("formatContextRangeDisplay shows dates and selected indexes", () => {

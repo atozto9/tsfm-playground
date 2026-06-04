@@ -532,104 +532,111 @@ const REAL_POWER_DEMO_ROWS = `
 2026-04-23,5.56
 2026-04-24,2.78
 `;
-const SYNTHETIC_TEMPERATURE_DEMO = {
-  sourceLabel: "synthetic_corpus ventilation anomaly",
-  timestamps: [
-    "2026-04-12T07:00:00",
-    "2026-04-12T07:10:00",
-    "2026-04-12T07:20:00",
-    "2026-04-12T07:30:00",
-    "2026-04-12T07:40:00",
-    "2026-04-12T07:50:00",
-    "2026-04-12T08:00:00",
-    "2026-04-12T08:10:00",
-    "2026-04-12T08:20:00",
-    "2026-04-12T08:30:00",
-    "2026-04-12T08:40:00",
-    "2026-04-12T08:50:00",
-    "2026-04-12T09:00:00",
-    "2026-04-12T09:10:00",
-    "2026-04-12T09:20:00",
-    "2026-04-12T09:30:00",
-    "2026-04-12T09:40:00",
-    "2026-04-12T09:50:00",
-    "2026-04-12T10:00:00",
-    "2026-04-12T10:10:00",
-    "2026-04-12T10:20:00",
-    "2026-04-12T10:30:00",
-    "2026-04-12T10:40:00",
-    "2026-04-12T10:50:00",
-    "2026-04-12T11:00:00",
-    "2026-04-12T11:10:00",
-    "2026-04-12T11:20:00",
-    "2026-04-12T11:30:00",
-    "2026-04-12T11:40:00",
-    "2026-04-12T11:50:00",
-    "2026-04-12T12:00:00",
-    "2026-04-12T12:10:00",
-    "2026-04-12T12:20:00",
-    "2026-04-12T12:30:00",
-    "2026-04-12T12:40:00",
-    "2026-04-12T12:50:00",
-    "2026-04-12T13:00:00",
-  ],
-  living: [
-    21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5,
-    21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5,
-    21.5, 19.7, 19.7, 19.7, 20.9, 21.5, 21.5, 21.5, 21.5, 21.5,
-    21.5, 21.5, 21.5, 21.5, 21.5, 21.5, 21.5,
-  ],
-  bed1: [
-    21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4,
-    21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4,
-    21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4,
-    21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4,
-  ],
-  context: {
-    source: {
-      dataset: "synthetic_corpus",
-      chunk: "chunks/synth_csv1_2026-04-06__2026-04-12.json",
-      sample_id: "solo-w1w2-2026-04-12_10-39-00-tempanom",
-      canonical: "data/timeline_2week.jsonl",
-    },
-    scenario_tag: "ventilation",
-    room: "living",
-    observed: {
-      timestamp: "2026-04-12T10:40:00",
-      value: 19.7,
-      direction: "drop",
-      anomaly_score: 1.0,
-    },
-    expected_range: {
-      low: 21.41,
-      median: 21.465,
-      high: 21.57,
-    },
-    comparison: {
-      series: "temperature_bed1",
-      temperature_bed1_at_anchor: 21.4,
-    },
-    events: [
-      {
-        type: "window_open",
-        label: "거실 창문 열림",
-        timestamp: "2026-04-12T10:30:00",
-        relation: "leading",
-        sensor_id: "contact_window_living",
-        description: "환기 시작 이벤트",
-      },
-      {
-        type: "window_closed",
-        label: "거실 창문 닫힘",
-        timestamp: "2026-04-12T10:55:00",
-        relation: "lagging",
-        sensor_id: "contact_window_living",
-        description: "환기 종료 이벤트",
-      },
-    ],
-    audit_note: "Canonical authored reasoning text is not used because its rise/21.68C claim conflicts with the numeric drop anomaly.",
-  },
+const TEMPERATURE_DEMO_CONTEXT_LENGTH = 512;
+const TEMPERATURE_DEMO_HORIZON = 16;
+const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
+const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
+const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
+const TEMPERATURE_DEMO_LIVING_OVERRIDES = {
+  930: 19.7,
+  931: 19.7,
+  932: 20.3,
 };
+
+function timestampTextToUtcMillis(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return Date.parse(value);
+  const [_full, year, month, day, hour, minute, second] = match;
+  return Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second),
+  );
+}
+
+function timestampRange(startTimestamp, length, stepMinutes) {
+  const start = timestampTextToUtcMillis(startTimestamp);
+  const step = stepMinutes * 60 * 1000;
+  return Array.from({ length }, (_item, index) => (
+    new Date(start + (index * step)).toISOString().slice(0, 19)
+  ));
+}
+
+function syntheticLivingTemperature(sourceIndex) {
+  if (Object.prototype.hasOwnProperty.call(TEMPERATURE_DEMO_LIVING_OVERRIDES, sourceIndex)) {
+    return TEMPERATURE_DEMO_LIVING_OVERRIDES[sourceIndex];
+  }
+  return 21.5;
+}
+
+function buildSyntheticTemperatureDemo() {
+  const length = TEMPERATURE_DEMO_CONTEXT_LENGTH + TEMPERATURE_DEMO_HORIZON;
+  return {
+    sourceLabel: "synthetic_corpus ventilation anomaly",
+    contextLength: TEMPERATURE_DEMO_CONTEXT_LENGTH,
+    horizon: TEMPERATURE_DEMO_HORIZON,
+    timestamps: timestampRange(TEMPERATURE_DEMO_START_TIMESTAMP, length, 10),
+    living: Array.from({ length }, (_item, index) => (
+      syntheticLivingTemperature(TEMPERATURE_DEMO_SOURCE_START_INDEX + index)
+    )),
+    bed1: Array.from({ length }, () => 21.4),
+    context: {
+      source: {
+        dataset: "synthetic_corpus",
+        chunk: "chunks/synth_csv2_2026-04-13__2026-04-19.json",
+        sample_id: "solo-w1w2-2026-04-19_11-00-00-tempanom",
+        canonical: "data/timeline_2week.jsonl",
+        source_start_index: TEMPERATURE_DEMO_SOURCE_START_INDEX,
+        source_end_index: TEMPERATURE_DEMO_SOURCE_START_INDEX + length - 1,
+        start_timestamp: TEMPERATURE_DEMO_START_TIMESTAMP,
+        end_timestamp: TEMPERATURE_DEMO_END_TIMESTAMP,
+      },
+      scenario_tag: "ventilation",
+      room: "living",
+      context_points: TEMPERATURE_DEMO_CONTEXT_LENGTH,
+      holdout_points: TEMPERATURE_DEMO_HORIZON,
+      observed: {
+        timestamp: "2026-04-19T11:10:00",
+        value: 19.7,
+        direction: "drop",
+        anomaly_score: 1.0,
+      },
+      expected_range: {
+        low: 21.41,
+        median: 21.465,
+        high: 21.57,
+      },
+      comparison: {
+        series: "temperature_bed1",
+        temperature_bed1_at_anchor: 21.4,
+      },
+      events: [
+        {
+          type: "window_open",
+          label: "거실 창문 열림",
+          timestamp: "2026-04-19T11:00:00",
+          relation: "leading",
+          sensor_id: "contact_window_living",
+          description: "환기 시작 이벤트",
+        },
+        {
+          type: "window_closed",
+          label: "거실 창문 닫힘",
+          timestamp: "2026-04-19T11:20:00",
+          relation: "lagging",
+          sensor_id: "contact_window_living",
+          description: "환기 종료 이벤트",
+        },
+      ],
+      audit_note: "Canonical authored reasoning text is not used because its rise/21.68C claim conflicts with the numeric drop anomaly.",
+    },
+  };
+}
+
+const SYNTHETIC_TEMPERATURE_DEMO = buildSyntheticTemperatureDemo();
 
 function clearRunResults() {
   state.lastResponse = null;
@@ -3363,11 +3370,11 @@ function usecaseDemoConfig(usecaseId) {
   }
   if (usecaseId === "temperature_anomaly") {
     return {
-      horizon: 16,
+      horizon: SYNTHETIC_TEMPERATURE_DEMO.horizon,
       quantiles: [0.01, 0.5, 0.99],
       contextMode: "range",
       contextStart: 0,
-      contextEnd: 21,
+      contextEnd: SYNTHETIC_TEMPERATURE_DEMO.contextLength,
       modelOptions: temperatureDemoModelOptions(),
       series: temperatureDemoDefinitions(),
     };
