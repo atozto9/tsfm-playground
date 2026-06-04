@@ -85,6 +85,16 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'metric.label === "누진 구간"' in resp.text
 
 
+def test_app_js_embeds_synthetic_temperature_demo(client):
+    resp = client.get("/app.js")
+    assert resp.status_code == 200
+    assert "solo-w1w2-2026-04-12_10-39-00-tempanom" in resp.text
+    assert "synth_csv1_2026-04-06__2026-04-12.json" in resp.text
+    assert "window_open" in resp.text
+    assert "temperature_living" in resp.text
+    assert "Canonical authored reasoning text is not used" in resp.text
+
+
 def test_models_reports_active_default(client):
     resp = client.get("/api/models")
     assert resp.status_code == 200
@@ -475,6 +485,191 @@ def test_temperature_usecase_reports_anomaly_event(client):
     assert body["kind"] == "anomaly"
     assert body["status"] in {"warning", "critical"}
     assert body["events"][0]["index"] == 4
+
+
+def test_temperature_usecase_uses_synthetic_context(client):
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.7, 19.7, 20.9],
+                "timestamps": [
+                    "2026-04-12T09:40:00",
+                    "2026-04-12T09:50:00",
+                    "2026-04-12T10:00:00",
+                    "2026-04-12T10:10:00",
+                    "2026-04-12T10:20:00",
+                    "2026-04-12T10:30:00",
+                    "2026-04-12T10:40:00",
+                    "2026-04-12T10:50:00",
+                    "2026-04-12T11:00:00",
+                ],
+            },
+            {
+                "id": "bed1",
+                "name": "temperature_bed1",
+                "values": [21.4] * 9,
+                "timestamps": [
+                    "2026-04-12T09:40:00",
+                    "2026-04-12T09:50:00",
+                    "2026-04-12T10:00:00",
+                    "2026-04-12T10:10:00",
+                    "2026-04-12T10:20:00",
+                    "2026-04-12T10:30:00",
+                    "2026-04-12T10:40:00",
+                    "2026-04-12T10:50:00",
+                    "2026-04-12T11:00:00",
+                ],
+            },
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "temperature_context": {
+                "source": {
+                    "dataset": "synthetic_corpus",
+                    "sample_id": "solo-w1w2-2026-04-12_10-39-00-tempanom",
+                },
+                "observed": {
+                    "timestamp": "2026-04-12T10:40:00",
+                    "value": 19.7,
+                    "anomaly_score": 1.0,
+                },
+                "expected_range": {"low": 21.41, "median": 21.465, "high": 21.57},
+                "comparison": {"temperature_bed1_at_anchor": 21.4},
+                "events": [
+                    {
+                        "type": "window_open",
+                        "label": "거실 창문 열림",
+                        "timestamp": "2026-04-12T10:30:00",
+                        "relation": "leading",
+                    },
+                    {
+                        "type": "window_closed",
+                        "label": "거실 창문 닫힘",
+                        "timestamp": "2026-04-12T10:55:00",
+                        "relation": "lagging",
+                    },
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "critical"
+    assert body["confidence"] == 0.99
+    assert "거실 창문" in body["text_description"]
+    assert "예측 범위 21.4~21.6°C" in body["text_description"]
+    assert "침실 온도는 21.4°C" in body["text_description"]
+    assert body["label"] == "1 anomaly"
+    labels = [event["label"] for event in body["events"]]
+    assert labels == ["window_open", "window_closed", "temperature_outlier"]
+    anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
+    assert len(anomaly_events) == 1
+    assert anomaly_events[0]["index"] == 6
+    assert anomaly_events[0]["value"] == 19.7
+    assert "2026-04-12T10:40:00" in anomaly_events[0]["description"]
+    metric_labels = [metric["label"] for metric in body["metrics"]]
+    assert "관측 온도" in metric_labels
+    assert "예측 범위" in metric_labels
+    event_metric = next(metric for metric in body["metrics"] if metric["label"] == "탐지 이벤트")
+    assert event_metric["value"] == "1"
+    assert body["raw"]["temperature_context"]["source"]["dataset"] == "synthetic_corpus"
+
+
+def test_temperature_context_describes_rise_without_ventilation(client):
+    payload = {
+        "series": [
+            {
+                "id": "probe",
+                "name": "temperature_probe",
+                "values": [21.0, 21.1, 20.9, 23.4, 21.0],
+                "timestamps": [
+                    "2026-04-13T10:00:00",
+                    "2026-04-13T10:10:00",
+                    "2026-04-13T10:20:00",
+                    "2026-04-13T10:30:00",
+                    "2026-04-13T10:40:00",
+                ],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "temperature_context": {
+                "source": {"dataset": "synthetic_corpus", "sample_id": "rise-demo"},
+                "observed": {
+                    "timestamp": "2026-04-13T10:30:00",
+                    "value": 23.4,
+                    "direction": "rise",
+                    "anomaly_score": 0.92,
+                },
+                "expected_range": {"low": 20.9, "median": 21.0, "high": 21.2},
+                "comparison": {"temperature_bed1_at_anchor": 21.0},
+                "events": [
+                    {
+                        "type": "hvac_boost",
+                        "label": "난방 출력 상승",
+                        "timestamp": "2026-04-13T10:25:00",
+                        "relation": "leading",
+                    }
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "critical"
+    assert body["label"] == "1 anomaly"
+    assert "23.4°C까지 올라가" in body["text_description"]
+    assert "환기" not in body["text_description"]
+    assert "외기" not in body["text_description"]
+    anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
+    assert len(anomaly_events) == 1
+    assert anomaly_events[0]["index"] == 3
+    assert "상승 이상온도" in anomaly_events[0]["description"]
+
+
+def test_temperature_context_falls_back_to_observed_value_without_timestamps(client):
+    payload = {
+        "series": [
+            {
+                "id": "temp",
+                "name": "ambient_temperature",
+                "values": [21.0, 21.1, 19.4, 21.0],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "temperature_context": {
+                "observed": {
+                    "timestamp": "2026-04-14T08:30:00",
+                    "value": 19.4,
+                    "direction": "drop",
+                    "anomaly_score": 0.94,
+                },
+                "expected_range": {"low": 20.8, "median": 21.0, "high": 21.2},
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["label"] == "1 anomaly"
+    anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
+    assert len(anomaly_events) == 1
+    assert anomaly_events[0]["index"] == 2
+    assert anomaly_events[0]["value"] == 19.4
 
 
 def test_parse_file_csv(client):

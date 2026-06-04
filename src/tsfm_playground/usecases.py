@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import statistics
+from datetime import datetime
+from typing import Any
 
 from .forecast import build_input_echo
 from .power_usecase import run_power_tax
@@ -200,6 +202,7 @@ def _median_absolute_deviation(values: list[float], median: float) -> float:
 def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
     series = _series_by_tokens(req, ("temp", "temperature", "ambient"))[0]
     values = list(series.values)
+    temperature_context = _temperature_context(req)
     median = statistics.median(values)
     mad = _median_absolute_deviation(values, median)
     scale = 1.4826 * mad
@@ -213,17 +216,34 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
         offset = abs(value - median)
         delta = abs(value - values[index - 1]) if index > 0 else 0.0
         max_score = max(max_score, score)
-        if score < 3.5 and (delta < 6.0 or offset < 3.0):
+        context_outlier = _temperature_context_outlier(
+            series,
+            index,
+            value,
+            temperature_context,
+        )
+        if not context_outlier and score < 3.5 and (delta < 6.0 or offset < 3.0):
             continue
-        severity = "critical" if score >= 5.0 or delta >= 9.0 else "warning"
+        context_score = _nested_float(temperature_context, ("observed", "anomaly_score"))
+        severity = (
+            "critical"
+            if score >= 5.0
+            or delta >= 9.0
+            or (context_outlier and context_score is not None and context_score >= 0.9)
+            else "warning"
+        )
         events.append(
             UsecaseEvent(
                 index=index,
                 label="temperature_outlier",
                 severity=severity,
                 value=value,
-                description=(
-                    f"step {index} 값이 기준 중앙값 {median:.1f}도 대비 크게 벗어났습니다."
+                description=_temperature_anomaly_event_description(
+                    series,
+                    index,
+                    value,
+                    median,
+                    temperature_context,
                 ),
             )
         )
@@ -234,7 +254,14 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
         else ("warning" if events else "ok")
     )
     label = f"{len(events)} anomaly" if events else "normal"
-    if events:
+    context_events = _temperature_context_events(temperature_context, series)
+    if events and temperature_context:
+        description = _temperature_context_description(
+            series,
+            events,
+            temperature_context,
+        )
+    elif events:
         peak = max(events, key=lambda event: abs((event.value or median) - median))
         description = (
             f"{_series_label(series, 'temperature')}에서 {len(events)}개의 이상온도 후보를 "
@@ -247,7 +274,16 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
             "현재 이상온도 후보는 없습니다."
         )
 
-    confidence = min(0.98, max(0.55, max_score / 6.0)) if events else 0.86
+    confidence = _temperature_confidence(max_score, temperature_context) if events else 0.86
+    response_events = [*context_events, *events]
+    metrics = [
+        _metric("중앙 온도", f"{median:.1f}", unit="°C"),
+        _metric("최대 anomaly score", f"{max_score:.2f}", status=status),
+        _metric("탐지 이벤트", str(len(events)), status=status),
+    ]
+    context_metrics = _temperature_context_metrics(temperature_context)
+    if context_metrics:
+        metrics = [*context_metrics, *metrics]
     return UsecaseResponse(
         usecase_id="temperature_anomaly",
         title=USECASE_BY_ID["temperature_anomaly"].title,
@@ -256,17 +292,380 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
         label=label,
         confidence=round(confidence, 4),
         text_description=description,
-        metrics=[
-            _metric("중앙 온도", f"{median:.1f}", unit="°C"),
-            _metric("최대 anomaly score", f"{max_score:.2f}", status=status),
-            _metric("탐지 이벤트", str(len(events)), status=status),
-        ],
-        events=events[:8],
+        metrics=metrics,
+        events=response_events[:8],
         input_echo=_echo(req),
         raw={
             "detector": "demo-robust-zscore-delta",
             "median": median,
             "scale": scale,
             "max_score": max_score,
+            "temperature_context": temperature_context,
         },
     )
+
+
+def _temperature_context(req: UsecaseRequest) -> dict[str, Any]:
+    raw = req.model_options.get("temperature_context")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _temperature_confidence(max_score: float, context: dict[str, Any]) -> float:
+    context_score = _nested_float(context, ("observed", "anomaly_score"))
+    if context_score is not None:
+        return min(0.99, max(0.6, context_score))
+    return min(0.98, max(0.55, max_score / 6.0))
+
+
+def _temperature_anomaly_event_description(
+    series: TimeSeriesIn,
+    index: int,
+    value: float,
+    median: float,
+    context: dict[str, Any],
+) -> str:
+    timestamp = _timestamp_at(series, index)
+    expected = _expected_range(context)
+    prefix = f"{timestamp} " if timestamp else f"step {index} "
+    if expected:
+        low, _mid, high = expected
+        direction = "하락" if value < low else "상승" if value > high else "이탈"
+        return (
+            f"{prefix}관측값 {value:.1f}°C가 예측 범위 {low:.1f}~{high:.1f}°C를 "
+            f"벗어난 {direction} 이상온도입니다."
+        )
+    return f"{prefix}값이 기준 중앙값 {median:.1f}°C 대비 크게 벗어났습니다."
+
+
+def _temperature_context_description(
+    series: TimeSeriesIn,
+    events: list[UsecaseEvent],
+    context: dict[str, Any],
+) -> str:
+    observed = _nested_float(context, ("observed", "value"))
+    expected = _expected_range(context)
+    direction = _temperature_direction(context, observed, expected)
+    peak = _temperature_representative_event(events, direction)
+    observed_time = _nested_str(context, ("observed", "timestamp")) or _timestamp_at(
+        series,
+        peak.index,
+    )
+    event_summary = _primary_context_event_summary(context)
+    source = _nested_str(context, ("source", "sample_id")) or _nested_str(
+        context,
+        ("canonical_sample_id",),
+    )
+    comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
+    pieces = []
+    if source:
+        pieces.append(f"합성 코퍼스 `{source}` 기준")
+    if event_summary:
+        pieces.append(event_summary)
+    if observed is None:
+        observed = peak.value
+    range_text = (
+        f"TSFM 예측 범위 {expected[0]:.1f}~{expected[2]:.1f}°C"
+        if expected
+        else "기준 분포"
+    )
+    verb = {
+        "drop": "내려가",
+        "rise": "올라가",
+    }.get(direction, "관측되어")
+    observed_phrase = (
+        f"{observed:.1f}°C까지 {verb}"
+        if direction in {"drop", "rise"}
+        else f"{observed:.1f}°C로 {verb}"
+    )
+    description = (
+        f"{', '.join(pieces)} {_series_label(series, 'temperature')}가 {observed_time}에 "
+        f"{observed_phrase} {range_text}를 벗어났습니다."
+    )
+    if comparison is not None and _temperature_context_suggests_ventilation(context):
+        description += (
+            f" 비교 채널인 침실 온도는 {comparison:.1f}°C로 안정적이라 거실 창문 환기나 "
+            "외기 유입 원인을 우선 설명으로 제시합니다."
+        )
+    elif comparison is not None:
+        description += (
+            f" 비교 채널 온도는 {comparison:.1f}°C로 안정적이라 해당 공간의 국소 조건이나 "
+            "센서 주변 환경 변화를 우선 확인해야 합니다."
+        )
+    elif _temperature_context_suggests_ventilation(context):
+        description += (
+            " 문열림 컨텍스트와 급격한 온도 하락이 함께 관측되어 환기 원인을 우선 제시합니다."
+        )
+    else:
+        description += (
+            " 컨텍스트 이벤트와 TSFM 예측 범위 이탈을 함께 확인해 원인 후보를 좁혀야 합니다."
+        )
+    return description.strip()
+
+
+def _temperature_context_metrics(context: dict[str, Any]) -> list[UsecaseMetric]:
+    if not context:
+        return []
+    metrics: list[UsecaseMetric] = []
+    observed = _nested_float(context, ("observed", "value"))
+    observed_time = _nested_str(context, ("observed", "timestamp"))
+    if observed is not None:
+        value = f"{observed:.1f}"
+        if observed_time:
+            value = f"{value} @ {_short_time(observed_time)}"
+        metrics.append(_metric("관측 온도", value, unit="°C", status="critical"))
+    expected = _expected_range(context)
+    if expected:
+        low, mid, high = expected
+        metrics.append(
+            _metric("예측 범위", f"{low:.1f}~{high:.1f} / 중앙 {mid:.1f}", unit="°C")
+        )
+    context_event = _primary_context_event(context)
+    if context_event:
+        label = _context_event_label(context_event)
+        timestamp = _short_time(_nested_str(context_event, ("timestamp",)) or "")
+        value = f"{label} {timestamp}".strip()
+        metrics.append(_metric("원인 컨텍스트", value, status="warning"))
+    context_score = _nested_float(context, ("observed", "anomaly_score"))
+    if context_score is not None:
+        metrics.append(_metric("TSFM score", f"{context_score:.2f}", status="critical"))
+    return metrics
+
+
+def _temperature_context_events(
+    context: dict[str, Any],
+    series: TimeSeriesIn,
+) -> list[UsecaseEvent]:
+    raw_events = context.get("events")
+    if not isinstance(raw_events, list):
+        return []
+    events: list[UsecaseEvent] = []
+    for raw in raw_events:
+        if not isinstance(raw, dict):
+            continue
+        timestamp = _nested_str(raw, ("timestamp",))
+        event_type = _nested_str(raw, ("type",)) or "context_event"
+        index = _nearest_timestamp_index(series.timestamps or [], timestamp) if timestamp else 0
+        severity = "warning" if event_type == "window_open" else "info"
+        events.append(
+            UsecaseEvent(
+                index=index,
+                label=event_type,
+                severity=severity,
+                value=None,
+                description=_context_event_description(raw),
+            )
+        )
+    return events
+
+
+def _context_event_description(event: dict[str, Any]) -> str:
+    label = _context_event_label(event)
+    timestamp = _nested_str(event, ("timestamp",))
+    relation = _nested_str(event, ("relation",))
+    detail = _nested_str(event, ("description",))
+    parts = [part for part in [label, _short_time(timestamp or ""), relation, detail] if part]
+    return " · ".join(parts)
+
+
+def _primary_context_event_summary(context: dict[str, Any]) -> str:
+    event = _primary_context_event(context)
+    if not event:
+        return ""
+    label = _context_event_label(event)
+    timestamp = _short_time(_nested_str(event, ("timestamp",)) or "")
+    return f"{timestamp} {label} 이후".strip()
+
+
+def _primary_context_event(context: dict[str, Any]) -> dict[str, Any] | None:
+    raw_events = context.get("events")
+    if not isinstance(raw_events, list):
+        return None
+    for raw in raw_events:
+        if isinstance(raw, dict) and raw.get("type") == "window_open":
+            return raw
+    for raw in raw_events:
+        if isinstance(raw, dict):
+            return raw
+    return None
+
+
+def _context_event_label(event: dict[str, Any]) -> str:
+    label = _nested_str(event, ("label",))
+    if label:
+        return label
+    event_type = _nested_str(event, ("type",)) or "context_event"
+    return {
+        "window_open": "거실 창문 열림",
+        "window_closed": "거실 창문 닫힘",
+    }.get(event_type, event_type)
+
+
+def _expected_range(context: dict[str, Any]) -> tuple[float, float, float] | None:
+    low = _nested_float(context, ("expected_range", "low"))
+    mid = _nested_float(context, ("expected_range", "median"))
+    high = _nested_float(context, ("expected_range", "high"))
+    if low is None or mid is None or high is None:
+        return None
+    return low, mid, high
+
+
+def _temperature_context_outlier(
+    series: TimeSeriesIn,
+    index: int,
+    value: float,
+    context: dict[str, Any],
+) -> bool:
+    expected = _expected_range(context)
+    if not expected:
+        return False
+    anchor_index = _temperature_context_anchor_index(series, context)
+    if anchor_index is None or index != anchor_index:
+        return False
+    low, _mid, high = expected
+    return value < low or value > high
+
+
+def _temperature_context_anchor_index(
+    series: TimeSeriesIn,
+    context: dict[str, Any],
+) -> int | None:
+    observed_value = _nested_float(context, ("observed", "value"))
+    observed_timestamp = _nested_str(context, ("observed", "timestamp"))
+    if observed_timestamp:
+        anchor_index = _nearest_timestamp_index_or_none(
+            series.timestamps or [],
+            observed_timestamp,
+        )
+        if anchor_index is not None:
+            return anchor_index
+    if observed_value is None:
+        return None
+    best_index = 0
+    best_distance: float | None = None
+    for index, value in enumerate(series.values):
+        distance = abs(value - observed_value)
+        if best_distance is None or distance < best_distance:
+            best_index = index
+            best_distance = distance
+    return best_index
+
+
+def _temperature_direction(
+    context: dict[str, Any],
+    observed: float | None,
+    expected: tuple[float, float, float] | None,
+) -> str:
+    raw_direction = _nested_str(context, ("observed", "direction")).lower()
+    if raw_direction in {"drop", "fall", "low", "below"}:
+        return "drop"
+    if raw_direction in {"rise", "spike", "high", "above"}:
+        return "rise"
+    if observed is not None and expected:
+        low, _mid, high = expected
+        if observed < low:
+            return "drop"
+        if observed > high:
+            return "rise"
+    return "outlier"
+
+
+def _temperature_representative_event(
+    events: list[UsecaseEvent],
+    direction: str,
+) -> UsecaseEvent:
+    if direction == "drop":
+        return min(events, key=lambda event: event.value if event.value is not None else math.inf)
+    if direction == "rise":
+        return max(
+            events,
+            key=lambda event: event.value if event.value is not None else -math.inf,
+        )
+    return events[0]
+
+
+def _temperature_context_suggests_ventilation(context: dict[str, Any]) -> bool:
+    scenario = _nested_str(context, ("scenario_tag",)).lower()
+    if scenario in {"ventilation", "window_open", "door_open"}:
+        return True
+    raw_events = context.get("events")
+    if not isinstance(raw_events, list):
+        return False
+    for raw in raw_events:
+        if not isinstance(raw, dict):
+            continue
+        event_type = _nested_str(raw, ("type",)).lower()
+        label = _context_event_label(raw)
+        if event_type in {"window_open", "door_open"} or "창문" in label or "문" in label:
+            return True
+    return False
+
+
+def _timestamp_at(series: TimeSeriesIn, index: int) -> str:
+    if not series.timestamps or index < 0 or index >= len(series.timestamps):
+        return ""
+    return series.timestamps[index]
+
+
+def _short_time(timestamp: str) -> str:
+    if "T" not in timestamp:
+        return timestamp
+    return timestamp.split("T", 1)[1][:5]
+
+
+def _nearest_timestamp_index(timestamps: list[str], target: str | None) -> int:
+    return _nearest_timestamp_index_or_none(timestamps, target) or 0
+
+
+def _nearest_timestamp_index_or_none(
+    timestamps: list[str],
+    target: str | None,
+) -> int | None:
+    if not timestamps or not target:
+        return None
+    parsed_target = _parse_iso_naive(target)
+    if parsed_target is None:
+        for index, timestamp in enumerate(timestamps):
+            if timestamp.startswith(target[:16]):
+                return index
+        return None
+    best_index: int | None = None
+    best_distance: float | None = None
+    for index, timestamp in enumerate(timestamps):
+        parsed = _parse_iso_naive(timestamp)
+        if parsed is None:
+            continue
+        distance = abs((parsed - parsed_target).total_seconds())
+        if best_distance is None or distance < best_distance:
+            best_index = index
+            best_distance = distance
+    return best_index
+
+
+def _parse_iso_naive(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=None)
+
+
+def _nested_float(raw: dict[str, Any], path: tuple[str, ...]) -> float | None:
+    value: Any = raw
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _nested_str(raw: dict[str, Any], path: tuple[str, ...]) -> str:
+    value: Any = raw
+    for key in path:
+        if not isinstance(value, dict):
+            return ""
+        value = value.get(key)
+    return value if isinstance(value, str) else ""
