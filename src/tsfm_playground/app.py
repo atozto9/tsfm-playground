@@ -24,9 +24,13 @@ from .schemas import (
     ParseFileResponse,
     SwitchRequest,
     SwitchResponse,
+    UsecaseRequest,
+    UsecaseResponse,
+    UsecasesResponse,
 )
 from .sessions import Session, SessionManager
 from .ts_parsing import FileParseError, parse_upload
+from .usecases import forecast_request_for_usecase, list_usecases, run_usecase, usecase_exists
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +158,40 @@ def create_app(
         body = body.model_copy(update={"model_id": model_id})
         try:
             return await anyio.to_thread.run_sync(_manager(request).forecast, model_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (BackendLoadError, ImportError, RuntimeError, ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/usecases", response_model=UsecasesResponse)
+    async def usecases() -> UsecasesResponse:
+        return UsecasesResponse(usecases=list_usecases())
+
+    @app.post("/api/usecases/{usecase_id}/run", response_model=UsecaseResponse)
+    async def run_usecase_endpoint(
+        request: Request,
+        usecase_id: str,
+        body: UsecaseRequest,
+    ) -> UsecaseResponse:
+        if not usecase_exists(usecase_id):
+            raise HTTPException(404, f"Unknown usecase_id {usecase_id!r}.")
+        session = _get_session(request)
+        model_id = body.model_id or session.model_id
+        if body.horizon > settings.forecast.max_horizon:
+            raise HTTPException(
+                422,
+                f"horizon must be <= configured max_horizon ({settings.forecast.max_horizon}).",
+            )
+        try:
+            forecast_result = None
+            if usecase_id == "power_tax_forecast":
+                forecast_req = forecast_request_for_usecase(body, model_id)
+                forecast_result = await anyio.to_thread.run_sync(
+                    _manager(request).forecast,
+                    model_id,
+                    forecast_req,
+                )
+            return run_usecase(usecase_id, body, forecast=forecast_result)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         except (BackendLoadError, ImportError, RuntimeError, ValueError, TypeError) as exc:

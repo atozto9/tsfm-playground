@@ -2,9 +2,9 @@
 
 ## Source of truth
 - Status: Draft
-- Last refreshed: 2026-05-18
-- Primary product surfaces: forecasting workbench web UI, FastAPI forecast API, model adapter configuration
-- Evidence reviewed: `tsllm-playground/README.md`, `tsllm-playground/AGENTS.md`, `tsllm-playground/src/tsllm_playground/*`, `tsllm-playground/tests/*`
+- Last refreshed: 2026-06-04
+- Primary product surfaces: usecase demo panel, forecasting workbench web UI, FastAPI forecast/usecase APIs, model adapter configuration
+- Evidence reviewed: `README.md`, `src/tsfm_playground/*`, `src/tsfm_playground/static/*`, `tests/*`
 
 ## Brand
 - Personality: technical, compact, inspection-friendly
@@ -12,9 +12,9 @@
 - Avoid: marketing pages, decorative visuals, prompt-chat metaphors, hidden model downloads
 
 ## Product goals
-- Goals: compare time-series foundation model forecasts through one browser UI; support Chronos-2, TimesFM, and local custom adapters; run a fake backend without model files
+- Goals: compare time-series foundation model forecasts through one browser UI; demonstrate classification/forecasting/anomaly usecases with concise text descriptions; support Chronos-2, TimesFM, and local custom adapters; run a fake backend without model files
 - Non-goals: model training, dataset management, production deployment, automatic benchmark scoring
-- Success signals: user can upload/paste/edit a series, choose a model, select the forecast context, set horizon/quantiles, run forecast, compare range-context forecasts against visible GT holdout, inspect chart and JSON
+- Success signals: user can load a 재실/전력/이상온도 demo scenario, inspect its input series, run the usecase, see a result label/confidence/metrics/events/text description, run forecasts where applicable, compare range-context forecasts against visible GT holdout, inspect chart and JSON
 
 ## Personas and jobs
 - Primary personas: time-series ML researchers, model engineers, applied forecasting experimenters
@@ -22,14 +22,15 @@
 - Key contexts of use: local workstation, GPU server exposed through a browser, no-build static UI
 
 ## Information architecture
-- Primary navigation: single workbench screen
-- Core routes/screens: root workbench, API health/info/models/forecast/parse-file
-- Content hierarchy: model/status header, input series panel with source toolbar/text-or-draw editor drawer/series manager/preview, forecast controls, result chart, raw output
+- Primary navigation: single workbench screen with a usecase scenario band above the existing input/forecast/result panes
+- Core routes/screens: root workbench, API health/info/models/forecast/usecases/parse-file
+- Content hierarchy: model/status header, usecase selector/cards/result description, input series panel with source toolbar/text-or-draw editor drawer/series manager/preview, forecast controls, result chart, raw output
 
 ## Design principles
 - Principle 1: Forecasting is the primary action, so charts and horizon controls replace prompt/generation controls.
 - Principle 2: Backend-specific complexity stays behind adapter/config boundaries until it must be exposed.
-- Tradeoffs: compact controls over guided onboarding; local path flexibility over dependency auto-installation
+- Principle 3: Usecase descriptions are output evidence, not a prompt-chat surface; deterministic calculations produce facts before any LLM provider explains them.
+- Tradeoffs: compact controls over guided onboarding; local path flexibility over dependency auto-installation; demo determinism over live LLM variability until provider wiring is explicit
 
 ## Visual language
 - Color: neutral workbench base with blue action, green success, amber warning, red error
@@ -41,8 +42,8 @@
 
 ## Components
 - Existing components to reuse: tsllm-style theme toggle, model selector, file parser, time-series preview cards, Plotly rendering pattern
-- New/changed components: input source toolbar, text/draw add/edit series drawer, draw whole/focus scope switch, focus overview brush, compact series manager, context preview chart, forecast controls, context mode/range selector, quantile preset selector, historical+forecast+GT chart, raw forecast JSON panel
-- Variants and states: loading, empty input, add drawer open, text editing, whole draw editing, focus draw span editing, series editing, validation error, model switching, forecast success, range-context GT overlay
+- New/changed components: usecase selector/cards/result metrics/events/description, input source toolbar, text/draw add/edit series drawer, draw whole/focus scope switch, focus overview brush, compact series manager, context preview chart, forecast controls, context mode/range selector, quantile preset selector, historical+forecast+GT chart, raw forecast/usecase JSON panel
+- Variants and states: loading, empty input, add drawer open, text editing, whole draw editing, focus draw span editing, series editing, validation error, model switching, forecast success, usecase success, usecase warning/critical, range-context GT overlay
 - Chronos-2 local config opens with a multi-series demo (`retail_demand`, `site_traffic`, `ambient_temperature`) while keeping model loading lazy until forecast.
 - Token/component ownership: static CSS variables in `src/tsfm_playground/static/app.css`
 
@@ -59,16 +60,16 @@
 - Touch/hover differences: controls remain native and touch-sized; draw canvas and focus overview brush support pointer/touch input
 
 ## Interaction states
-- Loading: forecast and switch buttons disable while request is active
+- Loading: forecast/usecase and switch buttons disable while request is active
 - Empty: result panel shows placeholder text and no chart traces
 - Error: status text shows API validation or backend load messages
-- Success: chart and raw JSON refresh together
-- Disabled: model selector and forecast button disable during in-flight work
+- Success: usecase output, chart, and raw JSON refresh together
+- Disabled: model selector, usecase controls, and forecast button disable during in-flight work
 - Offline/slow network, if applicable: API error text is surfaced directly
 
 ## Content voice
 - Tone: concise technical labels
-- Terminology: use `series`, `context`, `horizon`, `quantiles`, `backend`, `adapter`, `forecast`
+- Terminology: use `usecase`, `classification`, `forecasting`, `anomaly`, `series`, `context`, `horizon`, `quantiles`, `backend`, `adapter`, `forecast`
 - Microcopy rules: show constraints in validation messages, avoid explanatory blocks in the workbench
 
 ## Implementation constraints

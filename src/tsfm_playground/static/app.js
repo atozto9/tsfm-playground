@@ -13,8 +13,12 @@ const state = {
   series: [],
   info: null,
   models: [],
+  usecases: [],
+  activeUsecaseId: "",
   lastResponse: null,
+  lastUsecaseResponse: null,
   isForecasting: false,
+  isRunningUsecase: false,
   isSwitching: false,
   isUploading: false,
   themeMode: "system",
@@ -41,6 +45,11 @@ const DRAW_OVERVIEW_WIDTH = 640;
 const DRAW_OVERVIEW_HEIGHT = 96;
 const DRAW_OVERVIEW_HANDLE_WIDTH = 8;
 
+function clearRunResults() {
+  state.lastResponse = null;
+  state.lastUsecaseResponse = null;
+}
+
 function getStorage() {
   try {
     return window.localStorage;
@@ -61,7 +70,7 @@ function getCssVar(name, fallback = "") {
 }
 
 function isBusy() {
-  return state.isForecasting || state.isSwitching || state.isUploading;
+  return state.isForecasting || state.isRunningUsecase || state.isSwitching || state.isUploading;
 }
 
 function seriesColor(index) {
@@ -307,7 +316,7 @@ function updateInputPanelSummary(validation) {
 }
 
 function addSeries(name, values, timestamps = null) {
-  state.lastResponse = null;
+  clearRunResults();
   state.series.push({
     id: state.nextSeriesId++,
     name: name || `series_${state.nextSeriesId - 1}`,
@@ -321,7 +330,7 @@ function addSeries(name, values, timestamps = null) {
 
 function clearSeries() {
   state.series = [];
-  state.lastResponse = null;
+  clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = true;
   setStatus("");
@@ -331,7 +340,7 @@ function clearSeries() {
 
 function removeSeries(id) {
   state.series = state.series.filter((item) => item.id !== id);
-  state.lastResponse = null;
+  clearRunResults();
   if (state.editingSeriesId === id) {
     state.editingSeriesId = null;
     state.isEditorOpen = state.series.length === 0;
@@ -346,7 +355,7 @@ function setSeriesEnabled(id, enabled) {
   const item = state.series.find((series) => series.id === id);
   if (!item) return;
   item.enabled = enabled;
-  state.lastResponse = null;
+  clearRunResults();
   clampRangeContextToSelectedLength();
   render();
 }
@@ -1368,6 +1377,172 @@ function renderCharts() {
   renderResultChart();
 }
 
+function statusClass(status) {
+  if (status === "critical") return "usecase-status-critical";
+  if (status === "warning") return "usecase-status-warning";
+  if (status === "ok") return "usecase-status-ok";
+  return "";
+}
+
+function renderUsecaseCards() {
+  const root = $("usecase-cards");
+  if (!root) return;
+  root.innerHTML = "";
+  if (!state.usecases.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-series";
+    empty.textContent = "No usecases";
+    root.appendChild(empty);
+    return;
+  }
+  state.usecases.forEach((usecase) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "usecase-card";
+    if (usecase.id === state.activeUsecaseId) card.classList.add("active");
+    card.disabled = isBusy();
+    card.addEventListener("click", () => {
+      state.activeUsecaseId = usecase.id;
+      state.lastUsecaseResponse = null;
+      render();
+    });
+
+    const title = document.createElement("div");
+    title.className = "usecase-card-title";
+    const strong = document.createElement("strong");
+    strong.textContent = usecase.title;
+    const chip = document.createElement("span");
+    chip.className = "usecase-chip";
+    chip.textContent = usecase.kind;
+    title.append(strong, chip);
+
+    const summary = document.createElement("p");
+    summary.textContent = usecase.summary;
+    card.append(title, summary);
+    root.appendChild(card);
+  });
+}
+
+function renderMetricItem(metric) {
+  const item = document.createElement("div");
+  item.className = "metric-item";
+  const head = document.createElement("div");
+  head.className = "metric-head";
+  const label = document.createElement("span");
+  label.className = "metric-label";
+  label.textContent = metric.label;
+  const status = document.createElement("span");
+  status.className = `metric-status ${statusClass(metric.status)}`.trim();
+  status.textContent = metric.status;
+  head.append(label, status);
+  const value = document.createElement("div");
+  value.className = "metric-value";
+  value.textContent = metric.unit ? `${metric.value} ${metric.unit}` : metric.value;
+  item.append(head, value);
+  return item;
+}
+
+function renderEventItem(event) {
+  const item = document.createElement("div");
+  item.className = "event-item";
+  const head = document.createElement("div");
+  head.className = "event-head";
+  const label = document.createElement("span");
+  label.className = "event-label";
+  label.textContent = `${event.label} · step ${event.index}`;
+  const severity = document.createElement("span");
+  severity.className = `event-severity ${statusClass(event.severity)}`.trim();
+  severity.textContent = event.severity;
+  head.append(label, severity);
+  const description = document.createElement("div");
+  description.className = "event-description";
+  description.textContent = event.description;
+  item.append(head, description);
+  return item;
+}
+
+function renderUsecaseResult() {
+  const response = state.lastUsecaseResponse;
+  const usecase = activeUsecase();
+  const kind = $("usecase-kind");
+  const confidence = $("usecase-confidence");
+  const label = $("usecase-label");
+  const description = $("usecase-description");
+  const metrics = $("usecase-metrics");
+  const events = $("usecase-events");
+  if (!kind || !confidence || !label || !description || !metrics || !events) return;
+
+  metrics.innerHTML = "";
+  events.innerHTML = "";
+  if (!response) {
+    kind.textContent = usecase ? usecase.kind : "idle";
+    kind.className = "usecase-kind";
+    confidence.textContent = "confidence --";
+    label.textContent = usecase ? usecase.title : "No usecase run yet.";
+    description.textContent = usecase
+      ? usecase.text_description
+      : "Select a scenario and run it.";
+    if (usecase) {
+      usecase.required_series.forEach((name) => {
+        metrics.appendChild(renderMetricItem({
+          label: "required series",
+          value: name,
+          status: "info",
+        }));
+      });
+    }
+    const empty = document.createElement("div");
+    empty.className = "empty-series";
+    empty.textContent = "No events";
+    events.appendChild(empty);
+    return;
+  }
+
+  kind.textContent = response.kind;
+  kind.className = `usecase-kind ${statusClass(response.status)}`.trim();
+  confidence.textContent = `confidence ${(response.confidence * 100).toFixed(1)}%`;
+  label.textContent = response.label;
+  description.textContent = response.text_description;
+  response.metrics.forEach((metric) => metrics.appendChild(renderMetricItem(metric)));
+  if (response.events.length) {
+    response.events.forEach((event) => events.appendChild(renderEventItem(event)));
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "empty-series";
+    empty.textContent = "No events";
+    events.appendChild(empty);
+  }
+}
+
+function renderUsecaseControls() {
+  const select = $("usecase-select");
+  if (!select) return;
+  select.innerHTML = "";
+  if (!state.usecases.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "no usecases";
+    select.appendChild(option);
+    select.disabled = true;
+  } else {
+    state.usecases.forEach((usecase) => {
+      const option = document.createElement("option");
+      option.value = usecase.id;
+      option.textContent = `${usecase.title} (${usecase.kind})`;
+      option.selected = usecase.id === state.activeUsecaseId;
+      select.appendChild(option);
+    });
+    select.disabled = isBusy();
+  }
+  const usecase = activeUsecase();
+  $("usecase-summary").textContent = usecase ? usecase.summary : "No usecase selected";
+  $("load-usecase-demo-btn").disabled = isBusy() || !usecase;
+  const validation = validateForecastForm({ silent: true });
+  $("run-usecase-btn").disabled = isBusy() || !usecase || !validation.ok;
+  renderUsecaseCards();
+  renderUsecaseResult();
+}
+
 function renderModels() {
   const select = $("model-select");
   select.innerHTML = "";
@@ -1443,9 +1618,9 @@ function renderInfo() {
 
 function updateForecastButton() {
   const validation = validateForecastForm({ silent: true });
-  const blocked = state.isForecasting || state.isSwitching || state.isUploading || !validation.ok;
+  const blocked = isBusy() || !validation.ok;
   $("forecast-btn").disabled = blocked;
-  $("copy-json-btn").disabled = !state.lastResponse;
+  $("copy-json-btn").disabled = !currentJsonPayload();
   const selectedCount = selectedSeries().length;
   $("selection-hint").textContent = `${selectedCount} selected${contextSuffix(validation.options)}`;
   $("context-summary").textContent = contextSummary(validation.options);
@@ -1453,14 +1628,21 @@ function updateForecastButton() {
   setValidation(validation.ok ? "ready" : validation.error, validation.ok ? "ok" : "err");
 }
 
+function currentJsonPayload() {
+  return state.lastUsecaseResponse || state.lastResponse;
+}
+
 function renderRawJson() {
   const raw = $("raw-json");
-  if (state.isForecasting) {
-    raw.textContent = "Running forecast...";
+  const payload = currentJsonPayload();
+  if (state.isForecasting || state.isRunningUsecase) {
+    raw.textContent = state.isRunningUsecase ? "Running usecase..." : "Running forecast...";
   } else {
-    raw.textContent = state.lastResponse
-      ? JSON.stringify(state.lastResponse, null, 2)
-      : "No forecast yet.";
+    raw.textContent = payload ? JSON.stringify(payload, null, 2) : "No forecast yet.";
+  }
+  if (state.lastUsecaseResponse) {
+    $("result-meta").textContent = `${state.lastUsecaseResponse.kind} · ${state.lastUsecaseResponse.status}`;
+    return;
   }
   $("result-meta").textContent = state.lastResponse
     ? `${state.lastResponse.backend} · ${state.lastResponse.forecasts.length} forecast(s)`
@@ -1475,6 +1657,7 @@ function gtMetaSuffix(response) {
 
 function render() {
   renderSeriesList();
+  renderUsecaseControls();
   renderModels();
   renderInfo();
   renderRawJson();
@@ -1541,6 +1724,9 @@ function disableBusyControls(disabled) {
     "draw-clear-btn",
     "paste-btn",
     "demo-btn",
+    "load-usecase-demo-btn",
+    "run-usecase-btn",
+    "usecase-select",
     "clear-series-btn",
     "upload-btn",
     "horizon-input",
@@ -1563,6 +1749,15 @@ function disableBusyControls(disabled) {
 async function refreshInfo() {
   state.info = await api("/api/info");
   state.models = (await api("/api/models")).models;
+  render();
+}
+
+async function refreshUsecases() {
+  const body = await api("/api/usecases");
+  state.usecases = body.usecases || [];
+  if (!state.activeUsecaseId && state.usecases.length) {
+    state.activeUsecaseId = state.usecases[0].id;
+  }
   render();
 }
 
@@ -1592,6 +1787,7 @@ async function runForecast() {
   updateForecastButton();
   try {
     const body = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
+    state.lastUsecaseResponse = null;
     state.lastResponse = await api("/api/forecast", {
       method: "POST",
       body: JSON.stringify(body),
@@ -1601,6 +1797,34 @@ async function runForecast() {
     setStatus(err.message, "err");
   } finally {
     state.isForecasting = false;
+    disableBusyControls(false);
+    render();
+  }
+}
+
+async function runSelectedUsecase() {
+  const usecase = activeUsecase();
+  if (!usecase) {
+    setStatus("No usecase selected.", "err");
+    return;
+  }
+  state.isRunningUsecase = true;
+  setStatus("running usecase...");
+  disableBusyControls(true);
+  updateForecastButton();
+  renderUsecaseControls();
+  try {
+    const body = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
+    state.lastUsecaseResponse = await api(`/api/usecases/${usecase.id}/run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    state.lastResponse = state.lastUsecaseResponse.forecast || null;
+    setStatus("usecase done", "ok");
+  } catch (err) {
+    setStatus(err.message, "err");
+  } finally {
+    state.isRunningUsecase = false;
     disableBusyControls(false);
     render();
   }
@@ -1623,7 +1847,7 @@ function addFromText() {
     editing.values = parsed.values;
     state.editingSeriesId = null;
     state.isEditorOpen = false;
-    state.lastResponse = null;
+    clearRunResults();
     clampRangeContextToSelectedLength();
     clearSeriesForm();
     setStatus("series updated", "ok");
@@ -1679,6 +1903,126 @@ function demoDefinitions(mode) {
   }];
 }
 
+function activeUsecase() {
+  return state.usecases.find((item) => item.id === state.activeUsecaseId) || null;
+}
+
+function occupancyDemoDefinitions() {
+  const length = 72;
+  return [
+    {
+      name: "plug_load_kw",
+      values: Array.from({ length }, (_item, index) => {
+        const hour = index % 24;
+        const occupied = hour >= 8 && hour <= 20;
+        const base = occupied ? 2.6 : 0.55;
+        const variation = Math.sin(index / 3) * (occupied ? 0.4 : 0.12);
+        const lateLift = index >= 62 ? 1.0 : 0;
+        return Number((base + variation + lateLift).toFixed(3));
+      }),
+    },
+    {
+      name: "co2_ppm",
+      values: Array.from({ length }, (_item, index) => {
+        const hour = index % 24;
+        const occupied = hour >= 8 && hour <= 20;
+        const base = occupied ? 735 : 455;
+        const drift = Math.max(0, index - 58) * 8;
+        return Number((base + Math.sin(index / 4) * 26 + drift).toFixed(2));
+      }),
+    },
+    {
+      name: "wifi_clients",
+      values: Array.from({ length }, (_item, index) => {
+        const hour = index % 24;
+        const occupied = hour >= 8 && hour <= 20;
+        const lateLift = index >= 62 ? 5 : 0;
+        return Number((occupied ? 14 + Math.sin(index / 5) * 3 + lateLift : 2).toFixed(2));
+      }),
+    },
+  ];
+}
+
+function powerDemoDefinitions() {
+  const length = 24;
+  return [{
+    name: "daily_kwh",
+    values: Array.from({ length }, (_item, index) => {
+      const weekday = Math.sin((2 * Math.PI * index) / 7);
+      const cooling = Math.max(0, index - 12) * 0.22;
+      const event = index >= 17 && index <= 20 ? 2.1 : 0;
+      return Number((8.2 + weekday * 1.4 + cooling + event).toFixed(3));
+    }),
+  }];
+}
+
+function temperatureDemoDefinitions() {
+  const length = 96;
+  return [{
+    name: "ambient_temperature",
+    values: Array.from({ length }, (_item, index) => {
+      const daily = Math.sin((2 * Math.PI * index) / 24) * 1.4;
+      let value = 22 + daily + Math.sin(index / 9) * 0.35;
+      if (index === 68) value = 34.8;
+      if (index === 69) value = 32.6;
+      if (index === 84) value = 13.2;
+      return Number(value.toFixed(3));
+    }),
+  }];
+}
+
+function usecaseDemoConfig(usecaseId) {
+  if (usecaseId === "occupancy_classification") {
+    return {
+      horizon: 6,
+      series: occupancyDemoDefinitions(),
+    };
+  }
+  if (usecaseId === "power_tax_forecast") {
+    return {
+      horizon: 6,
+      series: powerDemoDefinitions(),
+    };
+  }
+  if (usecaseId === "temperature_anomaly") {
+    return {
+      horizon: 6,
+      series: temperatureDemoDefinitions(),
+    };
+  }
+  return {
+    horizon: 6,
+    series: demoDefinitions("wave"),
+  };
+}
+
+function loadUsecaseDemo() {
+  const usecase = activeUsecase();
+  const demo = usecaseDemoConfig(usecase ? usecase.id : "");
+  state.series = demo.series.map((definition) => ({
+    id: state.nextSeriesId++,
+    name: definition.name,
+    values: definition.values,
+    timestamps: null,
+    enabled: true,
+  }));
+  clearRunResults();
+  state.editingSeriesId = null;
+  state.isEditorOpen = false;
+  state.editorMode = "text";
+  $("horizon-input").value = String(demo.horizon);
+  $("model-options-input").value = "";
+  $("target-input").value = "value";
+  $("context-tail-input").value = "";
+  $("context-start-input").value = "";
+  $("context-end-input").value = "";
+  setContextMode("full");
+  clearSeriesForm();
+  clampRangeContextToSelectedLength();
+  setStatus("");
+  render();
+}
+
 function initialDemoMode() {
   return state.info && state.info.defaults && state.info.defaults.initial_demo
     ? state.info.defaults.initial_demo
@@ -1704,7 +2048,7 @@ function loadConfiguredDemo() {
     timestamps: null,
     enabled: true,
   }));
-  state.lastResponse = null;
+  clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = false;
   state.editorMode = "text";
@@ -1925,6 +2269,8 @@ function wireControls() {
   $("cancel-edit-btn").addEventListener("click", cancelSeriesEdit);
   $("paste-btn").addEventListener("click", () => pasteValues());
   $("demo-btn").addEventListener("click", loadConfiguredDemo);
+  $("load-usecase-demo-btn").addEventListener("click", loadUsecaseDemo);
+  $("run-usecase-btn").addEventListener("click", runSelectedUsecase);
   $("clear-series-btn").addEventListener("click", clearSeries);
   $("upload-btn").addEventListener("click", () => $("file-input").click());
   $("file-input").addEventListener("change", async () => {
@@ -1934,12 +2280,19 @@ function wireControls() {
   });
   $("forecast-btn").addEventListener("click", runForecast);
   $("copy-json-btn").addEventListener("click", async () => {
-    if (!state.lastResponse) return;
-    await navigator.clipboard.writeText(JSON.stringify(state.lastResponse, null, 2));
+    const payload = currentJsonPayload();
+    if (!payload) return;
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
     setStatus("copied", "ok");
   });
   $("model-select").addEventListener("change", (event) => {
     if (event.target.value) switchModel(event.target.value);
+  });
+  $("usecase-select").addEventListener("change", (event) => {
+    if (!event.target.value) return;
+    state.activeUsecaseId = event.target.value;
+    state.lastUsecaseResponse = null;
+    render();
   });
   wireContextControls();
   wireDrawControls();
@@ -1962,6 +2315,7 @@ function wireControls() {
 async function init() {
   wireThemeControls();
   wireControls();
+  await refreshUsecases();
   await refreshInfo();
   loadConfiguredDemo();
   render();

@@ -1,0 +1,316 @@
+"""Deterministic demo usecase orchestration for classification/forecast/anomaly flows."""
+
+from __future__ import annotations
+
+import math
+import statistics
+
+from .forecast import build_input_echo
+from .schemas import (
+    ForecastRequest,
+    ForecastResponse,
+    TimeSeriesIn,
+    UsecaseEvent,
+    UsecaseInfo,
+    UsecaseMetric,
+    UsecaseRequest,
+    UsecaseResponse,
+)
+
+USECASES = [
+    UsecaseInfo(
+        id="occupancy_classification",
+        title="재실/비재실 판단",
+        kind="classification",
+        summary="전력, CO2, Wi-Fi activity 신호로 현재 공간 점유 상태를 분류합니다.",
+        required_series=["plug_load", "co2_ppm", "wifi_clients"],
+        text_description=(
+            "classification 모델 슬롯입니다. 데모에서는 최근 구간의 전력/CO2/네트워크 "
+            "활동 수준을 결합해 재실 확률과 근거 설명을 만듭니다."
+        ),
+    ),
+    UsecaseInfo(
+        id="power_tax_forecast",
+        title="전력 사용량 및 누진세 리스크",
+        kind="forecasting",
+        summary="전력 사용량을 예측하고 월 누적 사용량의 누진 구간 진입 가능성을 설명합니다.",
+        required_series=["daily_kwh"],
+        text_description=(
+            "forecasting + text description 슬롯입니다. 예측값과 누진 구간 규칙을 먼저 "
+            "계산한 뒤, LLM이 붙을 위치에 설명 문장을 생성합니다."
+        ),
+    ),
+    UsecaseInfo(
+        id="temperature_anomaly",
+        title="이상온도 탐지",
+        kind="anomaly",
+        summary="온도 시계열에서 급격한 스파이크나 기준 분포 밖의 값을 탐지합니다.",
+        required_series=["ambient_temperature"],
+        text_description=(
+            "anomaly 모델 슬롯입니다. 데모에서는 robust z-score와 변화량을 함께 보고 "
+            "이상 포인트와 간단한 원인 후보 설명을 만듭니다."
+        ),
+    ),
+]
+
+USECASE_BY_ID = {item.id: item for item in USECASES}
+
+
+def list_usecases() -> list[UsecaseInfo]:
+    return list(USECASES)
+
+
+def usecase_exists(usecase_id: str) -> bool:
+    return usecase_id in USECASE_BY_ID
+
+
+def forecast_request_for_usecase(req: UsecaseRequest, model_id: str | None) -> ForecastRequest:
+    return ForecastRequest.model_validate(req.model_dump()).model_copy(
+        update={"model_id": model_id},
+    )
+
+
+def run_usecase(
+    usecase_id: str,
+    req: UsecaseRequest,
+    *,
+    forecast: ForecastResponse | None = None,
+) -> UsecaseResponse:
+    if usecase_id == "occupancy_classification":
+        return _run_occupancy(req)
+    if usecase_id == "power_tax_forecast":
+        if forecast is None:
+            raise ValueError("power_tax_forecast requires a forecast response.")
+        return _run_power_tax(req, forecast)
+    if usecase_id == "temperature_anomaly":
+        return _run_temperature_anomaly(req)
+    raise KeyError(f"Unknown usecase_id {usecase_id!r}.")
+
+
+def _echo(req: UsecaseRequest):
+    forecast_req = ForecastRequest.model_validate(req.model_dump())
+    return build_input_echo(forecast_req)
+
+
+def _series_label(series: TimeSeriesIn, fallback: str) -> str:
+    return series.name or series.id or fallback
+
+
+def _matches(series: TimeSeriesIn, tokens: tuple[str, ...]) -> bool:
+    name = f"{series.name or ''} {series.id or ''}".lower()
+    return any(token in name for token in tokens)
+
+
+def _series_by_tokens(req: UsecaseRequest, tokens: tuple[str, ...]) -> list[TimeSeriesIn]:
+    matches = [series for series in req.series if _matches(series, tokens)]
+    return matches or list(req.series)
+
+
+def _recent_mean(values: list[float], window: int = 3) -> float:
+    sample = values[-min(window, len(values)) :]
+    return statistics.fmean(sample)
+
+
+def _normalized_recent_level(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    low = min(values)
+    high = max(values)
+    if math.isclose(low, high):
+        return 0.5
+    return max(0.0, min(1.0, (_recent_mean(values) - low) / (high - low)))
+
+
+def _metric(
+    label: str,
+    value: str,
+    *,
+    unit: str | None = None,
+    status: str = "info",
+) -> UsecaseMetric:
+    return UsecaseMetric(label=label, value=value, unit=unit, status=status)
+
+
+def _run_occupancy(req: UsecaseRequest) -> UsecaseResponse:
+    power = _series_by_tokens(req, ("power", "load", "kwh", "plug"))
+    co2 = _series_by_tokens(req, ("co2", "carbon"))
+    wifi = _series_by_tokens(req, ("wifi", "client", "network"))
+
+    power_score = _normalized_recent_level(power[0].values) if power else 0.0
+    co2_score = _normalized_recent_level(co2[0].values) if co2 else 0.0
+    wifi_score = _normalized_recent_level(wifi[0].values) if wifi else 0.0
+    score = (power_score * 0.42) + (co2_score * 0.32) + (wifi_score * 0.26)
+    occupied = score >= 0.55
+    confidence = score if occupied else 1.0 - score
+    status = "ok" if occupied else "warning"
+    label = "occupied" if occupied else "unoccupied"
+    description = (
+        "최근 전력 부하, CO2, Wi-Fi activity가 기준 구간 대비 높아 재실 상태로 "
+        "분류했습니다. 운영 데모에서는 이 설명 필드를 LLM 응답으로 교체할 수 있습니다."
+        if occupied
+        else "최근 센서 신호가 기준 구간 대비 낮아 비재실 상태로 분류했습니다. "
+        "운영 데모에서는 이 설명 필드를 LLM 응답으로 교체할 수 있습니다."
+    )
+
+    return UsecaseResponse(
+        usecase_id="occupancy_classification",
+        title=USECASE_BY_ID["occupancy_classification"].title,
+        kind="classification",
+        status=status,
+        label=label,
+        confidence=round(confidence, 4),
+        text_description=description,
+        metrics=[
+            _metric("재실 확률", f"{score * 100:.1f}", unit="%", status=status),
+            _metric("전력 activity", f"{power_score * 100:.1f}", unit="%"),
+            _metric("CO2 activity", f"{co2_score * 100:.1f}", unit="%"),
+            _metric("Wi-Fi activity", f"{wifi_score * 100:.1f}", unit="%"),
+        ],
+        input_echo=_echo(req),
+        raw={
+            "features": {
+                "power_score": power_score,
+                "co2_score": co2_score,
+                "wifi_score": wifi_score,
+            },
+            "classifier": "demo-weighted-activity",
+        },
+    )
+
+
+def _run_power_tax(req: UsecaseRequest, forecast: ForecastResponse) -> UsecaseResponse:
+    series = req.series[0]
+    forecast_series = forecast.forecasts[0]
+    observed_kwh = sum(series.values)
+    forecast_kwh = sum(forecast_series.point)
+    projected_kwh = observed_kwh + forecast_kwh
+
+    if projected_kwh >= 400:
+        tier = "3단계"
+        status = "critical"
+        risk_text = "400kWh 초과 가능성이 있어 고위험 누진 구간으로 표시합니다."
+    elif projected_kwh >= 200:
+        tier = "2단계"
+        status = "warning"
+        risk_text = "200kWh 초과 가능성이 있어 누진 구간 진입 리스크가 있습니다."
+    else:
+        tier = "1단계"
+        status = "ok"
+        risk_text = "현재 예측 범위에서는 낮은 누진 구간을 유지할 가능성이 큽니다."
+
+    description = (
+        f"현재 누적 사용량은 {observed_kwh:.1f}kWh이고, 예측 구간 사용량은 "
+        f"{forecast_kwh:.1f}kWh입니다. 월 누적 추정치는 {projected_kwh:.1f}kWh로 "
+        f"{tier}에 해당합니다. {risk_text}"
+    )
+
+    return UsecaseResponse(
+        usecase_id="power_tax_forecast",
+        title=USECASE_BY_ID["power_tax_forecast"].title,
+        kind="forecasting",
+        status=status,
+        label=tier,
+        confidence=0.82,
+        text_description=description,
+        metrics=[
+            _metric("현재 누적 사용량", f"{observed_kwh:.1f}", unit="kWh"),
+            _metric("예측 구간 사용량", f"{forecast_kwh:.1f}", unit="kWh"),
+            _metric("월 누적 추정치", f"{projected_kwh:.1f}", unit="kWh", status=status),
+            _metric("누진 구간", tier, status=status),
+        ],
+        events=[
+            UsecaseEvent(
+                index=len(series.values) + len(forecast_series.point) - 1,
+                label="projected_tier",
+                severity=status,
+                value=projected_kwh,
+                description=risk_text,
+            )
+        ],
+        input_echo=forecast.input_echo,
+        forecast=forecast,
+        raw={
+            "tariff_policy": "demo-residential-tier-200-400",
+            "observed_kwh": observed_kwh,
+            "forecast_kwh": forecast_kwh,
+            "projected_kwh": projected_kwh,
+        },
+    )
+
+
+def _median_absolute_deviation(values: list[float], median: float) -> float:
+    deviations = [abs(value - median) for value in values]
+    return statistics.median(deviations) if deviations else 0.0
+
+
+def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
+    series = _series_by_tokens(req, ("temp", "temperature", "ambient"))[0]
+    values = list(series.values)
+    median = statistics.median(values)
+    mad = _median_absolute_deviation(values, median)
+    scale = 1.4826 * mad
+    if scale <= 0:
+        scale = statistics.pstdev(values) or 1.0
+
+    events: list[UsecaseEvent] = []
+    max_score = 0.0
+    for index, value in enumerate(values):
+        score = abs(value - median) / scale
+        offset = abs(value - median)
+        delta = abs(value - values[index - 1]) if index > 0 else 0.0
+        max_score = max(max_score, score)
+        if score < 3.5 and (delta < 6.0 or offset < 3.0):
+            continue
+        severity = "critical" if score >= 5.0 or delta >= 9.0 else "warning"
+        events.append(
+            UsecaseEvent(
+                index=index,
+                label="temperature_outlier",
+                severity=severity,
+                value=value,
+                description=(
+                    f"step {index} 값이 기준 중앙값 {median:.1f}도 대비 크게 벗어났습니다."
+                ),
+            )
+        )
+
+    status = "critical" if any(event.severity == "critical" for event in events) else (
+        "warning" if events else "ok"
+    )
+    label = f"{len(events)} anomaly" if events else "normal"
+    if events:
+        peak = max(events, key=lambda event: abs((event.value or median) - median))
+        description = (
+            f"{_series_label(series, 'temperature')}에서 {len(events)}개의 이상온도 후보를 "
+            f"탐지했습니다. 가장 큰 편차는 step {peak.index}의 {peak.value:.1f}도이며, "
+            "설비 이상, 센서 오류, 급격한 외기 유입을 우선 확인하는 설명을 제공합니다."
+        )
+    else:
+        description = (
+            f"{_series_label(series, 'temperature')}는 기준 분포 안에서 움직이고 있으며 "
+            "현재 이상온도 후보는 없습니다."
+        )
+
+    confidence = min(0.98, max(0.55, max_score / 6.0)) if events else 0.86
+    return UsecaseResponse(
+        usecase_id="temperature_anomaly",
+        title=USECASE_BY_ID["temperature_anomaly"].title,
+        kind="anomaly",
+        status=status,
+        label=label,
+        confidence=round(confidence, 4),
+        text_description=description,
+        metrics=[
+            _metric("중앙 온도", f"{median:.1f}", unit="°C"),
+            _metric("최대 anomaly score", f"{max_score:.2f}", status=status),
+            _metric("탐지 이벤트", str(len(events)), status=status),
+        ],
+        events=events[:8],
+        input_echo=_echo(req),
+        raw={
+            "detector": "demo-robust-zscore-delta",
+            "median": median,
+            "scale": scale,
+            "max_score": max_score,
+        },
+    )

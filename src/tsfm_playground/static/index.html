@@ -51,6 +51,35 @@
   </header>
 
   <main class="workbench">
+    <section class="pane usecase-pane">
+      <div class="section-head usecase-head">
+        <div class="title-stack">
+          <h2>Usecase Scenario</h2>
+          <span id="usecase-summary" class="hint">loading usecases...</span>
+        </div>
+        <div class="usecase-actions">
+          <select id="usecase-select" disabled>
+            <option value="">loading usecases...</option>
+          </select>
+          <button type="button" id="load-usecase-demo-btn">Load Data</button>
+          <button type="button" id="run-usecase-btn" class="primary">Run Usecase</button>
+        </div>
+      </div>
+      <div id="usecase-cards" class="usecase-cards"></div>
+      <div class="usecase-output">
+        <div class="usecase-result">
+          <div class="usecase-result-top">
+            <span id="usecase-kind" class="usecase-kind">idle</span>
+            <span id="usecase-confidence" class="hint">confidence --</span>
+          </div>
+          <div id="usecase-label" class="usecase-label">No usecase run yet.</div>
+          <p id="usecase-description" class="usecase-description">Select a scenario and run it.</p>
+        </div>
+        <div id="usecase-metrics" class="usecase-metrics"></div>
+        <div id="usecase-events" class="usecase-events"></div>
+      </div>
+    </section>
+
     <section class="pane input-pane">
       <div class="section-head input-head">
         <div class="title-stack">

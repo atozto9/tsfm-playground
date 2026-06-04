@@ -121,6 +121,18 @@ Forecast UI는 입력 시계열 전체(`Full`), 마지막 N개(`Last N`), 또는
 
 `Range` context가 원본 시계열의 중간까지만 사용되면, 결과 차트는 forecast horizon과 겹치는 이후 실제값을 `GT` trace로 함께 표시한다. 이 trace는 모델 요청에는 포함되지 않은 holdout 구간이며, raw JSON 응답은 backend 결과 그대로 유지된다.
 
+## Usecase 데모
+
+상단 `Usecase Scenario` 패널은 데모용으로 세 가지 시나리오를 제공한다.
+
+- `재실/비재실 판단`: 전력, CO2, Wi-Fi activity를 이용한 classification
+- `전력 사용량 및 누진세 리스크`: 기존 forecast backend 결과와 누진 구간 설명을 결합한 forecasting
+- `이상온도 탐지`: 온도 시계열의 robust anomaly detection
+
+각 시나리오는 `Load Data`로 demo series를 주입하고 `Run Usecase`로 실행한다.
+결과는 label, confidence, metrics, events, text description, raw JSON으로 표시된다.
+현재 text description은 deterministic demo 설명이며, LLM provider를 붙일 때 같은 응답 필드를 교체하면 된다.
+
 ## Input Series 패널
 
 입력 패널은 source toolbar, add/edit drawer, series manager, preview chart로 나뉜다. `New`는 수동 입력 drawer를 열고, `Paste`/`Upload`/`Wave`는 시리즈를 바로 추가한다.
@@ -137,6 +149,8 @@ Forecast UI는 입력 시계열 전체(`Full`), 마지막 N개(`Last N`), 또는
 | `POST` | `/api/switch` | 현재 session의 모델 선택 |
 | `POST` | `/api/parse-file` | 업로드 파일을 시계열 후보로 파싱 |
 | `POST` | `/api/forecast` | 예측 실행 |
+| `GET` | `/api/usecases` | 데모 유스케이스 목록 |
+| `POST` | `/api/usecases/{usecase_id}/run` | 데모 유스케이스 실행 |
 
 ## 테스트
 

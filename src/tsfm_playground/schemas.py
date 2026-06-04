@@ -164,6 +164,53 @@ class ForecastResponse(BaseModel):
     raw: dict[str, Any] | None = None
 
 
+class UsecaseInfo(BaseModel):
+    id: str
+    title: str
+    kind: Literal["classification", "forecasting", "anomaly"]
+    summary: str
+    required_series: list[str] = Field(default_factory=list)
+    text_description: str
+
+
+class UsecasesResponse(BaseModel):
+    usecases: list[UsecaseInfo]
+
+
+class UsecaseRequest(ForecastRequest):
+    """Usecase runs share the forecast request shape for UI/API reuse."""
+
+
+class UsecaseMetric(BaseModel):
+    label: str
+    value: str
+    unit: str | None = None
+    status: Literal["info", "ok", "warning", "critical"] = "info"
+
+
+class UsecaseEvent(BaseModel):
+    index: int
+    label: str
+    severity: Literal["info", "ok", "warning", "critical"] = "info"
+    value: float | None = None
+    description: str
+
+
+class UsecaseResponse(BaseModel):
+    usecase_id: str
+    title: str
+    kind: Literal["classification", "forecasting", "anomaly"]
+    status: Literal["ok", "warning", "critical"]
+    label: str
+    confidence: float = Field(ge=0, le=1)
+    text_description: str
+    metrics: list[UsecaseMetric] = Field(default_factory=list)
+    events: list[UsecaseEvent] = Field(default_factory=list)
+    input_echo: list[TimeSeriesEcho] = Field(default_factory=list)
+    forecast: ForecastResponse | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
 class BackendCapabilities(BaseModel):
     multivariate: bool = False
     covariates: bool = False

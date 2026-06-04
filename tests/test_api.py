@@ -38,6 +38,10 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="context-start-input"' in resp.text
     assert 'id="context-end-input"' in resp.text
     assert 'id="context-summary"' in resp.text
+    assert 'id="usecase-select"' in resp.text
+    assert 'id="load-usecase-demo-btn"' in resp.text
+    assert 'id="run-usecase-btn"' in resp.text
+    assert 'id="usecase-description"' in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
     assert "forecast_utils.js" in resp.text
 
@@ -160,6 +164,82 @@ def test_forecast_respects_max_horizon(client):
     resp = client.post("/api/forecast", json=payload)
     assert resp.status_code == 422
     assert "max_horizon" in resp.text
+
+
+def test_usecases_lists_demo_scenarios(client):
+    resp = client.get("/api/usecases")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [item["id"] for item in body["usecases"]] == [
+        "occupancy_classification",
+        "power_tax_forecast",
+        "temperature_anomaly",
+    ]
+    assert [item["kind"] for item in body["usecases"]] == [
+        "classification",
+        "forecasting",
+        "anomaly",
+    ]
+
+
+def test_occupancy_usecase_returns_classification_description(client):
+    payload = {
+        "series": [
+            {"id": "load", "name": "plug_load_kw", "values": [0.5, 0.6, 2.2, 3.0, 3.4]},
+            {"id": "co2", "name": "co2_ppm", "values": [440, 460, 620, 760, 810]},
+            {"id": "wifi", "name": "wifi_clients", "values": [1, 2, 9, 13, 16]},
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+    }
+    resp = client.post("/api/usecases/occupancy_classification/run", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "classification"
+    assert body["label"] == "occupied"
+    assert "설명" in body["text_description"] or "분류" in body["text_description"]
+    assert body["forecast"] is None
+
+
+def test_power_tax_usecase_runs_forecast_and_description(client):
+    payload = {
+        "series": [
+            {
+                "id": "power",
+                "name": "daily_kwh",
+                "values": [8.0, 9.0, 10.0, 11.0, 12.0],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+    }
+    resp = client.post("/api/usecases/power_tax_forecast/run", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "forecasting"
+    assert body["forecast"]["backend"] == "fake"
+    assert len(body["forecast"]["forecasts"][0]["point"]) == 2
+    assert any(metric["label"] == "월 누적 추정치" for metric in body["metrics"])
+
+
+def test_temperature_usecase_reports_anomaly_event(client):
+    payload = {
+        "series": [
+            {
+                "id": "temp",
+                "name": "ambient_temperature",
+                "values": [22.0, 22.2, 21.9, 22.1, 35.0, 22.0, 21.8],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+    }
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "anomaly"
+    assert body["status"] in {"warning", "critical"}
+    assert body["events"][0]["index"] == 4
 
 
 def test_parse_file_csv(client):

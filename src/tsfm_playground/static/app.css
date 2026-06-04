@@ -257,6 +257,7 @@ textarea {
   display: grid;
   grid-template-columns: minmax(360px, 0.9fr) minmax(420px, 1.1fr);
   grid-template-areas:
+    "usecase usecase"
     "input controls"
     "input result";
   gap: 14px;
@@ -277,6 +278,12 @@ textarea {
 .input-pane {
   grid-area: input;
   align-self: start;
+  display: grid;
+  gap: 12px;
+}
+
+.usecase-pane {
+  grid-area: usecase;
   display: grid;
   gap: 12px;
 }
@@ -304,6 +311,171 @@ textarea {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.usecase-head {
+  align-items: flex-start;
+  margin-bottom: 0;
+}
+
+.usecase-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.usecase-actions select {
+  min-width: 280px;
+  padding: 7px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.usecase-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.usecase-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-alt);
+}
+
+.usecase-card.active {
+  border-color: var(--accent);
+  background: var(--row-hover);
+}
+
+.usecase-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usecase-card-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usecase-chip,
+.usecase-kind,
+.metric-status,
+.event-severity {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--panel-bg);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.usecase-card p,
+.usecase-description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.usecase-output {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.1fr) minmax(220px, 0.8fr) minmax(220px, 0.8fr);
+  gap: 10px;
+}
+
+.usecase-result,
+.metric-item,
+.event-item {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-bg);
+}
+
+.usecase-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.usecase-label {
+  margin-bottom: 6px;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.usecase-metrics,
+.usecase-events {
+  display: grid;
+  gap: 8px;
+}
+
+.metric-item,
+.event-item {
+  display: grid;
+  gap: 4px;
+}
+
+.metric-head,
+.event-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.metric-label,
+.event-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.metric-value {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.event-description {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.usecase-status-ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.usecase-status-warning {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.usecase-status-critical {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 45%, var(--border));
 }
 
 button {
@@ -792,9 +964,15 @@ label textarea {
   .workbench {
     grid-template-columns: 1fr;
     grid-template-areas:
+      "usecase"
       "input"
       "controls"
       "result";
+  }
+
+  .usecase-cards,
+  .usecase-output {
+    grid-template-columns: 1fr;
   }
 
   .grid-2 {
@@ -821,7 +999,8 @@ label textarea {
     grid-template-columns: 1fr;
   }
 
-  .input-toolbar {
+  .input-toolbar,
+  .usecase-actions {
     justify-content: flex-start;
   }
 
