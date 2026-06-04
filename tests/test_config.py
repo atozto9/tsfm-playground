@@ -78,6 +78,7 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.llm.allow_remote_download is True
     assert settings.llm.max_new_tokens == 384
     assert settings.llm.llm_options["task"] == "image-text-to-text"
+    assert "trust_remote_code" not in settings.llm.llm_options
 
 
 def test_default_config_opens_real_power_demo():

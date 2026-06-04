@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 from tsfm_playground.config import LlmSettings
-from tsfm_playground.llm import LlmManager, LlmResult, apply_llm_description
+from tsfm_playground.llm import (
+    LlmLoadError,
+    LlmManager,
+    LlmResult,
+    TransformersTextGenerator,
+    apply_llm_description,
+)
 from tsfm_playground.schemas import UsecaseResponse
 
 
@@ -98,3 +104,41 @@ def test_llm_manager_stream_emits_deltas_and_final_result():
     assert events[-1].status == "generated"
     streamed_text = "".join(event.text or "" for event in events if event.status == "delta")
     assert streamed_text == events[-1].text
+
+
+def test_transformers_llm_rejects_unpinned_remote_trust_code():
+    generator = TransformersTextGenerator()
+
+    try:
+        generator.load(
+            LlmSettings(
+                enabled=True,
+                provider="transformers",
+                model_id="org/custom-model",
+                allow_remote_download=True,
+                llm_options={"trust_remote_code": True},
+            )
+        )
+    except LlmLoadError as exc:
+        assert "commit SHA" in str(exc)
+    else:
+        raise AssertionError("expected unpinned trust_remote_code to be rejected")
+
+
+def test_transformers_llm_rejects_unpinned_remote_trust_code_in_model_kwargs():
+    generator = TransformersTextGenerator()
+
+    try:
+        generator.load(
+            LlmSettings(
+                enabled=True,
+                provider="transformers",
+                model_id="org/custom-model",
+                allow_remote_download=True,
+                llm_options={"model_kwargs": {"trust_remote_code": True}},
+            )
+        )
+    except LlmLoadError as exc:
+        assert "commit SHA" in str(exc)
+    else:
+        raise AssertionError("expected unpinned trust_remote_code to be rejected")

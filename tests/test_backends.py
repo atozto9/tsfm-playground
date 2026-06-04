@@ -111,6 +111,9 @@ class Chronos2Pipeline:
 def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
     calls = {}
 
+    def fail_dataframe_adapter(_req):
+        raise AssertionError("isolated backend must not require pandas in the server process")
+
     def fake_run(cmd, input, text, capture_output, check, timeout):
         calls["cmd"] = cmd
         calls["input"] = json.loads(input)
@@ -138,6 +141,7 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
 
     monkeypatch.setattr(backend_module.shutil, "which", lambda _cmd: "/bin/uv")
     monkeypatch.setattr(backend_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(backend_module, "_request_to_dataframe", fail_dataframe_adapter)
 
     backend = load_backend_from_settings(
         BackendSettings(
@@ -173,6 +177,10 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
     assert "chronos-forecasting==2.2.2" in calls["cmd"]
     assert "transformers==4.57.6" in calls["cmd"]
     assert calls["input"]["device"] == "cpu"
+    assert calls["input"]["context_records"] == [
+        {"id": "a", "timestamp": "2026-01-01", "value": 1.0},
+        {"id": "a", "timestamp": "2026-01-02", "value": 2.0},
+    ]
     assert calls["timeout"] == 123
 
 

@@ -3169,7 +3169,7 @@ function usecaseDemoConfig(usecaseId) {
           year: 2026,
           month: 4,
           current_day: 24,
-          days_in_month: 31,
+          days_in_month: 30,
           climate_rate_krw_per_kwh: 9,
           fuel_adjustment_rate_krw_per_kwh: 5,
         },

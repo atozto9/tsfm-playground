@@ -18,6 +18,7 @@ _EXPECTED_BILL_RE = re.compile(
     r"(?P<prefix>(?:월말\s*)?(?:예상|예측)\s*(?:전기)?요금[^0-9]{0,24})"
     r"(?P<amount>\d{1,3}(?:,\d{3})+|\d+)\s*원"
 )
+_REVISION_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 
 
 class LlmLoadError(RuntimeError):
@@ -89,6 +90,10 @@ def _guard_remote_source(cfg: LlmSettings) -> None:
         )
 
 
+def _is_pinned_revision(revision: Any) -> bool:
+    return isinstance(revision, str) and bool(_REVISION_SHA_RE.fullmatch(revision))
+
+
 def _prompt_text(prompt: dict[str, Any]) -> str:
     user = prompt.get("user", {})
     instruction = user.get("instruction", "")
@@ -158,6 +163,18 @@ class TransformersTextGenerator:
         source = _source_ref(cfg)
         if not source:
             raise LlmLoadError("transformers LLM requires llm.model_path or llm.model_id.")
+        options = dict(cfg.llm_options)
+        self._kind = str(options.pop("task", "image-text-to-text"))
+        model_kwargs = dict(options.pop("model_kwargs", {}))
+        revision = options.pop("revision", model_kwargs.get("revision"))
+        trust_remote_code = bool(
+            options.pop("trust_remote_code", model_kwargs.pop("trust_remote_code", False))
+        )
+        if trust_remote_code and _looks_remote_source(source) and not _is_pinned_revision(revision):
+            raise LlmLoadError(
+                "trust_remote_code for a remote LLM source requires llm_options.revision "
+                "to be pinned to a commit SHA, or use a vetted local model_path."
+            )
         try:
             import torch
             from transformers import (
@@ -171,13 +188,13 @@ class TransformersTextGenerator:
                 "transformers LLM requires torch and transformers in the environment."
             ) from exc
 
-        options = dict(cfg.llm_options)
-        self._kind = str(options.pop("task", "image-text-to-text"))
-        model_kwargs = dict(options.pop("model_kwargs", {}))
         loader_kwargs: dict[str, Any] = {}
-        if "trust_remote_code" in options:
-            loader_kwargs["trust_remote_code"] = bool(options["trust_remote_code"])
-            model_kwargs["trust_remote_code"] = bool(options["trust_remote_code"])
+        if revision:
+            loader_kwargs["revision"] = revision
+            model_kwargs["revision"] = revision
+        if trust_remote_code:
+            loader_kwargs["trust_remote_code"] = True
+            model_kwargs["trust_remote_code"] = True
         dtype_name = options.pop("torch_dtype", None)
         if dtype_name:
             model_kwargs["torch_dtype"] = _torch_dtype(torch, str(dtype_name))

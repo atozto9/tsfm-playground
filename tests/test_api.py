@@ -258,19 +258,21 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["raw"]["usage"]["forecast_window_kwh"] == 27
     assert body["raw"]["usage"]["projected_month_kwh"] == 77
     assert body["raw"]["bill"]["active_tier"] == "1단계"
-    assert body["raw"]["bill"]["estimated_bill_krw"] == 12760
+    assert body["raw"]["bill"]["power_industry_fund_krw"] == 300
+    assert body["raw"]["bill"]["rates"]["power_industry_fund_rate"] == 0.027
+    assert body["raw"]["bill"]["estimated_bill_krw"] == 12650
     assert body["raw"]["bill"]["tier_schedule"][0]["tier"] == "1단계"
     assert body["raw"]["bill"]["tier_schedule"][1]["tier"] == "2단계"
     assert body["raw"]["bill"]["tier_schedule"][2]["tier"] == "3단계"
     prompt = body["raw"]["llm_prompt"]
     assert prompt["schema_version"] == "power_tax_llm_prompt.v2"
     facts = prompt["user"]["facts"]
-    assert facts["exact_output_values"]["estimated_bill"] == "12,760 원"
+    assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
     assert facts["monthly_usage_kwh"]["current_cumulative"] == 50.0
     assert facts["monthly_usage_kwh"]["forecast_added_until_month_end"] == 27.0
     assert facts["monthly_usage_kwh"]["projected_month_total"] == 77.0
     assert facts["progressive_tariff"]["active_tier"] == "1단계"
-    assert facts["estimated_bill_krw"]["total"] == 12760
+    assert facts["estimated_bill_krw"]["total"] == 12650
     component_labels = [
         component["label"] for component in facts["estimated_bill_krw"]["components"]
     ]
@@ -339,6 +341,29 @@ def test_power_tax_usecase_bills_only_latest_month_window(client):
     assert facts["monthly_usage_kwh"]["current_cumulative"] == 75.0
     assert facts["monthly_usage_kwh"]["projected_month_total"] == 112.0
     assert "start_index" not in json.dumps(facts, ensure_ascii=False)
+
+
+def test_power_tax_usecase_clamps_days_in_month_to_calendar_month(client):
+    payload = {
+        "series": [{"id": "power", "name": "daily_kwh", "values": [1.0] * 24}],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "year": 2026,
+                "month": 4,
+                "current_day": 24,
+                "days_in_month": 31,
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/power_tax_forecast/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["period"]["days_in_month"] == 30
+    assert body["raw"]["usage"]["remaining_days"] == 6
 
 
 def test_power_tax_usecase_can_replace_description_with_configured_llm():

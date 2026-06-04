@@ -57,7 +57,7 @@ USECASES = [
 
 USECASE_BY_ID = {item.id: item for item in USECASES}
 
-TARIFF_SOURCE_VERSION = "kepco_residential_2023_11_09_demo"
+TARIFF_SOURCE_VERSION = "kepco_residential_2025_07_demo"
 TARIFF_SOURCES = [
     {
         "name": "KEPCO electricity bill calculator",
@@ -327,12 +327,13 @@ def _tariff_options(req: UsecaseRequest, series: TimeSeriesIn) -> dict[str, Any]
         voltage = "low"
     month = _int_option(raw, "month", inferred.get("month", 6), minimum=1, maximum=12)
     year = _int_option(raw, "year", inferred.get("year", 2026), minimum=1)
+    calendar_days = calendar.monthrange(year, month)[1]
     days_in_month = _int_option(
         raw,
         "days_in_month",
-        calendar.monthrange(year, month)[1],
+        calendar_days,
         minimum=1,
-        maximum=31,
+        maximum=calendar_days,
     )
     current_day = _int_option(
         raw,
@@ -341,6 +342,7 @@ def _tariff_options(req: UsecaseRequest, series: TimeSeriesIn) -> dict[str, Any]
         minimum=0,
         maximum=days_in_month,
     )
+    default_fund_rate = _power_industry_fund_rate(year, month)
     return {
         "voltage": voltage,
         "year": year,
@@ -355,8 +357,19 @@ def _tariff_options(req: UsecaseRequest, series: TimeSeriesIn) -> dict[str, Any]
         ),
         "discount_krw": max(0.0, _float_option(raw, "discount_krw", 0.0)),
         "vat_rate": max(0.0, _float_option(raw, "vat_rate", 0.10)),
-        "power_industry_fund_rate": max(0.0, _float_option(raw, "power_industry_fund_rate", 0.037)),
+        "power_industry_fund_rate": max(
+            0.0,
+            _float_option(raw, "power_industry_fund_rate", default_fund_rate),
+        ),
     }
+
+
+def _power_industry_fund_rate(year: int, month: int) -> float:
+    if (year, month) >= (2025, 7):
+        return 0.027
+    if (year, month) >= (2024, 7):
+        return 0.032
+    return 0.037
 
 
 def _billing_series_for_tariff(

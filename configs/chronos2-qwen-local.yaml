@@ -44,5 +44,4 @@ llm:
   top_p: 0.9
   llm_options:
     task: image-text-to-text
-    trust_remote_code: true
     torch_dtype: auto
