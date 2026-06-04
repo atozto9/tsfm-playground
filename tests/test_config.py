@@ -57,6 +57,37 @@ def test_chronos2_local_config_keeps_chronos2_lazy_and_opt_in():
     assert settings.models[1].preload is True
 
 
+def test_chronos2_qwen_local_config_enables_lazy_llm():
+    config_path = Path(__file__).resolve().parents[1] / "configs" / "chronos2-qwen-local.yaml"
+
+    settings = settings_from_args(["--config", str(config_path)])
+
+    assert settings.server.port == 8017
+    assert settings.forecast.horizon == 7
+    assert settings.ui.initial_demo == "power_real"
+    assert [model.id for model in settings.models] == ["chronos2-amazon"]
+    assert settings.models[0].backend == "chronos2-isolated"
+    assert settings.models[0].preload is False
+    assert settings.models[0].allow_remote_download is True
+    assert settings.models[0].backend_options["transformers_version"] == "4.57.6"
+    assert settings.llm.enabled is True
+    assert settings.llm.provider == "transformers"
+    assert settings.llm.model_id == "Qwen/Qwen3.5-0.8B"
+    assert settings.llm.device == "mps"
+    assert settings.llm.preload is False
+    assert settings.llm.allow_remote_download is True
+    assert settings.llm.max_new_tokens == 384
+    assert settings.llm.llm_options["task"] == "image-text-to-text"
+
+
+def test_default_config_opens_real_power_demo():
+    config_path = Path(__file__).resolve().parents[1] / "configs" / "default.yaml"
+
+    settings = settings_from_args(["--config", str(config_path)])
+
+    assert settings.ui.initial_demo == "power_real"
+
+
 def test_cli_backend_override_forces_single_model(tmp_path: Path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(

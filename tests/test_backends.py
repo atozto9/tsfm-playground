@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 
+from tsfm_playground import backends as backend_module
 from tsfm_playground.backends import _forecast_series_from_dataframe, load_backend_from_settings
 from tsfm_playground.config import BackendSettings
 from tsfm_playground.schemas import ForecastRequest
@@ -103,6 +106,74 @@ class Chronos2Pipeline:
             {"attn_implementation": "eager", "device_map": "cpu"},
         )
     ]
+
+
+def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
+    calls = {}
+
+    def fake_run(cmd, input, text, capture_output, check, timeout):
+        calls["cmd"] = cmd
+        calls["input"] = json.loads(input)
+        calls["timeout"] = timeout
+        output = {
+            "columns": ["id", "timestamp", "target_name", "predictions", "0.5"],
+            "records": [
+                {
+                    "id": "a",
+                    "timestamp": "2026-01-03",
+                    "target_name": "value",
+                    "predictions": 10.0,
+                    "0.5": 10.0,
+                },
+                {
+                    "id": "a",
+                    "timestamp": "2026-01-04",
+                    "target_name": "value",
+                    "predictions": 11.0,
+                    "0.5": 11.0,
+                },
+            ],
+        }
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(output), stderr="")
+
+    monkeypatch.setattr(backend_module.shutil, "which", lambda _cmd: "/bin/uv")
+    monkeypatch.setattr(backend_module.subprocess, "run", fake_run)
+
+    backend = load_backend_from_settings(
+        BackendSettings(
+            name="chronos2-isolated",
+            model_id="amazon/chronos-2",
+            device="cpu",
+            allow_remote_download=True,
+            backend_options={
+                "chronos_version": "2.2.2",
+                "transformers_version": "4.57.6",
+                "timeout_s": 123,
+            },
+        )
+    )
+    resp = backend.forecast(
+        ForecastRequest(
+            model_id="chronos2-amazon",
+            series=[
+                {
+                    "id": "a",
+                    "values": [1.0, 2.0],
+                    "timestamps": ["2026-01-01", "2026-01-02"],
+                }
+            ],
+            horizon=2,
+            quantiles=[0.5],
+        )
+    )
+
+    assert resp.backend == "chronos2-isolated"
+    assert resp.forecasts[0].point == [10.0, 11.0]
+    assert resp.forecasts[0].timestamps == ["2026-01-03", "2026-01-04"]
+    assert "chronos-forecasting==2.2.2" in calls["cmd"]
+    assert "transformers==4.57.6" in calls["cmd"]
+    assert calls["input"]["device"] == "cpu"
+    assert calls["timeout"] == 123
 
 
 class FakeColumn(list):

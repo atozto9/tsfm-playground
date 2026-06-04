@@ -17,12 +17,16 @@ const state = {
   activeUsecaseId: "",
   lastResponse: null,
   lastUsecaseResponse: null,
+  usecaseLiveStage: "",
+  usecaseLiveDescription: "",
+  usecaseStreamingLlm: false,
   isForecasting: false,
   isRunningUsecase: false,
   isSwitching: false,
   isUploading: false,
   themeMode: "system",
   defaultsApplied: false,
+  horizonTouched: false,
   quantilesTouched: false,
   editingSeriesId: null,
   isEditorOpen: false,
@@ -44,10 +48,497 @@ const DRAW_CANVAS_HEIGHT = 220;
 const DRAW_OVERVIEW_WIDTH = 640;
 const DRAW_OVERVIEW_HEIGHT = 96;
 const DRAW_OVERVIEW_HANDLE_WIDTH = 8;
+const PROGRESSIVE_TIER_FALLBACK_TOOLTIP = "월별 전력 사용량이 정해진 kWh 범위를 넘을 때 "
+  + "단계별 단가와 기본요금이 바뀌는 전기요금 구간입니다. 이 데모는 월말 예측 "
+  + "사용량 기준으로 KEPCO 주택용 저압 구간을 계산합니다.";
+const REAL_POWER_DEMO_ROWS = `
+2025-01-01,6.99
+2025-01-02,4.15
+2025-01-03,5
+2025-01-04,4.75
+2025-01-05,2.08
+2025-01-06,7.17
+2025-01-07,6.42
+2025-01-08,6.41
+2025-01-09,4.06
+2025-01-10,4.92
+2025-01-11,4.84
+2025-01-12,3.76
+2025-01-13,4.14
+2025-01-14,5.81
+2025-01-15,5.85
+2025-01-16,5.89
+2025-01-17,6.43
+2025-01-18,4.73
+2025-01-19,3.57
+2025-01-20,6.72
+2025-01-21,4.24
+2025-01-22,5.14
+2025-01-23,2.86
+2025-01-24,4.97
+2025-01-25,7.64
+2025-01-26,5.14
+2025-01-27,5.99
+2025-01-28,6.71
+2025-01-29,6.8
+2025-01-30,3.59
+2025-01-31,6.69
+2025-02-01,3.24
+2025-02-02,4.77
+2025-02-03,6.49
+2025-02-04,9.9
+2025-02-05,7.13
+2025-02-06,6.16
+2025-02-07,5.46
+2025-02-08,5.55
+2025-02-09,3.35
+2025-02-10,5.59
+2025-02-11,5.95
+2025-02-12,5.38
+2025-02-13,5.65
+2025-02-14,5.46
+2025-02-15,4.03
+2025-02-16,3.37
+2025-02-17,7.73
+2025-02-18,6.15
+2025-02-19,6.29
+2025-02-20,5.65
+2025-02-21,7.26
+2025-02-22,6.36
+2025-02-23,7.09
+2025-02-24,5.3
+2025-02-25,6.92
+2025-02-26,8.23
+2025-02-27,8.39
+2025-02-28,8.65
+2025-03-01,4.8
+2025-03-02,4.05
+2025-03-03,5.66
+2025-03-04,6.37
+2025-03-05,6.4
+2025-03-06,3.8
+2025-03-07,5.64
+2025-03-08,5.9
+2025-03-09,6.29
+2025-03-10,4.57
+2025-03-11,5.33
+2025-03-12,5.82
+2025-03-13,5.36
+2025-03-14,5.44
+2025-03-15,4.53
+2025-03-16,5.09
+2025-03-17,5.51
+2025-03-18,7.49
+2025-03-19,8.72
+2025-03-20,6.97
+2025-03-21,7.77
+2025-03-22,5.53
+2025-03-23,3.44
+2025-03-24,5.03
+2025-03-25,5.49
+2025-03-26,5.69
+2025-03-27,7.75
+2025-03-28,6.49
+2025-03-29,5.56
+2025-03-30,5.26
+2025-03-31,6.05
+2025-04-01,5.73
+2025-04-02,4.18
+2025-04-03,5.49
+2025-04-04,5.81
+2025-04-05,6.14
+2025-04-06,6.17
+2025-04-07,4.95
+2025-04-08,7.05
+2025-04-09,5.88
+2025-04-10,4.4
+2025-04-11,4.82
+2025-04-12,8.45
+2025-04-13,5.63
+2025-04-14,5.43
+2025-04-15,7.68
+2025-04-16,5.21
+2025-04-17,7.74
+2025-04-18,5.09
+2025-04-19,5.87
+2025-04-20,3.9
+2025-04-21,4.44
+2025-04-22,5.76
+2025-04-23,6.24
+2025-04-24,4.41
+2025-04-25,5.5
+2025-04-26,4.76
+2025-04-27,5.22
+2025-04-28,3.74
+2025-04-29,2.19
+2025-04-30,2.08
+2025-05-01,2.12
+2025-05-02,2.27
+2025-05-03,2.13
+2025-05-04,2.1
+2025-05-05,2.2
+2025-05-06,2.91
+2025-05-07,2.21
+2025-05-08,2.13
+2025-05-09,4.53
+2025-05-10,3.09
+2025-05-11,6.1
+2025-05-12,4.13
+2025-05-13,4.98
+2025-05-14,4.01
+2025-05-15,4.49
+2025-05-16,7
+2025-05-17,7.1
+2025-05-18,6.41
+2025-05-19,3.56
+2025-05-20,5.19
+2025-05-21,3.66
+2025-05-22,5.74
+2025-05-23,9.25
+2025-05-24,5.59
+2025-05-25,3.14
+2025-05-26,5.12
+2025-05-27,6.11
+2025-05-28,4.44
+2025-05-29,5.71
+2025-05-30,7.05
+2025-05-31,9.24
+2025-06-01,3.01
+2025-06-02,4.31
+2025-06-03,12.5
+2025-06-04,7.12
+2025-06-05,6.06
+2025-06-06,10.67
+2025-06-07,18.91
+2025-06-08,15.05
+2025-06-09,9.84
+2025-06-10,15.27
+2025-06-11,6.88
+2025-06-12,11
+2025-06-13,12.19
+2025-06-14,15.03
+2025-06-15,9.95
+2025-06-16,7.38
+2025-06-17,7.33
+2025-06-18,7.88
+2025-06-19,12.83
+2025-06-20,6.47
+2025-06-21,11.37
+2025-06-22,2.62
+2025-06-23,7.37
+2025-06-24,8.18
+2025-06-25,7.72
+2025-06-26,9.11
+2025-06-27,8.4
+2025-06-28,15.66
+2025-06-29,5.55
+2025-06-30,18.88
+2025-07-01,12.85
+2025-07-02,13.57
+2025-07-03,8.41
+2025-07-04,12.11
+2025-07-05,16.38
+2025-07-06,16.83
+2025-07-07,11.56
+2025-07-08,17.42
+2025-07-09,14.82
+2025-07-10,10.31
+2025-07-11,12.75
+2025-07-12,11.89
+2025-07-13,9.38
+2025-07-14,10.38
+2025-07-15,13.12
+2025-07-16,10.1
+2025-07-17,10.07
+2025-07-18,11.87
+2025-07-19,7.27
+2025-07-20,4.09
+2025-07-21,9.78
+2025-07-22,15.14
+2025-07-23,14.1
+2025-07-24,10.48
+2025-07-25,11.65
+2025-07-26,15.12
+2025-07-27,4.3
+2025-07-28,15.28
+2025-07-29,15.36
+2025-07-30,24.05
+2025-07-31,21.81
+2025-08-01,23.37
+2025-08-02,15.51
+2025-08-03,10.2
+2025-08-04,10
+2025-08-05,25.97
+2025-08-06,12.15
+2025-08-07,18.19
+2025-08-08,9.54
+2025-08-09,16.1
+2025-08-10,11.18
+2025-08-11,22.53
+2025-08-12,17.63
+2025-08-13,14.37
+2025-08-14,7.77
+2025-08-15,17.99
+2025-08-16,20.14
+2025-08-17,21.12
+2025-08-18,8.75
+2025-08-19,15.84
+2025-08-20,11.45
+2025-08-21,13.37
+2025-08-22,22.27
+2025-08-23,14.05
+2025-08-24,11.84
+2025-08-25,12.13
+2025-08-26,17.8
+2025-08-27,18.28
+2025-08-28,14.03
+2025-08-29,20.5
+2025-08-30,11.19
+2025-08-31,8.42
+2025-09-01,14.3
+2025-09-02,15.26
+2025-09-03,13.79
+2025-09-04,18.22
+2025-09-05,21.44
+2025-09-06,16.59
+2025-09-07,18.22
+2025-09-08,10.98
+2025-09-09,14.32
+2025-09-10,10.27
+2025-09-11,7.23
+2025-09-12,14.46
+2025-09-13,7.33
+2025-09-14,10.68
+2025-09-15,9.42
+2025-09-16,13.85
+2025-09-17,13.9
+2025-09-18,13.06
+2025-09-19,11.59
+2025-09-20,7.03
+2025-09-21,5.01
+2025-09-22,7.4
+2025-09-23,8.37
+2025-09-24,11.83
+2025-09-25,8.55
+2025-09-26,12.08
+2025-09-27,12.99
+2025-09-28,7.47
+2025-09-29,8.28
+2025-09-30,9.22
+2025-10-01,11.52
+2025-10-02,8.11
+2025-10-03,14.34
+2025-10-04,10.14
+2025-10-05,12.71
+2025-10-06,8.79
+2025-10-07,9.72
+2025-10-08,4.64
+2025-10-09,4.33
+2025-10-10,4.41
+2025-10-11,4.91
+2025-10-12,4.95
+2025-10-13,7.03
+2025-10-14,10.25
+2025-10-15,6.7
+2025-10-16,6.8
+2025-10-17,7.56
+2025-10-18,8.1
+2025-10-19,11.37
+2025-10-20,5.64
+2025-10-21,6.17
+2025-10-22,7.08
+2025-10-23,6.14
+2025-10-24,7.11
+2025-10-25,9.36
+2025-10-26,7.97
+2025-10-27,9
+2025-10-28,6.5
+2025-10-29,7.68
+2025-10-30,6.51
+2025-10-31,8.2
+2025-11-01,8.06
+2025-11-02,9.29
+2025-11-03,6.32
+2025-11-04,8.93
+2025-11-05,7.13
+2025-11-06,7.42
+2025-11-07,6.4
+2025-11-08,5.83
+2025-11-09,5.4
+2025-11-10,5.68
+2025-11-11,9.62
+2025-11-12,4.68
+2025-11-13,7.68
+2025-11-14,6.47
+2025-11-15,5.95
+2025-11-16,6.4
+2025-11-17,6.99
+2025-11-18,7.53
+2025-11-19,6.98
+2025-11-20,9.3
+2025-11-21,7.17
+2025-11-22,5.67
+2025-11-23,5.97
+2025-11-24,5.25
+2025-11-25,6.48
+2025-11-26,5.93
+2025-11-27,4.39
+2025-11-28,5.79
+2025-11-29,8.01
+2025-11-30,7.55
+2025-12-01,4.94
+2025-12-02,7.42
+2025-12-03,6.62
+2025-12-04,7.29
+2025-12-05,6.49
+2025-12-06,7.84
+2025-12-07,6.8
+2025-12-08,7.09
+2025-12-09,7.96
+2025-12-10,7.82
+2025-12-11,6.45
+2025-12-12,9.68
+2025-12-13,6.13
+2025-12-14,4.27
+2025-12-15,7.29
+2025-12-16,8.72
+2025-12-17,9.31
+2025-12-18,6.19
+2025-12-19,7.39
+2025-12-20,6.31
+2025-12-21,4.3
+2025-12-22,8.82
+2025-12-23,9.33
+2025-12-24,7.92
+2025-12-25,8.1
+2025-12-26,9.52
+2025-12-27,10.15
+2025-12-28,8.84
+2025-12-29,7.78
+2025-12-30,6.74
+2025-12-31,9.66
+2026-01-01,8.95
+2026-01-02,10.4
+2026-01-03,8.68
+2026-01-04,5.79
+2026-01-05,7.35
+2026-01-06,7.48
+2026-01-07,8.61
+2026-01-08,8.81
+2026-01-09,7.94
+2026-01-10,7.43
+2026-01-11,5.29
+2026-01-12,7.08
+2026-01-13,9.34
+2026-01-14,9.53
+2026-01-15,9.41
+2026-01-16,7.22
+2026-01-17,3.86
+2026-01-18,6.23
+2026-01-19,6.06
+2026-01-20,7.3
+2026-01-21,7.55
+2026-01-22,8.45
+2026-01-23,9.18
+2026-01-24,7.57
+2026-01-25,3.72
+2026-01-26,3.72
+2026-01-27,3.86
+2026-01-28,3.7
+2026-01-29,3.65
+2026-01-30,3.67
+2026-01-31,3.69
+2026-02-01,3.49
+2026-02-02,3.5
+2026-02-03,3.65
+2026-02-04,3.62
+2026-02-05,3.6
+2026-02-06,4.23
+2026-02-07,5.62
+2026-02-08,5.14
+2026-02-09,6.99
+2026-02-10,7.99
+2026-02-11,7.69
+2026-02-12,6.56
+2026-02-13,8.34
+2026-02-14,6.59
+2026-02-15,4.87
+2026-02-16,8.84
+2026-02-17,8.9
+2026-02-18,9.65
+2026-02-19,6.11
+2026-02-20,7.48
+2026-02-21,6.21
+2026-02-22,4.93
+2026-02-23,5.73
+2026-02-24,7.22
+2026-02-25,8.59
+2026-02-26,6.85
+2026-02-27,8.27
+2026-02-28,7.28
+2026-03-01,5.51
+2026-03-02,8.62
+2026-03-03,9.41
+2026-03-04,6.55
+2026-03-05,7.06
+2026-03-06,8.46
+2026-03-07,9.2
+2026-03-08,8.68
+2026-03-09,6.14
+2026-03-10,7.94
+2026-03-11,8.31
+2026-03-12,8.28
+2026-03-13,7.02
+2026-03-14,9.46
+2026-03-15,5.66
+2026-03-16,9.24
+2026-03-17,7.12
+2026-03-18,6.73
+2026-03-19,6.9
+2026-03-20,11.11
+2026-03-21,9.38
+2026-03-22,12.75
+2026-03-23,5.59
+2026-03-24,7.14
+2026-03-25,8.35
+2026-03-26,8.42
+2026-03-27,8.07
+2026-03-28,10.66
+2026-03-29,8.34
+2026-03-30,7.36
+2026-03-31,8.49
+2026-04-01,8.11
+2026-04-02,9.01
+2026-04-03,9.45
+2026-04-04,9.28
+2026-04-05,8.77
+2026-04-06,5.95
+2026-04-07,8.74
+2026-04-08,5.75
+2026-04-09,7.02
+2026-04-10,6.97
+2026-04-11,9.49
+2026-04-12,7.5
+2026-04-13,6.58
+2026-04-14,5.66
+2026-04-15,5.57
+2026-04-16,6.4
+2026-04-17,6.21
+2026-04-18,6.56
+2026-04-19,7.26
+2026-04-20,6.77
+2026-04-21,7.44
+2026-04-22,7.91
+2026-04-23,5.56
+2026-04-24,2.78
+`;
 
 function clearRunResults() {
   state.lastResponse = null;
   state.lastUsecaseResponse = null;
+  state.usecaseLiveStage = "";
+  state.usecaseLiveDescription = "";
+  state.usecaseStreamingLlm = false;
 }
 
 function getStorage() {
@@ -185,6 +676,44 @@ async function api(path, opts = {}) {
   return resp.json();
 }
 
+async function apiStream(path, opts = {}, onEvent = () => {}) {
+  const resp = await fetch(path, {
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (!resp.ok) {
+    let detail = resp.statusText;
+    try {
+      const body = await resp.json();
+      detail = body.detail || detail;
+    } catch (_err) {
+      detail = await resp.text();
+    }
+    throw new Error(detail);
+  }
+  if (!resp.body || !window.TextDecoder) {
+    onEvent(await resp.json());
+    return;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (trimmed) onEvent(JSON.parse(trimmed));
+    });
+  }
+  buffer += decoder.decode();
+  const trailing = buffer.trim();
+  if (trailing) onEvent(JSON.parse(trailing));
+}
+
 function setStatus(message, kind = "") {
   const node = $("status-msg");
   node.textContent = message || "";
@@ -287,6 +816,23 @@ function clampRangeContextToSelectedLength() {
   const end = Number.isInteger(rawEnd) ? Math.max(start + 1, Math.min(length, rawEnd)) : length;
   startInput.value = String(start);
   endInput.value = String(end);
+}
+
+function rangeHoldoutLength() {
+  if (selectedContextMode() !== "range") return null;
+  const length = shortestSelectedLength();
+  if (length <= 0) return null;
+  const end = Number($("context-end-input").value);
+  if (!Number.isInteger(end) || end < 0 || end >= length) return null;
+  return length - end;
+}
+
+function syncHorizonToRangeHoldout(options = {}) {
+  if (state.horizonTouched && !options.force) return;
+  const holdout = rangeHoldoutLength();
+  if (!holdout) return;
+  const maxHorizon = state.info && state.info.defaults ? state.info.defaults.max_horizon : 10000;
+  $("horizon-input").value = String(Math.max(1, Math.min(holdout, maxHorizon)));
 }
 
 function contextSuffix(options) {
@@ -1180,10 +1726,61 @@ function attachInputChartSelection() {
     if (!range.ok) return;
     $("context-start-input").value = String(range.startIndex);
     $("context-end-input").value = String(range.endIndex);
+    syncHorizonToRangeHoldout();
     updateContextControls();
     updateForecastButton();
     renderInputChart();
   });
+}
+
+function inputChartPlotArea(target) {
+  const fallback = { left: 44, width: Math.max(1, target.getBoundingClientRect().width - 62) };
+  const size = target && target._fullLayout && target._fullLayout._size;
+  if (!size) return fallback;
+  const left = Number(size.l);
+  const width = Number(size.w);
+  if (!Number.isFinite(left) || !Number.isFinite(width) || width <= 0) return fallback;
+  return { left, width };
+}
+
+function parseAxisMillis(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function selectedTimestampMillis() {
+  const length = shortestSelectedLength();
+  if (length <= 0) return null;
+  const timestamped = selectedSeries().find((series) => (
+    series.timestamps && series.timestamps.length === series.values.length
+  ));
+  if (!timestamped) return null;
+  const millis = timestamped.timestamps.slice(0, length).map(parseAxisMillis);
+  return millis.every((value) => value != null) ? millis : null;
+}
+
+function inputChartAxisRangeMillis(target) {
+  const range = target && target._fullLayout && target._fullLayout.xaxis
+    ? target._fullLayout.xaxis.range
+    : null;
+  if (!range || range.length < 2) return null;
+  const start = parseAxisMillis(range[0]);
+  const end = parseAxisMillis(range[1]);
+  return start != null && end != null && start !== end ? [start, end] : null;
+}
+
+function nearestTimestampIndex(millis, value) {
+  let bestIndex = 0;
+  let bestDistance = Infinity;
+  millis.forEach((item, index) => {
+    const distance = Math.abs(item - value);
+    if (distance < bestDistance) {
+      bestIndex = index;
+      bestDistance = distance;
+    }
+  });
+  return bestIndex;
 }
 
 function chartIndexFromClientX(clientX) {
@@ -1192,10 +1789,17 @@ function chartIndexFromClientX(clientX) {
   const length = shortestSelectedLength();
   if (length < 2) return null;
   const rect = target.getBoundingClientRect();
-  const leftPad = 44;
-  const rightPad = 18;
-  const plotWidth = Math.max(1, rect.width - leftPad - rightPad);
-  const ratio = Math.max(0, Math.min(1, (clientX - rect.left - leftPad) / plotWidth));
+  const plotArea = inputChartPlotArea(target);
+  const ratio = Math.max(
+    0,
+    Math.min(1, (clientX - rect.left - plotArea.left) / plotArea.width),
+  );
+  const millis = selectedTimestampMillis();
+  const axisRange = millis ? inputChartAxisRangeMillis(target) : null;
+  if (millis && axisRange) {
+    const axisValue = axisRange[0] + (ratio * (axisRange[1] - axisRange[0]));
+    return nearestTimestampIndex(millis, axisValue);
+  }
   return Math.round(ratio * (length - 1));
 }
 
@@ -1203,11 +1807,18 @@ function chartXPosition(index) {
   const target = $("input-chart");
   const length = shortestSelectedLength();
   if (!target || length < 2) return null;
-  const rect = target.getBoundingClientRect();
-  const leftPad = 44;
-  const rightPad = 18;
-  const plotWidth = Math.max(1, rect.width - leftPad - rightPad);
-  return leftPad + (Math.max(0, Math.min(length - 1, index)) / (length - 1)) * plotWidth;
+  const plotArea = inputChartPlotArea(target);
+  const millis = selectedTimestampMillis();
+  const axisRange = millis ? inputChartAxisRangeMillis(target) : null;
+  if (millis && axisRange) {
+    const boundedIndex = Math.max(0, Math.min(length - 1, index));
+    const ratio = Math.max(
+      0,
+      Math.min(1, (millis[boundedIndex] - axisRange[0]) / (axisRange[1] - axisRange[0])),
+    );
+    return plotArea.left + (ratio * plotArea.width);
+  }
+  return plotArea.left + (Math.max(0, Math.min(length - 1, index)) / (length - 1)) * plotArea.width;
 }
 
 function ensureRangeDragPreview() {
@@ -1255,6 +1866,7 @@ function applyChartDragRange(startIndex, endIndex) {
   $("context-start-input").value = String(start);
   $("context-end-input").value = String(end);
   setContextMode("range");
+  syncHorizonToRangeHoldout();
   updateContextControls();
   updateForecastButton();
   renderInputChart();
@@ -1312,32 +1924,35 @@ function renderInputChart() {
     context.startIndex != null &&
     context.endIndex != null
   ) {
+    const bounds = forecastUtils.rangeAxisBounds(state.series, context);
     const start = context.startIndex;
     const end = context.endIndex;
-    rangeLayout.shapes = [{
-      type: "rect",
-      xref: "x",
-      yref: "paper",
-      x0: start - 0.5,
-      x1: end - 0.5,
-      y0: 0,
-      y1: 1,
-      fillcolor: getCssVar("--range-fill", "rgba(40,102,204,0.12)"),
-      line: { width: 0 },
-      layer: "below",
-    }];
-    rangeLayout.annotations = [{
-      text: `${start}:${end} · n=${end - start}`,
-      x: (start + end - 1) / 2,
-      y: 1.04,
-      xref: "x",
-      yref: "paper",
-      showarrow: false,
-      bgcolor: getCssVar("--accent-strong", "#194f9e"),
-      bordercolor: getCssVar("--accent-strong", "#194f9e"),
-      borderpad: 3,
-      font: { color: "#ffffff", size: 11 },
-    }];
+    if (bounds) {
+      rangeLayout.shapes = [{
+        type: "rect",
+        xref: "x",
+        yref: "paper",
+        x0: bounds.x0,
+        x1: bounds.x1,
+        y0: 0,
+        y1: 1,
+        fillcolor: getCssVar("--range-fill", "rgba(40,102,204,0.12)"),
+        line: { width: 0 },
+        layer: "below",
+      }];
+      rangeLayout.annotations = [{
+        text: `${start}:${end} · n=${end - start}`,
+        x: bounds.xMid,
+        y: 1.04,
+        xref: "x",
+        yref: "paper",
+        showarrow: false,
+        bgcolor: getCssVar("--accent-strong", "#194f9e"),
+        bordercolor: getCssVar("--accent-strong", "#194f9e"),
+        borderpad: 3,
+        font: { color: "#ffffff", size: 11 },
+      }];
+    }
   }
   const plotted = plot("input-chart", traces, "Attached series", {
     dragmode: selectedContextMode() === "range" ? "select" : "zoom",
@@ -1423,13 +2038,63 @@ function renderUsecaseCards() {
   });
 }
 
-function renderMetricItem(metric) {
+function formatTooltipNumber(value, maximumFractionDigits = 1) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "";
+  return number.toLocaleString("ko-KR", { maximumFractionDigits });
+}
+
+function tierRangeText(tier) {
+  const from = Number(tier.from_kwh);
+  const to = tier.to_kwh == null ? null : Number(tier.to_kwh);
+  if (!Number.isFinite(from)) return "";
+  if (to == null || !Number.isFinite(to)) {
+    return `${formatTooltipNumber(from, 0)}kWh 초과`;
+  }
+  if (from <= 0) {
+    return `${formatTooltipNumber(to, 0)}kWh 이하`;
+  }
+  return `${formatTooltipNumber(from, 0)}~${formatTooltipNumber(to, 0)}kWh`;
+}
+
+function progressiveTierTooltip(response) {
+  const bill = response && response.raw ? response.raw.bill : null;
+  const schedule = bill && Array.isArray(bill.tier_schedule) ? bill.tier_schedule : [];
+  if (!bill || !schedule.length) return PROGRESSIVE_TIER_FALLBACK_TOOLTIP;
+  const contract = bill.contract && bill.contract.label ? bill.contract.label : "주택용";
+  const season = bill.season && bill.season.label ? bill.season.label : "";
+  const lines = [
+    `${contract}${season ? ` · ${season}` : ""} 누진 구간`,
+    "월말 예측 사용량 기준으로 아래 구간 중 하나를 적용합니다.",
+  ];
+  schedule.forEach((tier) => {
+    const basic = formatTooltipNumber(tier.basic_krw, 0);
+    const rate = formatTooltipNumber(tier.rate_krw_per_kwh, 1);
+    lines.push(`${tier.tier}: ${tierRangeText(tier)} · 기본 ${basic}원 · ${rate}원/kWh`);
+  });
+  const climate = bill.rates ? formatTooltipNumber(bill.rates.climate_rate_krw_per_kwh, 1) : "";
+  const fuel = bill.rates ? formatTooltipNumber(bill.rates.fuel_adjustment_rate_krw_per_kwh, 1) : "";
+  if (climate || fuel) {
+    lines.push(`기후환경 ${climate || "0"}원/kWh, 연료비조정 ${fuel || "0"}원/kWh는 별도 합산됩니다.`);
+  }
+  return lines.join("\n");
+}
+
+function renderMetricItem(metric, response = null) {
   const item = document.createElement("div");
   item.className = "metric-item";
   const head = document.createElement("div");
   head.className = "metric-head";
   const label = document.createElement("span");
   label.className = "metric-label";
+  if (metric.label === "누진 구간") {
+    const tooltip = progressiveTierTooltip(response);
+    label.classList.add("glossary-term");
+    label.tabIndex = 0;
+    label.title = tooltip;
+    label.dataset.tooltip = tooltip;
+    label.setAttribute("aria-label", `${metric.label}: ${tooltip}`);
+  }
   label.textContent = metric.label;
   const status = document.createElement("span");
   status.className = `metric-status ${statusClass(metric.status)}`.trim();
@@ -1461,6 +2126,402 @@ function renderEventItem(event) {
   return item;
 }
 
+function formatKwh(value, maximumFractionDigits = 1) {
+  return `${formatTooltipNumber(value, maximumFractionDigits)} kWh`;
+}
+
+function compactParts(parts) {
+  return parts.filter((part) => part != null && String(part).trim()).join(" · ");
+}
+
+function timestampRangeText(start, end) {
+  if (start && end) return `${start}~${end}`;
+  if (end) return `${end}까지`;
+  if (start) return `${start}부터`;
+  return "";
+}
+
+function powerPeriodLabel(summary) {
+  const period = summary.period || {};
+  const month = period.year && period.month ? `${period.year}년 ${period.month}월` : "";
+  return compactParts([month, period.season_label, period.contract_label]);
+}
+
+function appendPowerMonthlyRow(root, { label, value, detail = "", status = "" }) {
+  const row = document.createElement("div");
+  row.className = "power-month-row";
+  const head = document.createElement("div");
+  head.className = "power-month-row-head";
+  const rowLabel = document.createElement("span");
+  rowLabel.className = "power-month-row-label";
+  rowLabel.textContent = label;
+  if (status) {
+    const badge = document.createElement("span");
+    badge.className = `power-month-row-status ${statusClass(status)}`.trim();
+    badge.textContent = status;
+    head.append(rowLabel, badge);
+  } else {
+    head.appendChild(rowLabel);
+  }
+  const valueNode = document.createElement("div");
+  valueNode.className = "power-month-row-value";
+  valueNode.textContent = value;
+  row.append(head, valueNode);
+  if (detail) {
+    const detailNode = document.createElement("div");
+    detailNode.className = "power-month-row-detail";
+    detailNode.textContent = detail;
+    row.appendChild(detailNode);
+  }
+  root.appendChild(row);
+}
+
+function svgNode(name, attrs = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  Object.entries(attrs).forEach(([key, value]) => {
+    if (value != null) node.setAttribute(key, String(value));
+  });
+  return node;
+}
+
+function powerChartPoint(point, chart, box) {
+  const maxDay = Math.max(1, Number(chart.max_day) || 1);
+  const maxKwh = Math.max(1, Number(chart.max_kwh) || 1);
+  const xRatio = maxDay <= 1 ? 0 : (Number(point.day) - 1) / (maxDay - 1);
+  const yRatio = Math.max(0, Math.min(1, Number(point.kwh) / maxKwh));
+  return {
+    x: box.left + (Math.max(0, Math.min(1, xRatio)) * box.width),
+    y: box.top + ((1 - yRatio) * box.height),
+  };
+}
+
+function powerChartPath(points, chart, box) {
+  return points.map((point, index) => {
+    const coord = powerChartPoint(point, chart, box);
+    return `${index ? "L" : "M"} ${coord.x.toFixed(1)} ${coord.y.toFixed(1)}`;
+  }).join(" ");
+}
+
+function powerChartIntervalPath(interval, chart, box) {
+  const high = interval.high_points.map((point) => powerChartPoint(point, chart, box));
+  const low = interval.low_points.slice().reverse().map((point) => (
+    powerChartPoint(point, chart, box)
+  ));
+  return high.concat(low).map((coord, index) => (
+    `${index ? "L" : "M"} ${coord.x.toFixed(1)} ${coord.y.toFixed(1)}`
+  )).join(" ") + " Z";
+}
+
+function appendPowerChartInterval(svg, chart, box) {
+  const interval = chart.interval;
+  if (
+    !interval
+    || !interval.low_points
+    || !interval.high_points
+    || interval.low_points.length < 2
+    || interval.low_points.length !== interval.high_points.length
+  ) {
+    return;
+  }
+  const band = svgNode("path", {
+    class: "power-cumulative-interval",
+    d: powerChartIntervalPath(interval, chart, box),
+  });
+  const title = svgNode("title");
+  title.textContent = interval.label;
+  band.appendChild(title);
+  svg.appendChild(band);
+}
+
+function appendPowerChartSeries(svg, chart, box, series) {
+  if (!series.points.length) return;
+  const cssId = series.id.replace(/_/g, "-");
+  if (series.points.length > 1) {
+    svg.appendChild(svgNode("path", {
+      class: `power-cumulative-line power-cumulative-${cssId}`,
+      d: powerChartPath(series.points, chart, box),
+      "aria-label": series.label,
+    }));
+  }
+  const markerPoints = series.points.length > 1
+    ? [series.points[series.points.length - 1]]
+    : series.points;
+  markerPoints.forEach((point) => {
+    const coord = powerChartPoint(point, chart, box);
+    const marker = svgNode("circle", {
+      class: `power-cumulative-dot power-cumulative-${cssId}`,
+      cx: coord.x.toFixed(1),
+      cy: coord.y.toFixed(1),
+      r: 3,
+    });
+    const title = svgNode("title");
+    title.textContent = `${series.label} ${point.day}일 ${formatKwh(point.kwh)}`;
+    marker.appendChild(title);
+    svg.appendChild(marker);
+  });
+}
+
+function renderPowerCumulativeGraph(summary) {
+  const chart = summary.chart;
+  if (!chart || !Array.isArray(chart.series) || !chart.series.length) return null;
+  const root = document.createElement("div");
+  root.className = "power-cumulative-graph";
+
+  const svg = svgNode("svg", {
+    viewBox: "0 0 360 178",
+    role: "img",
+    "aria-label": "월 누적 전력 사용량 그래프",
+  });
+  const box = { left: 36, top: 14, width: 314, height: 126 };
+  const maxKwh = Math.max(1, Number(chart.max_kwh) || 1);
+  [0, 0.5, 1].forEach((ratio) => {
+    const y = box.top + ((1 - ratio) * box.height);
+    svg.appendChild(svgNode("line", {
+      class: "power-cumulative-grid",
+      x1: box.left,
+      x2: box.left + box.width,
+      y1: y.toFixed(1),
+      y2: y.toFixed(1),
+    }));
+  });
+  svg.appendChild(svgNode("line", {
+    class: "power-cumulative-axis",
+    x1: box.left,
+    x2: box.left,
+    y1: box.top,
+    y2: box.top + box.height,
+  }));
+  svg.appendChild(svgNode("line", {
+    class: "power-cumulative-axis",
+    x1: box.left,
+    x2: box.left + box.width,
+    y1: box.top + box.height,
+    y2: box.top + box.height,
+  }));
+
+  const currentDay = summary.observed.days || summary.period.current_day;
+  if (currentDay) {
+    const marker = powerChartPoint({ day: currentDay, kwh: 0 }, chart, box);
+    svg.appendChild(svgNode("line", {
+      class: "power-cumulative-current-day",
+      x1: marker.x.toFixed(1),
+      x2: marker.x.toFixed(1),
+      y1: box.top,
+      y2: box.top + box.height,
+    }));
+  }
+
+  appendPowerChartInterval(svg, chart, box);
+  chart.series.forEach((series) => appendPowerChartSeries(svg, chart, box, series));
+  const yTop = svgNode("text", {
+    class: "power-cumulative-axis-label",
+    x: 4,
+    y: box.top + 4,
+  });
+  yTop.textContent = formatKwh(maxKwh, 0);
+  const yBottom = svgNode("text", {
+    class: "power-cumulative-axis-label",
+    x: 18,
+    y: box.top + box.height + 4,
+  });
+  yBottom.textContent = "0";
+  const xStart = svgNode("text", {
+    class: "power-cumulative-axis-label",
+    x: box.left,
+    y: 166,
+  });
+  xStart.textContent = "1일";
+  const xEnd = svgNode("text", {
+    class: "power-cumulative-axis-label",
+    x: box.left + box.width,
+    y: 166,
+    "text-anchor": "end",
+  });
+  xEnd.textContent = `${chart.max_day}일`;
+  svg.append(yTop, yBottom, xStart, xEnd);
+  root.appendChild(svg);
+
+  const legend = document.createElement("div");
+  legend.className = "power-cumulative-legend";
+  if (chart.interval) {
+    const item = document.createElement("span");
+    item.className = "power-cumulative-legend-item";
+    const swatch = document.createElement("span");
+    swatch.className = "power-cumulative-swatch power-cumulative-interval";
+    const text = document.createElement("span");
+    text.textContent = chart.interval.label;
+    item.append(swatch, text);
+    legend.appendChild(item);
+  }
+  chart.series.forEach((series) => {
+    const item = document.createElement("span");
+    item.className = "power-cumulative-legend-item";
+    const swatch = document.createElement("span");
+    swatch.className = `power-cumulative-swatch power-cumulative-${series.id.replace(/_/g, "-")}`;
+    const text = document.createElement("span");
+    text.textContent = series.label;
+    item.append(swatch, text);
+    legend.appendChild(item);
+  });
+  root.appendChild(legend);
+  return root;
+}
+
+function renderPowerMonthlyPanel(response) {
+  const summary = forecastUtils.buildPowerMonthlySummary(response, state.series);
+  if (!summary) return null;
+  const panel = document.createElement("div");
+  panel.className = "power-month-panel";
+
+  const head = document.createElement("div");
+  head.className = "power-month-head";
+  const title = document.createElement("span");
+  title.className = "power-month-title";
+  title.textContent = "월 누적 계산";
+  const status = document.createElement("span");
+  status.className = `event-severity ${statusClass(response.status)}`.trim();
+  status.textContent = response.status;
+  head.append(title, status);
+  panel.appendChild(head);
+
+  const meta = document.createElement("div");
+  meta.className = "power-month-meta";
+  meta.textContent = powerPeriodLabel(summary) || "월 단위 요금 계산";
+  panel.appendChild(meta);
+
+  const graph = renderPowerCumulativeGraph(summary);
+  if (graph) panel.appendChild(graph);
+
+  const rows = document.createElement("div");
+  rows.className = "power-month-rows";
+  const observedDetail = compactParts([
+    summary.observed.days ? `${summary.observed.days}일 관측` : "",
+    timestampRangeText(summary.observed.start_timestamp, summary.observed.end_timestamp),
+  ]);
+  appendPowerMonthlyRow(rows, {
+    label: "현재 누적",
+    value: formatKwh(summary.observed.kwh),
+    detail: observedDetail,
+  });
+  appendPowerMonthlyRow(rows, {
+    label: "월말 예측 누적",
+    value: formatKwh(summary.forecast.projected_month_kwh),
+    detail: compactParts([
+      summary.forecast.covered_days != null ? `예측 ${summary.forecast.covered_days}일 반영` : "",
+      summary.forecast.extrapolated_days ? `외삽 ${summary.forecast.extrapolated_days}일` : "",
+      summary.forecast.remaining_days != null ? `남은 ${summary.forecast.remaining_days}일 기준` : "",
+    ]),
+    status: response.status,
+  });
+  if (summary.ground_truth) {
+    appendPowerMonthlyRow(rows, {
+      label: "실제 누적(GT)",
+      value: formatKwh(summary.ground_truth.kwh),
+      detail: compactParts([
+        `${summary.ground_truth.days}일 실제값`,
+        timestampRangeText(summary.ground_truth.start_timestamp, summary.ground_truth.end_timestamp),
+        summary.ground_truth.complete_month ? "월 전체" : "부분 GT",
+      ]),
+      status: summary.ground_truth.complete_month ? "ok" : "info",
+    });
+  }
+  appendPowerMonthlyRow(rows, {
+    label: "적용 누진 구간",
+    value: summary.tariff.active_tier || response.label,
+    status: response.status,
+  });
+  if (summary.tariff.next_tier_remaining_kwh != null) {
+    appendPowerMonthlyRow(rows, {
+      label: "다음 구간까지",
+      value: formatKwh(summary.tariff.next_tier_remaining_kwh),
+      detail: summary.tariff.next_tier ? `${summary.tariff.next_tier} 진입 전 여유` : "",
+      status: summary.tariff.next_tier_remaining_kwh <= 20 ? "warning" : "info",
+    });
+  }
+  panel.appendChild(rows);
+
+  const breakdown = document.createElement("div");
+  breakdown.className = "power-month-breakdown";
+  const breakdownParts = [
+    `관측 ${formatKwh(summary.observed.kwh)}`,
+    summary.forecast.covered_kwh != null ? `예측 ${formatKwh(summary.forecast.covered_kwh)}` : "",
+    summary.forecast.extrapolated_kwh ? `외삽 ${formatKwh(summary.forecast.extrapolated_kwh)}` : "",
+  ].filter(Boolean);
+  breakdown.textContent = `${breakdownParts.join(" + ")} = ${formatKwh(summary.forecast.projected_month_kwh)}`;
+  panel.appendChild(breakdown);
+  return panel;
+}
+
+function appendInlineMarkdown(root, text) {
+  const source = String(text || "");
+  const pattern = /(\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+?)`)/g;
+  let cursor = 0;
+  let match = pattern.exec(source);
+  while (match) {
+    if (match.index > cursor) {
+      root.appendChild(document.createTextNode(source.slice(cursor, match.index)));
+    }
+    if (match[2] || match[3]) {
+      const strong = document.createElement("strong");
+      strong.textContent = match[2] || match[3];
+      root.appendChild(strong);
+    } else {
+      const code = document.createElement("code");
+      code.textContent = match[4] || "";
+      root.appendChild(code);
+    }
+    cursor = match.index + match[0].length;
+    match = pattern.exec(source);
+  }
+  if (cursor < source.length) {
+    root.appendChild(document.createTextNode(source.slice(cursor)));
+  }
+}
+
+function appendMarkdownLine(root, line) {
+  const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+  const numbered = line.match(/^\s*(\d+[.)])\s+(.+)$/);
+  const row = document.createElement("div");
+  row.className = "usecase-description-line";
+  if (bullet || numbered) {
+    row.classList.add("list");
+    const marker = document.createElement("span");
+    marker.className = "usecase-description-marker";
+    marker.textContent = bullet ? "•" : numbered[1];
+    const body = document.createElement("span");
+    appendInlineMarkdown(body, bullet ? bullet[1] : numbered[2]);
+    row.append(marker, body);
+  } else {
+    appendInlineMarkdown(row, line);
+  }
+  root.appendChild(row);
+}
+
+function renderUsecaseDescription(root, text) {
+  root.replaceChildren();
+  const lines = String(text || "").split(/\r?\n/);
+  if (!lines.some((line) => line.trim())) {
+    return;
+  }
+  lines.forEach((line) => {
+    if (!line.trim()) {
+      const spacer = document.createElement("div");
+      spacer.className = "usecase-description-break";
+      root.appendChild(spacer);
+      return;
+    }
+    appendMarkdownLine(root, line);
+  });
+}
+
+function displayUsecaseLabel(response) {
+  if (!response) return "";
+  if (response.usecase_id === "power_tax_forecast") {
+    return "월말 전기요금 예측";
+  }
+  return response.label;
+}
+
 function renderUsecaseResult() {
   const response = state.lastUsecaseResponse;
   const usecase = activeUsecase();
@@ -1477,11 +2538,18 @@ function renderUsecaseResult() {
   if (!response) {
     kind.textContent = usecase ? usecase.kind : "idle";
     kind.className = "usecase-kind";
-    confidence.textContent = "confidence --";
-    label.textContent = usecase ? usecase.title : "No usecase run yet.";
-    description.textContent = usecase
-      ? usecase.text_description
-      : "Select a scenario and run it.";
+    description.className = "usecase-description";
+    confidence.textContent = state.isRunningUsecase && state.usecaseLiveStage
+      ? state.usecaseLiveStage
+      : "confidence --";
+    label.textContent = state.isRunningUsecase ? "Running usecase" : (
+      usecase ? usecase.title : "No usecase run yet."
+    );
+    renderUsecaseDescription(description, state.usecaseLiveDescription || (
+      state.isRunningUsecase && state.usecaseLiveStage
+        ? state.usecaseLiveStage
+        : (usecase ? usecase.text_description : "Select a scenario and run it.")
+    ));
     if (usecase) {
       usecase.required_series.forEach((name) => {
         metrics.appendChild(renderMetricItem({
@@ -1500,11 +2568,21 @@ function renderUsecaseResult() {
 
   kind.textContent = response.kind;
   kind.className = `usecase-kind ${statusClass(response.status)}`.trim();
-  confidence.textContent = `confidence ${(response.confidence * 100).toFixed(1)}%`;
-  label.textContent = response.label;
-  description.textContent = response.text_description;
-  response.metrics.forEach((metric) => metrics.appendChild(renderMetricItem(metric)));
-  if (response.events.length) {
+  confidence.textContent = state.isRunningUsecase && state.usecaseLiveStage
+    ? state.usecaseLiveStage
+    : `confidence ${(response.confidence * 100).toFixed(1)}%`;
+  label.textContent = displayUsecaseLabel(response);
+  renderUsecaseDescription(description, state.usecaseLiveDescription || response.text_description);
+  description.className = `usecase-description ${
+    state.usecaseStreamingLlm ? "streaming" : ""
+  }`.trim();
+  response.metrics.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
+  const powerMonthlyPanel = response.usecase_id === "power_tax_forecast"
+    ? renderPowerMonthlyPanel(response)
+    : null;
+  if (powerMonthlyPanel) {
+    events.appendChild(powerMonthlyPanel);
+  } else if (response.events.length) {
     response.events.forEach((event) => events.appendChild(renderEventItem(event)));
   } else {
     const empty = document.createElement("div");
@@ -1645,7 +2723,8 @@ function renderRawJson() {
     return;
   }
   $("result-meta").textContent = state.lastResponse
-    ? `${state.lastResponse.backend} · ${state.lastResponse.forecasts.length} forecast(s)`
+    ? `${state.lastResponse.backend} · ${state.lastResponse.model_id || "default"}`
+      + ` · ${state.lastResponse.forecasts.length} forecast(s)`
       + gtMetaSuffix(state.lastResponse)
     : "idle";
 }
@@ -1694,9 +2773,15 @@ function validateForecastForm(options = {}) {
     context: context.context,
     target: $("target-input").value.trim() || "value",
     modelOptions: modelOptions.value,
+    modelId: selectedModelId(),
   };
   if (!options.silent) setValidation("ready", "ok");
   return { ok: true, error: "", options: resolved };
+}
+
+function selectedModelId() {
+  const select = $("model-select");
+  return select && select.value ? select.value : null;
 }
 
 function readForecastOptions() {
@@ -1802,6 +2887,82 @@ async function runForecast() {
   }
 }
 
+function handleUsecaseStreamEvent(event) {
+  if (event.event === "stage") {
+    state.usecaseLiveStage = event.message || "";
+    setStatus(state.usecaseLiveStage);
+    renderUsecaseControls();
+    return;
+  }
+  if (event.event === "forecast") {
+    state.lastResponse = event.forecast || null;
+    state.usecaseLiveStage = "Forecast ready";
+    render();
+    return;
+  }
+  if (event.event === "usecase") {
+    state.lastUsecaseResponse = event.response || null;
+    state.lastResponse = state.lastUsecaseResponse
+      ? state.lastUsecaseResponse.forecast || state.lastResponse
+      : state.lastResponse;
+    state.usecaseLiveDescription = "";
+    state.usecaseLiveStage = "Usecase ready";
+    render();
+    return;
+  }
+  if (event.event === "llm_start") {
+    state.usecaseStreamingLlm = true;
+    state.usecaseLiveDescription = "";
+    state.usecaseLiveStage = event.message || "Generating LLM description";
+    setStatus(state.usecaseLiveStage);
+    renderUsecaseControls();
+    return;
+  }
+  if (event.event === "llm_delta") {
+    state.usecaseStreamingLlm = true;
+    state.usecaseLiveDescription += event.text || "";
+    renderUsecaseResult();
+    return;
+  }
+  if (event.event === "llm_done") {
+    state.usecaseStreamingLlm = false;
+    state.usecaseLiveDescription = event.text_description || state.usecaseLiveDescription;
+    state.usecaseLiveStage = "LLM description ready";
+    renderUsecaseResult();
+    return;
+  }
+  if (event.event === "done") {
+    state.lastUsecaseResponse = event.response || state.lastUsecaseResponse;
+    state.lastResponse = state.lastUsecaseResponse
+      ? state.lastUsecaseResponse.forecast || null
+      : null;
+    state.usecaseLiveStage = "";
+    state.usecaseLiveDescription = "";
+    state.usecaseStreamingLlm = false;
+    setStatus("usecase done", "ok");
+    render();
+    return;
+  }
+  if (event.event === "error") {
+    throw new Error(event.detail || "streaming usecase failed");
+  }
+}
+
+async function runUsecaseWithStream(usecaseId, body) {
+  if (!window.ReadableStream || !window.TextDecoder) {
+    state.lastUsecaseResponse = await api(`/api/usecases/${usecaseId}/run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    state.lastResponse = state.lastUsecaseResponse.forecast || null;
+    return;
+  }
+  await apiStream(`/api/usecases/${usecaseId}/run/stream`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  }, handleUsecaseStreamEvent);
+}
+
 async function runSelectedUsecase() {
   const usecase = activeUsecase();
   if (!usecase) {
@@ -1809,23 +2970,28 @@ async function runSelectedUsecase() {
     return;
   }
   state.isRunningUsecase = true;
-  setStatus("running usecase...");
+  state.usecaseLiveStage = "Starting usecase";
+  state.usecaseLiveDescription = "";
+  state.usecaseStreamingLlm = false;
+  setStatus(state.usecaseLiveStage);
   disableBusyControls(true);
   updateForecastButton();
   renderUsecaseControls();
   try {
     const body = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
-    state.lastUsecaseResponse = await api(`/api/usecases/${usecase.id}/run`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    state.lastResponse = state.lastUsecaseResponse.forecast || null;
-    setStatus("usecase done", "ok");
+    state.lastUsecaseResponse = null;
+    state.lastResponse = null;
+    await runUsecaseWithStream(usecase.id, body);
+    if (state.lastUsecaseResponse) setStatus("usecase done", "ok");
   } catch (err) {
+    state.usecaseStreamingLlm = false;
     setStatus(err.message, "err");
   } finally {
     state.isRunningUsecase = false;
     disableBusyControls(false);
+    state.usecaseLiveStage = "";
+    state.usecaseLiveDescription = "";
+    state.usecaseStreamingLlm = false;
     render();
   }
 }
@@ -1875,6 +3041,28 @@ function chronos2MultiseriesDemo() {
   });
 }
 
+function parseRealPowerDemoRows() {
+  const timestamps = [];
+  const values = [];
+  REAL_POWER_DEMO_ROWS.trim().split(/\n+/).forEach((line) => {
+    const [timestamp, rawValue] = line.split(",");
+    const value = Number(rawValue);
+    if (!timestamp || !Number.isFinite(value)) return;
+    timestamps.push(timestamp);
+    values.push(value);
+  });
+  return { timestamps, values };
+}
+
+function realPowerDemoDefinition() {
+  const parsed = parseRealPowerDemoRows();
+  return {
+    name: "daily_kwh_kepco_personal_202604",
+    values: parsed.values,
+    timestamps: parsed.timestamps,
+  };
+}
+
 function demoDefinitions(mode) {
   if (mode === "chronos2_multiseries") {
     const rows = chronos2MultiseriesDemo();
@@ -1892,6 +3080,9 @@ function demoDefinitions(mode) {
         values: rows.map((row) => Number(row.temperature.toFixed(4))),
       },
     ];
+  }
+  if (mode === "power_real") {
+    return [realPowerDemoDefinition()];
   }
   return [{
     name: "demo_wave",
@@ -1944,16 +3135,7 @@ function occupancyDemoDefinitions() {
 }
 
 function powerDemoDefinitions() {
-  const length = 24;
-  return [{
-    name: "daily_kwh",
-    values: Array.from({ length }, (_item, index) => {
-      const weekday = Math.sin((2 * Math.PI * index) / 7);
-      const cooling = Math.max(0, index - 12) * 0.22;
-      const event = index >= 17 && index <= 20 ? 2.1 : 0;
-      return Number((8.2 + weekday * 1.4 + cooling + event).toFixed(3));
-    }),
-  }];
+  return [realPowerDemoDefinition()];
 }
 
 function temperatureDemoDefinitions() {
@@ -1980,7 +3162,18 @@ function usecaseDemoConfig(usecaseId) {
   }
   if (usecaseId === "power_tax_forecast") {
     return {
-      horizon: 6,
+      horizon: 7,
+      modelOptions: {
+        tariff: {
+          voltage: "low",
+          year: 2026,
+          month: 4,
+          current_day: 24,
+          days_in_month: 31,
+          climate_rate_krw_per_kwh: 9,
+          fuel_adjustment_rate_krw_per_kwh: 5,
+        },
+      },
       series: powerDemoDefinitions(),
     };
   }
@@ -2003,7 +3196,7 @@ function loadUsecaseDemo() {
     id: state.nextSeriesId++,
     name: definition.name,
     values: definition.values,
-    timestamps: null,
+    timestamps: definition.timestamps || null,
     enabled: true,
   }));
   clearRunResults();
@@ -2011,7 +3204,10 @@ function loadUsecaseDemo() {
   state.isEditorOpen = false;
   state.editorMode = "text";
   $("horizon-input").value = String(demo.horizon);
-  $("model-options-input").value = "";
+  state.horizonTouched = false;
+  $("model-options-input").value = demo.modelOptions
+    ? JSON.stringify(demo.modelOptions, null, 2)
+    : "";
   $("target-input").value = "value";
   $("context-tail-input").value = "";
   $("context-start-input").value = "";
@@ -2030,7 +3226,9 @@ function initialDemoMode() {
 }
 
 function demoLabel(mode) {
-  return mode === "chronos2_multiseries" ? "Multi-series" : "Wave";
+  if (mode === "chronos2_multiseries") return "Multi-series";
+  if (mode === "power_real") return "Real Power";
+  return "Wave";
 }
 
 function setDemoButtonLabel() {
@@ -2045,13 +3243,14 @@ function loadConfiguredDemo() {
     id: state.nextSeriesId++,
     name: definition.name,
     values: definition.values,
-    timestamps: null,
+    timestamps: definition.timestamps || null,
     enabled: true,
   }));
   clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = false;
   state.editorMode = "text";
+  state.horizonTouched = false;
   clearSeriesForm();
   clampRangeContextToSelectedLength();
   setStatus("");
@@ -2115,6 +3314,7 @@ async function uploadFiles(files) {
 }
 
 function refreshAfterControlChange() {
+  syncHorizonToRangeHoldout();
   updateContextControls();
   updateForecastButton();
   renderInputChart();
@@ -2124,6 +3324,7 @@ function wireContextControls() {
   document.querySelectorAll(".context-mode-input").forEach((input) => {
     input.addEventListener("change", () => {
       applyContextDefaultsForMode();
+      syncHorizonToRangeHoldout();
       refreshAfterControlChange();
     });
   });
@@ -2131,12 +3332,15 @@ function wireContextControls() {
     "context-tail-input",
     "context-start-input",
     "context-end-input",
-    "horizon-input",
     "quantiles-input",
     "target-input",
     "model-options-input",
   ].forEach((id) => {
     $(id).addEventListener("input", refreshAfterControlChange);
+  });
+  $("horizon-input").addEventListener("input", () => {
+    state.horizonTouched = true;
+    refreshAfterControlChange();
   });
   $("quantiles-input").addEventListener("change", () => {
     state.quantilesTouched = true;

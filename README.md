@@ -35,6 +35,15 @@ Chronos-2를 실제로 실행하려면 opt-in extra를 함께 설치한다.
 uv sync --extra dev --extra chronos2
 ```
 
+Chronos-2와 Qwen3.5 로컬 LLM을 함께 데모하려면 main venv에는 `llm` extra만
+추가한다. `configs/chronos2-qwen-local.yaml`은 Chronos-2 forecast를 별도
+`uv run --isolated` subprocess에서 실행해서 Chronos-2가 요구하는
+`transformers<5`와 Qwen3.5가 요구하는 `transformers>=5.2` 충돌을 피한다.
+
+```bash
+uv sync --extra dev --extra llm
+```
+
 ### uv 없이 pip만 사용하는 경우
 
 서버 정책상 `uv` 설치가 어렵다면 표준 venv와 pip로도 실행할 수 있다.
@@ -50,6 +59,12 @@ Chronos-2까지 설치하려면 extra를 함께 설치한다.
 
 ```bash
 python -m pip install -e ".[dev,chronos2]"
+```
+
+Chronos-2 + Qwen3.5 LLM demo config를 실행하려면:
+
+```bash
+python -m pip install -e ".[dev,llm]"
 ```
 
 ## 실행
@@ -78,6 +93,24 @@ uv run tsfm-playground --config configs/chronos2-local.yaml --host 127.0.0.1 --p
 
 이 config는 Hugging Face 모델 ID `amazon/chronos-2` 사용을 명시적으로 허용한다.
 로컬 캐시에 모델이 없으면 첫 forecast 시점에 adapter가 다운로드를 시도할 수 있다.
+
+### Chronos-2 + Qwen LLM 실행
+
+`configs/chronos2-qwen-local.yaml`은 forecast model selector를
+`amazon/chronos-2` 전용으로 두고, 전력 usecase 설명 생성을 `Qwen/Qwen3.5-0.8B`
+Transformers provider로 연결한다. Qwen3.5는 main server venv에서
+`transformers>=5.2,<5.3`로 실행하고, Chronos-2 forecast는 isolated subprocess가
+`chronos-forecasting==2.2.2`와 `transformers==4.57.6`을 사용한다.
+
+```bash
+uv run tsfm-playground --config configs/chronos2-qwen-local.yaml --host 127.0.0.1 --port 8017
+```
+
+LLM은 `raw.llm_prompt` JSON을 한국어 설명으로 바꾸는 역할만 한다. 전력 사용량,
+누진 구간, 예상 전기요금 계산은 서버의 deterministic tariff 계산이 먼저 수행한다.
+로컬 smoke 기준으로 Qwen3.5의 `qwen3_5` architecture는 `transformers 5.2.0`부터
+인식되지만, Chronos-2는 `transformers 5.x`에서 평균선에 가까운 품질 저하가 발생해
+격리 실행이 필요하다.
 
 ### 헬스체크
 
@@ -126,12 +159,41 @@ Forecast UI는 입력 시계열 전체(`Full`), 마지막 N개(`Last N`), 또는
 상단 `Usecase Scenario` 패널은 데모용으로 세 가지 시나리오를 제공한다.
 
 - `재실/비재실 판단`: 전력, CO2, Wi-Fi activity를 이용한 classification
-- `전력 사용량 및 누진세 리스크`: 기존 forecast backend 결과와 누진 구간 설명을 결합한 forecasting
+- `전력 사용량 및 누진세 리스크`: 기존 forecast backend 결과, 주택용 누진 구간 계산, 예상 청구액, LLM 설명용 JSON prompt를 결합한 forecasting
 - `이상온도 탐지`: 온도 시계열의 robust anomaly detection
 
 각 시나리오는 `Load Data`로 demo series를 주입하고 `Run Usecase`로 실행한다.
 결과는 label, confidence, metrics, events, text description, raw JSON으로 표시된다.
-현재 text description은 deterministic demo 설명이며, LLM provider를 붙일 때 같은 응답 필드를 교체하면 된다.
+기본 화면은 `power_real` demo로 시작하며, `/Users/atoz/2026-phase-2/power_forecast_v1_20260604/datasets/kepco_personal/house_user_daily.csv`의 `2025-01-01`~`2026-04-24` 일별 kWh 구간을 사용한다.
+전력요금/누진세 계산은 긴 context 전체를 합산하지 않고 `model_options.tariff.current_day` 기준 마지막 청구월 tail window만 사용한다.
+LLM provider가 비활성화되었거나 로드에 실패하면 text description은 deterministic demo 설명으로 유지된다.
+LLM provider가 활성화되면 같은 응답 필드를 LLM 생성 설명으로 교체하고, raw JSON의 `llm.status`에 `generated` 또는 `fallback` 상태를 남긴다.
+UI의 `Run Usecase`는 가능한 경우 `/api/usecases/{usecase_id}/run/stream`을 사용한다.
+전력 usecase는 forecast, 요금 계산, deterministic 결과를 먼저 표시한 뒤 LLM 생성 문장을
+`llm_delta` 이벤트로 실시간 갱신한다. streaming을 지원하지 않는 브라우저에서는 기존
+`/api/usecases/{usecase_id}/run` JSON endpoint로 fallback한다.
+LLM 설명에 포함된 제한적 Markdown(`**bold**`, inline code, 줄바꿈, bullet/numbered line)은
+프론트에서 안전한 DOM 노드로 렌더링한다.
+전력 usecase의 `누진 구간` metric label은 hover/focus tooltip으로 해당 월/계절의
+1단계, 2단계, 3단계 구간 기준과 단가를 보여준다.
+전력 시나리오는 raw JSON에 `usage`, `bill`, `risk_flags`, `llm_prompt`를 포함한다.
+`llm_prompt.user.facts`는 현재 누적 사용량, forecast 기반 월말 예측 사용량, 구간별 kWh/단가/금액, 기본요금, 기후환경요금, 연료비조정요금, 부가세, 전력산업기반기금, 예상 청구액을 담는다.
+LLM은 이 JSON 사실을 설명 문장으로 바꾸는 역할만 맡고, 요금 계산은 서버에서 먼저 끝낸다.
+요금 옵션은 request의 `model_options.tariff`로 조정한다.
+
+```json
+{
+  "tariff": {
+    "voltage": "low",
+    "year": 2026,
+    "month": 4,
+    "current_day": 24,
+    "days_in_month": 31,
+    "climate_rate_krw_per_kwh": 9,
+    "fuel_adjustment_rate_krw_per_kwh": 5
+  }
+}
+```
 
 ## Input Series 패널
 

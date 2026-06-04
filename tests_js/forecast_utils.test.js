@@ -148,10 +148,17 @@ test("buildForecastRequest includes only enabled tail-windowed series", () => {
       { id: 1, name: "A", values: [1, 2, 3, 4], enabled: true },
       { id: 2, name: "B", values: [3, 4], enabled: false },
     ],
-    { horizon: 2, quantiles: [0.5], target: "value", contextWindow: 2 },
+    {
+      horizon: 2,
+      quantiles: [0.5],
+      target: "value",
+      contextWindow: 2,
+      modelId: "chronos2-amazon",
+    },
   );
   assert.deepEqual(request.series, [{ id: "1", name: "A", values: [3, 4] }]);
   assert.equal(request.horizon, 2);
+  assert.equal(request.model_id, "chronos2-amazon");
   assert.deepEqual(request.context, {
     mode: "tail",
     start_index: null,
@@ -295,6 +302,199 @@ test("buildForecastTraces uses timestamps when available", () => {
   assert.deepEqual(traces[1].x, ["2026-01-03"]);
 });
 
+test("buildForecastTraces extends date timestamps when forecast timestamps are missing", () => {
+  const traces = utils.buildForecastTraces({
+    input_echo: [{ id: "a", values: [1, 2], timestamps: ["2026-01-01", "2026-01-02"] }],
+    forecasts: [
+      {
+        id: "a",
+        point: [3, 4],
+        quantiles: { "0.5": [3, 4] },
+      },
+    ],
+  });
+  assert.deepEqual(traces[0].x, ["2026-01-01", "2026-01-02"]);
+  assert.deepEqual(traces[1].x, ["2026-01-03", "2026-01-04"]);
+});
+
+test("buildGroundTruthTraces uses original timestamps for range holdout", () => {
+  const response = {
+    context: { mode: "range", start_index: 1, end_index: 3, original_lengths: { a: 5 } },
+    input_echo: [{ id: "a", values: [2, 3], timestamps: ["2026-01-02", "2026-01-03"] }],
+    forecasts: [{ id: "a", point: [4, 5], quantiles: { "0.5": [4, 5] } }],
+  };
+  const originalSeries = [{
+    id: "a",
+    values: [1, 2, 3, 4, 5],
+    timestamps: ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"],
+    enabled: true,
+  }];
+  const traces = utils.buildGroundTruthTraces(response, originalSeries);
+  assert.equal(traces.length, 1);
+  assert.deepEqual(traces[0].x, ["2026-01-04", "2026-01-05"]);
+  assert.deepEqual(traces[0].y, [4, 5]);
+});
+
+test("buildPowerMonthlySummary includes timestamped month ground truth when range holds out actuals", () => {
+  const response = {
+    usecase_id: "power_tax_forecast",
+    label: "1단계",
+    raw: {
+      period: {
+        year: 2026,
+        month: 6,
+        days_in_month: 7,
+        current_day: 5,
+        remaining_days: 2,
+      },
+      billing_window: {
+        observed_days: 5,
+        start_timestamp: "2026-06-01",
+        end_timestamp: "2026-06-05",
+      },
+      usage: {
+        observed_kwh: 60,
+        forecast_window_kwh: 31,
+        forecast_covered_kwh: 31,
+        forecast_covered_days: 2,
+        forecast_horizon_days: 2,
+        extrapolated_kwh: 0,
+        extrapolated_days: 0,
+        projected_month_kwh: 91,
+        remaining_days: 2,
+      },
+      bill: {
+        contract: { label: "주택용 저압" },
+        season: { label: "기타" },
+        active_tier: "1단계",
+        next_tier: { tier: "2단계", remaining_kwh: 109 },
+      },
+    },
+    forecast: {
+      context: { mode: "range", start_index: 0, end_index: 5, original_lengths: { daily: 7 } },
+      forecasts: [{
+        id: "daily",
+        point: [15, 16],
+        quantiles: {
+          "0.1": [14, 15],
+          "0.5": [15, 16],
+          "0.9": [16, 18],
+        },
+      }],
+    },
+    input_echo: [{
+      id: "daily",
+      values: [10, 11, 12, 13, 14],
+      timestamps: [
+        "2026-06-01",
+        "2026-06-02",
+        "2026-06-03",
+        "2026-06-04",
+        "2026-06-05",
+      ],
+    }],
+  };
+  const originalSeries = [{
+    id: "daily",
+    values: [10, 11, 12, 13, 14, 15, 16],
+    timestamps: [
+      "2026-06-01",
+      "2026-06-02",
+      "2026-06-03",
+      "2026-06-04",
+      "2026-06-05",
+      "2026-06-06",
+      "2026-06-07",
+    ],
+    enabled: true,
+  }];
+
+  const summary = utils.buildPowerMonthlySummary(response, originalSeries);
+  assert.equal(summary.period.contract_label, "주택용 저압");
+  assert.equal(summary.observed.kwh, 60);
+  assert.equal(summary.forecast.projected_month_kwh, 91);
+  assert.equal(summary.tariff.next_tier_remaining_kwh, 109);
+  assert.deepEqual(summary.ground_truth, {
+    kwh: 91,
+    days: 7,
+    future_days: 2,
+    start_timestamp: "2026-06-01",
+    end_timestamp: "2026-06-07",
+    complete_month: true,
+  });
+  assert.equal(summary.chart.max_day, 7);
+  assert.equal(summary.chart.max_kwh, 94);
+  assert.equal(summary.chart.interval.label, "예측 구간 q0.1-q0.9");
+  assert.deepEqual(
+    summary.chart.interval.low_points.map((point) => [point.day, point.kwh]),
+    [[5, 60], [6, 74], [7, 89]],
+  );
+  assert.deepEqual(
+    summary.chart.interval.high_points.map((point) => [point.day, point.kwh]),
+    [[5, 60], [6, 76], [7, 94]],
+  );
+  assert.deepEqual(summary.chart.series.map((series) => series.id), [
+    "observed",
+    "forecast",
+    "ground_truth",
+  ]);
+  assert.deepEqual(
+    summary.chart.series[0].points.map((point) => [point.day, point.kwh]),
+    [[1, 10], [2, 21], [3, 33], [4, 46], [5, 60]],
+  );
+  assert.deepEqual(
+    summary.chart.series[1].points.map((point) => [point.day, point.kwh]),
+    [[5, 60], [6, 75], [7, 91]],
+  );
+  assert.deepEqual(
+    summary.chart.series[2].points.map((point) => [point.day, point.kwh]),
+    [[1, 10], [2, 21], [3, 33], [4, 46], [5, 60], [6, 75], [7, 91]],
+  );
+});
+
+test("buildPowerMonthlySummary hides ground truth without timestamped future month data", () => {
+  const response = {
+    usecase_id: "power_tax_forecast",
+    label: "1단계",
+    raw: {
+      period: { year: 2026, month: 6, days_in_month: 7, current_day: 5 },
+      billing_window: {
+        observed_days: 5,
+        start_timestamp: "2026-06-01",
+        end_timestamp: "2026-06-05",
+      },
+      usage: { observed_kwh: 60, projected_month_kwh: 91 },
+      bill: { active_tier: "1단계" },
+    },
+    forecast: {
+      context: { mode: "range", start_index: 0, end_index: 5, original_lengths: { daily: 5 } },
+      forecasts: [{ id: "daily", point: [15, 16] }],
+    },
+  };
+
+  assert.equal(
+    utils.buildPowerMonthlySummary(response, [{
+      id: "daily",
+      values: [10, 11, 12, 13, 14],
+      timestamps: [
+        "2026-06-01",
+        "2026-06-02",
+        "2026-06-03",
+        "2026-06-04",
+        "2026-06-05",
+      ],
+    }]).ground_truth,
+    null,
+  );
+  assert.equal(
+    utils.buildPowerMonthlySummary(response, [{
+      id: "daily",
+      values: [10, 11, 12, 13, 14, 15, 16],
+    }]).ground_truth,
+    null,
+  );
+});
+
 test("buildInputContextTraces overlays the selected context", () => {
   const resolved = utils.resolveContextSpec(
     [{ id: "a", values: [1, 2, 3, 4], enabled: true }],
@@ -309,6 +509,37 @@ test("buildInputContextTraces overlays the selected context", () => {
   assert.equal(traces[1].meta.role, "input-context");
   assert.deepEqual(traces[1].x, [1, 2]);
   assert.deepEqual(traces[1].y, [2, 3]);
+});
+
+test("rangeAxisBounds returns numeric bounds for index axes", () => {
+  const context = { mode: "range", startIndex: 1, endIndex: 3 };
+  const bounds = utils.rangeAxisBounds(
+    [{ id: "a", values: [1, 2, 3, 4], enabled: true }],
+    context,
+  );
+  assert.deepEqual(bounds, {
+    x0: 0.5,
+    x1: 2.5,
+    xMid: 1.5,
+    axisType: "linear",
+  });
+});
+
+test("rangeAxisBounds converts timestamped ranges to date-axis boundaries", () => {
+  const context = { mode: "range", startIndex: 1, endIndex: 3 };
+  const bounds = utils.rangeAxisBounds(
+    [{
+      id: "a",
+      values: [1, 2, 3, 4],
+      timestamps: ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"],
+      enabled: true,
+    }],
+    context,
+  );
+  assert.equal(bounds.axisType, "date");
+  assert.equal(bounds.x0, "2026-01-01T12:00:00.000Z");
+  assert.equal(bounds.x1, "2026-01-03T12:00:00.000Z");
+  assert.equal(bounds.xMid, "2026-01-02T12:00:00.000Z");
 });
 
 test("rangeFromSelectedPoints returns an exclusive end index", () => {

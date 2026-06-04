@@ -391,6 +391,94 @@ textarea {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.45;
+}
+
+.usecase-description {
+  display: grid;
+  gap: 4px;
+}
+
+.usecase-description.streaming {
+  padding-left: 8px;
+  border-left: 2px solid var(--accent);
+  color: var(--text);
+}
+
+.usecase-description strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.glossary-term {
+  position: relative;
+  display: inline-block;
+  border-bottom: 1px dotted var(--accent);
+  color: var(--text);
+  cursor: help;
+  outline: none;
+}
+
+.glossary-term::after {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--panel-bg);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  content: attr(data-tooltip);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 120ms ease, transform 120ms ease;
+  white-space: pre-line;
+}
+
+.glossary-term:hover::after,
+.glossary-term:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.glossary-term:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.usecase-description code {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--soft-bg);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.usecase-description-line.list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px;
+}
+
+.usecase-description-marker {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.usecase-description-break {
+  min-height: 4px;
 }
 
 .usecase-output {
@@ -401,7 +489,8 @@ textarea {
 
 .usecase-result,
 .metric-item,
-.event-item {
+.event-item,
+.power-month-panel {
   min-width: 0;
   padding: 10px;
   border: 1px solid var(--border);
@@ -431,13 +520,16 @@ textarea {
 }
 
 .metric-item,
-.event-item {
+.event-item,
+.power-month-panel {
   display: grid;
   gap: 4px;
 }
 
 .metric-head,
-.event-head {
+.event-head,
+.power-month-head,
+.power-month-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -445,13 +537,16 @@ textarea {
 }
 
 .metric-label,
-.event-label {
+.event-label,
+.power-month-title,
+.power-month-row-label {
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
 }
 
-.metric-value {
+.metric-value,
+.power-month-row-value {
   color: var(--text);
   font-family: var(--mono);
   font-size: 18px;
@@ -461,6 +556,165 @@ textarea {
 .event-description {
   color: var(--muted);
   font-size: 12px;
+}
+
+.power-month-panel {
+  gap: 10px;
+}
+
+.power-month-title {
+  color: var(--text);
+}
+
+.power-cumulative-graph {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 0 2px;
+}
+
+.power-cumulative-graph svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 148px;
+  overflow: visible;
+}
+
+.power-cumulative-grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.power-cumulative-axis,
+.power-cumulative-current-day {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.power-cumulative-current-day {
+  stroke-dasharray: 3 4;
+}
+
+.power-cumulative-line {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.power-cumulative-interval {
+  fill: var(--chart-band);
+  stroke: none;
+}
+
+.power-cumulative-dot {
+  fill: var(--panel-bg);
+  stroke-width: 2;
+}
+
+.power-cumulative-observed {
+  stroke: var(--chart-line);
+}
+
+.power-cumulative-forecast {
+  stroke: var(--ok);
+  stroke-dasharray: 5 4;
+}
+
+.power-cumulative-ground-truth {
+  stroke: var(--gt-line);
+  stroke-dasharray: 2 4;
+}
+
+.power-cumulative-dot.power-cumulative-forecast,
+.power-cumulative-dot.power-cumulative-ground-truth {
+  stroke-dasharray: none;
+}
+
+.power-cumulative-axis-label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.power-cumulative-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.power-cumulative-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.power-cumulative-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid currentColor;
+}
+
+.power-cumulative-swatch.power-cumulative-observed {
+  color: var(--chart-line);
+}
+
+.power-cumulative-swatch.power-cumulative-forecast {
+  color: var(--ok);
+  border-top-style: dashed;
+}
+
+.power-cumulative-swatch.power-cumulative-ground-truth {
+  color: var(--gt-line);
+  border-top-style: dotted;
+}
+
+.power-cumulative-swatch.power-cumulative-interval {
+  width: 14px;
+  height: 8px;
+  border: 1px solid color-mix(in srgb, var(--ok) 55%, var(--border));
+  background: var(--chart-band);
+}
+
+.power-month-meta,
+.power-month-row-detail,
+.power-month-breakdown {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.power-month-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.power-month-row {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.power-month-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.power-month-row-status {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.power-month-breakdown {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  line-height: 1.45;
 }
 
 .usecase-status-ok {
