@@ -32,7 +32,14 @@ from .schemas import (
 )
 from .sessions import Session, SessionManager
 from .ts_parsing import FileParseError, parse_upload
-from .usecases import forecast_request_for_usecase, list_usecases, run_usecase, usecase_exists
+from .usecases import (
+    forecast_request_for_usecase,
+    list_usecases,
+    run_usecase,
+    usecase_exists,
+    usecase_requires_forecast,
+    usecase_uses_llm_description,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +218,7 @@ def create_app(
             )
         try:
             forecast_result = None
-            if usecase_id == "power_tax_forecast":
+            if usecase_requires_forecast(usecase_id):
                 forecast_req = forecast_request_for_usecase(body, model_id)
                 forecast_result = await anyio.to_thread.run_sync(
                     _manager(request).forecast,
@@ -219,7 +226,7 @@ def create_app(
                     forecast_req,
                 )
             result = run_usecase(usecase_id, body, forecast=forecast_result)
-            if usecase_id == "power_tax_forecast":
+            if usecase_uses_llm_description(usecase_id):
                 result = await anyio.to_thread.run_sync(
                     apply_llm_description,
                     result,
@@ -252,7 +259,7 @@ def create_app(
             try:
                 yield _json_stream_event("stage", message="Preparing usecase")
                 forecast_result: ForecastResponse | None = None
-                if usecase_id == "power_tax_forecast":
+                if usecase_requires_forecast(usecase_id):
                     yield _json_stream_event("stage", message="Running forecast")
                     forecast_req = forecast_request_for_usecase(body, model_id)
                     forecast_result = _manager(request).forecast(model_id, forecast_req)
@@ -262,7 +269,7 @@ def create_app(
                 result = run_usecase(usecase_id, body, forecast=forecast_result)
                 yield _json_stream_event("usecase", response=_model_payload(result))
 
-                if usecase_id == "power_tax_forecast":
+                if usecase_uses_llm_description(usecase_id):
                     prompt = result.raw.get("llm_prompt")
                     if isinstance(prompt, dict):
                         yield _json_stream_event("llm_start", message="Generating LLM description")

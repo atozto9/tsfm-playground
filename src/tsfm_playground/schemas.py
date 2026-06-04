@@ -171,6 +171,8 @@ class UsecaseInfo(BaseModel):
     summary: str
     required_series: list[str] = Field(default_factory=list)
     text_description: str
+    requires_forecast: bool = False
+    llm_description: bool = False
 
 
 class UsecasesResponse(BaseModel):

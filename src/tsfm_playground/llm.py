@@ -507,8 +507,6 @@ def apply_llm_description(
     response: UsecaseResponse,
     manager: LlmManager,
 ) -> UsecaseResponse:
-    if response.usecase_id != "power_tax_forecast":
-        return response
     prompt = response.raw.get("llm_prompt")
     if not isinstance(prompt, dict):
         return response
