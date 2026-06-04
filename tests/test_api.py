@@ -97,6 +97,8 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
     assert "actual_window" in resp.text
     assert "forecast_quantile_band" in resp.text
+    assert "activateUsecase(event.target.value, { loadDemo: true })" in resp.text
+    assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
 
 

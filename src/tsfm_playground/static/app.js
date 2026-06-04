@@ -2087,9 +2087,7 @@ function renderUsecaseCards() {
     if (usecase.id === state.activeUsecaseId) card.classList.add("active");
     card.disabled = isBusy();
     card.addEventListener("click", () => {
-      state.activeUsecaseId = usecase.id;
-      state.lastUsecaseResponse = null;
-      render();
+      activateUsecase(usecase.id, { loadDemo: true });
     });
 
     const title = document.createElement("div");
@@ -3234,6 +3232,17 @@ function activeUsecase() {
   return state.usecases.find((item) => item.id === state.activeUsecaseId) || null;
 }
 
+function activateUsecase(usecaseId, options = {}) {
+  if (!usecaseId) return;
+  state.activeUsecaseId = usecaseId;
+  state.lastUsecaseResponse = null;
+  if (options.loadDemo) {
+    loadUsecaseDemo();
+    return;
+  }
+  render();
+}
+
 function occupancyDemoDefinitions() {
   const length = 72;
   return [
@@ -3644,9 +3653,7 @@ function wireControls() {
   });
   $("usecase-select").addEventListener("change", (event) => {
     if (!event.target.value) return;
-    state.activeUsecaseId = event.target.value;
-    state.lastUsecaseResponse = null;
-    render();
+    activateUsecase(event.target.value, { loadDemo: true });
   });
   wireContextControls();
   wireDrawControls();
