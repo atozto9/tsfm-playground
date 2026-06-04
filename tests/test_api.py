@@ -202,6 +202,13 @@ def test_usecases_lists_demo_scenarios(client):
         "forecasting",
         "anomaly",
     ]
+    capabilities = {item["id"]: item for item in body["usecases"]}
+    assert capabilities["occupancy_classification"]["requires_forecast"] is False
+    assert capabilities["occupancy_classification"]["llm_description"] is False
+    assert capabilities["power_tax_forecast"]["requires_forecast"] is True
+    assert capabilities["power_tax_forecast"]["llm_description"] is True
+    assert capabilities["temperature_anomaly"]["requires_forecast"] is False
+    assert capabilities["temperature_anomaly"]["llm_description"] is False
 
 
 def test_occupancy_usecase_returns_classification_description(client):

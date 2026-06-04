@@ -68,6 +68,27 @@ def test_apply_llm_description_replaces_text_for_natural_language():
     assert response.text_description.startswith("현재 누적 사용량")
 
 
+def test_apply_llm_description_uses_prompt_for_non_power_usecases():
+    response = UsecaseResponse(
+        usecase_id="future_llm_usecase",
+        title="Future",
+        kind="forecasting",
+        status="ok",
+        label="ok",
+        confidence=1.0,
+        text_description="deterministic description",
+        raw={"llm_prompt": {"system": "system", "user": {"facts": {}}}},
+    )
+
+    response = apply_llm_description(
+        response,
+        StaticLlmManager("LLM generated explanation."),
+    )
+
+    assert response.text_description == "LLM generated explanation."
+    assert response.raw["llm"]["status"] == "generated"
+
+
 def test_apply_llm_description_corrects_hallucinated_expected_bill():
     response = apply_llm_description(
         _power_response_with_bill(),
