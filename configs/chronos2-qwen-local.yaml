@@ -1,0 +1,47 @@
+# Chronos-2 forecast + Qwen local LLM demo config.
+#
+# First forecast/usecase run may download and load the remote model ids below.
+# Run:
+#   uv run tsfm-playground --config configs/chronos2-qwen-local.yaml --host 127.0.0.1 --port 8017
+
+server:
+  host: "0.0.0.0"
+  port: 8017
+
+forecast:
+  horizon: 7
+  quantiles: [0.1, 0.5, 0.9]
+  max_horizon: 1024
+
+serving:
+  session_timeout_s: 1800
+
+ui:
+  initial_demo: power_real
+
+models:
+  - id: "chronos2-amazon"
+    label: "Chronos-2 amazon/chronos-2 isolated"
+    backend: chronos2-isolated
+    model_id: "amazon/chronos-2"
+    device: "cpu"
+    preload: false
+    allow_remote_download: true
+    backend_options:
+      chronos_version: "2.2.2"
+      transformers_version: "4.57.6"
+      timeout_s: 300
+
+llm:
+  enabled: true
+  provider: transformers
+  model_id: "Qwen/Qwen3.5-0.8B"
+  device: "mps"
+  allow_remote_download: true
+  preload: false
+  max_new_tokens: 384
+  temperature: 0.2
+  top_p: 0.9
+  llm_options:
+    task: image-text-to-text
+    torch_dtype: auto

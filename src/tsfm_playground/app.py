@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,12 +10,13 @@ from typing import Annotated
 
 import anyio
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .backends import BackendLoadError, ModelManager
 from .config import Settings, settings_from_args
+from .llm import LlmManager, apply_llm_description, response_with_llm_result
 from .schemas import (
     ForecastRequest,
     ForecastResponse,
@@ -59,6 +61,13 @@ def _manager(request: Request) -> ModelManager:
     return manager
 
 
+def _llm_manager(request: Request) -> LlmManager:
+    manager: LlmManager | None = getattr(request.app.state, "llm_manager", None)
+    if manager is None:
+        raise HTTPException(503, "LLM manager not initialized")
+    return manager
+
+
 def _get_session(request: Request) -> Session:
     if hasattr(request.state, "_session"):
         return request.state._session
@@ -72,12 +81,27 @@ def _get_session(request: Request) -> Session:
     return session
 
 
+def _json_stream_event(event: str, **payload: object) -> str:
+    return json.dumps({"event": event, **payload}, ensure_ascii=False) + "\n"
+
+
+def _model_payload(value: object) -> object:
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")  # type: ignore[no-any-return, attr-defined]
+    return value
+
+
 def _forecast_defaults(settings: Settings) -> dict[str, object]:
     return {
         "horizon": settings.forecast.horizon,
         "quantiles": list(settings.forecast.quantiles),
         "max_horizon": settings.forecast.max_horizon,
         "initial_demo": settings.ui.initial_demo,
+        "llm": {
+            "enabled": settings.llm.enabled,
+            "provider": settings.llm.provider,
+            "model_id": settings.llm.model_path or settings.llm.model_id,
+        },
     }
 
 
@@ -94,6 +118,8 @@ def create_app(
         app.state.settings = settings
         app.state.model_manager = model_manager or ModelManager.from_settings(settings)
         app.state.model_manager.load_initial()
+        app.state.llm_manager = LlmManager.from_settings(settings)
+        app.state.llm_manager.load_initial()
         app.state.session_mgr = session_mgr or SessionManager(
             default_model_id=app.state.model_manager.default_model_id,
             timeout_s=settings.serving.session_timeout_s,
@@ -102,6 +128,7 @@ def create_app(
             yield
         finally:
             app.state.model_manager = None
+            app.state.llm_manager = None
             app.state.session_mgr = None
 
     app = FastAPI(title="tsfm-playground", version="0.1.0", lifespan=lifespan)
@@ -191,11 +218,81 @@ def create_app(
                     model_id,
                     forecast_req,
                 )
-            return run_usecase(usecase_id, body, forecast=forecast_result)
+            result = run_usecase(usecase_id, body, forecast=forecast_result)
+            if usecase_id == "power_tax_forecast":
+                result = await anyio.to_thread.run_sync(
+                    apply_llm_description,
+                    result,
+                    _llm_manager(request),
+                )
+            return result
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         except (BackendLoadError, ImportError, RuntimeError, ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/usecases/{usecase_id}/run/stream")
+    async def run_usecase_stream_endpoint(
+        request: Request,
+        usecase_id: str,
+        body: UsecaseRequest,
+    ) -> StreamingResponse:
+        if not usecase_exists(usecase_id):
+            raise HTTPException(404, f"Unknown usecase_id {usecase_id!r}.")
+        session = _get_session(request)
+        model_id = body.model_id or session.model_id
+        if body.horizon > settings.forecast.max_horizon:
+            raise HTTPException(
+                422,
+                f"horizon must be <= configured max_horizon ({settings.forecast.max_horizon}).",
+            )
+        body = body.model_copy(update={"model_id": model_id})
+
+        def events():
+            try:
+                yield _json_stream_event("stage", message="Preparing usecase")
+                forecast_result: ForecastResponse | None = None
+                if usecase_id == "power_tax_forecast":
+                    yield _json_stream_event("stage", message="Running forecast")
+                    forecast_req = forecast_request_for_usecase(body, model_id)
+                    forecast_result = _manager(request).forecast(model_id, forecast_req)
+                    yield _json_stream_event("forecast", forecast=_model_payload(forecast_result))
+
+                yield _json_stream_event("stage", message="Calculating usecase")
+                result = run_usecase(usecase_id, body, forecast=forecast_result)
+                yield _json_stream_event("usecase", response=_model_payload(result))
+
+                if usecase_id == "power_tax_forecast":
+                    prompt = result.raw.get("llm_prompt")
+                    if isinstance(prompt, dict):
+                        yield _json_stream_event("llm_start", message="Generating LLM description")
+                        final_llm = None
+                        for llm_result in _llm_manager(request).stream(prompt):
+                            if llm_result.status == "delta":
+                                yield _json_stream_event("llm_delta", text=llm_result.text or "")
+                            else:
+                                final_llm = llm_result
+                        if final_llm is not None:
+                            result = response_with_llm_result(result, final_llm)
+                            yield _json_stream_event(
+                                "llm_done",
+                                llm=result.raw.get("llm", final_llm.to_raw()),
+                                text_description=result.text_description,
+                            )
+
+                yield _json_stream_event("done", response=_model_payload(result))
+            except KeyError as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=404)
+            except (
+                BackendLoadError,
+                ImportError,
+                RuntimeError,
+                ValueError,
+                TypeError,
+            ) as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=422)
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
 
     @app.exception_handler(HTTPException)
     async def http_exc_handler(_request: Request, exc: HTTPException) -> JSONResponse:

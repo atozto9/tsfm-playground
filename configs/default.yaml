@@ -24,7 +24,7 @@ serving:
   session_timeout_s: 1800
 
 ui:
-  initial_demo: wave
+  initial_demo: power_real
 
 # Example multi-model config:
 #

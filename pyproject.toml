@@ -18,6 +18,12 @@ chronos2 = [
     "chronos-forecasting>=2.2.2",
     "pandas[pyarrow]>=2.2",
 ]
+llm = [
+    "pillow>=10",
+    "torch>=2.0",
+    "torchvision>=0.17",
+    "transformers>=5.2,<5.3",
+]
 dev = [
     "httpx>=0.27",
     "pytest>=8.0",
@@ -37,6 +43,14 @@ packages = ["src/tsfm_playground"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.uv]
+conflicts = [
+    [
+        { extra = "chronos2" },
+        { extra = "llm" },
+    ],
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

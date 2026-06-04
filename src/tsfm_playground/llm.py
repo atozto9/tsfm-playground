@@ -1,0 +1,612 @@
+"""Optional local LLM description generation for usecase outputs."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from .config import LlmSettings, Settings
+from .schemas import UsecaseResponse
+
+_KRW_AMOUNT_RE = re.compile(r"(?P<amount>\d{1,3}(?:,\d{3})+|\d+)\s*원")
+_EXPECTED_BILL_RE = re.compile(
+    r"(?P<prefix>(?:월말\s*)?(?:예상|예측)\s*(?:전기)?요금[^0-9]{0,24})"
+    r"(?P<amount>\d{1,3}(?:,\d{3})+|\d+)\s*원"
+)
+_REVISION_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+
+
+class LlmLoadError(RuntimeError):
+    """Raised when an enabled LLM provider cannot be loaded."""
+
+
+class TextGenerator(Protocol):
+    provider: str
+    source_ref: str | None
+
+    def load(self, cfg: LlmSettings) -> None:
+        raise NotImplementedError
+
+    def generate(self, prompt: dict[str, Any]) -> str:
+        raise NotImplementedError
+
+    def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:
+        yield self.generate(prompt)
+
+    def info_extra(self) -> dict[str, Any]:
+        return {}
+
+
+@dataclass
+class LlmResult:
+    status: str
+    provider: str
+    model_id: str | None
+    text: str | None = None
+    error: str | None = None
+    extra: dict[str, Any] | None = None
+
+    def to_raw(self) -> dict[str, Any]:
+        raw: dict[str, Any] = {
+            "status": self.status,
+            "provider": self.provider,
+            "model_id": self.model_id,
+        }
+        if self.text:
+            raw["text"] = self.text
+        if self.error:
+            raw["error"] = self.error
+        if self.extra:
+            raw["extra"] = self.extra
+        return raw
+
+
+def _source_ref(cfg: LlmSettings) -> str | None:
+    return cfg.model_path or cfg.model_id
+
+
+def _looks_remote_source(source: str | None) -> bool:
+    if not source:
+        return False
+    expanded = Path(source).expanduser()
+    if expanded.exists():
+        return False
+    if source.startswith(("/", "./", "../", "~")):
+        return False
+    return "/" in source or source.startswith("hf://")
+
+
+def _guard_remote_source(cfg: LlmSettings) -> None:
+    source = _source_ref(cfg)
+    if _looks_remote_source(source) and not cfg.allow_remote_download:
+        raise LlmLoadError(
+            f"LLM source {source!r} looks remote. Set llm.allow_remote_download=true "
+            "to permit provider-initiated downloads."
+        )
+
+
+def _is_pinned_revision(revision: Any) -> bool:
+    return isinstance(revision, str) and bool(_REVISION_SHA_RE.fullmatch(revision))
+
+
+def _prompt_text(prompt: dict[str, Any]) -> str:
+    user = prompt.get("user", {})
+    instruction = user.get("instruction", "")
+    facts = user.get("facts", {})
+    output_contract = user.get("output_contract", {})
+    must_include = output_contract.get("must_include", [])
+    must_not_include = output_contract.get("must_not_include", [])
+    return (
+        f"{prompt.get('system', '')}\n\n"
+        f"Instruction:\n{instruction}\n\n"
+        "Write only the final Korean natural-language description. "
+        "Do not return JSON, Markdown, code fences, field names, or a copy of the contract.\n\n"
+        "Required points:\n"
+        f"{json.dumps(must_include, ensure_ascii=False)}\n\n"
+        "Forbidden content:\n"
+        f"{json.dumps(must_not_include, ensure_ascii=False)}\n\n"
+        "Facts JSON:\n"
+        f"{json.dumps(facts, ensure_ascii=False, indent=2)}"
+    ).strip()
+
+
+class FakeTextGenerator:
+    provider = "fake"
+    source_ref = "fake://llm-template"
+
+    def load(self, _cfg: LlmSettings) -> None:
+        return
+
+    def info_extra(self) -> dict[str, Any]:
+        return {"mode": "deterministic-template"}
+
+    def generate(self, prompt: dict[str, Any]) -> str:
+        facts = prompt.get("user", {}).get("facts", {})
+        usage = facts.get("monthly_usage_kwh") or facts.get("usage", {})
+        tariff = facts.get("progressive_tariff") or facts.get("tariff", {})
+        bill = facts.get("estimated_bill_krw") or facts.get("estimated_bill", {})
+        observed = usage.get("current_cumulative", usage.get("observed_kwh", 0))
+        projected = usage.get("projected_month_total", usage.get("projected_month_kwh", 0))
+        tier = tariff.get("active_tier", "unknown")
+        estimated = int(round(float(bill.get("total", bill.get("estimated_bill_krw", 0)))))
+        return (
+            f"현재 누적 사용량은 {observed:.1f}kWh이고 월말 예측 사용량은 "
+            f"{projected:.1f}kWh입니다. 적용 누진 구간은 {tier}이며 예상 전기요금은 "
+            f"약 {estimated:,}원입니다. 피크 시간대 사용량을 줄이면 다음 구간 진입 "
+            "리스크를 낮출 수 있습니다."
+        )
+
+    def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:
+        words = self.generate(prompt).split(" ")
+        for index, word in enumerate(words):
+            yield word if index == 0 else f" {word}"
+
+
+class TransformersTextGenerator:
+    provider = "transformers"
+
+    def __init__(self) -> None:
+        self.source_ref: str | None = None
+        self._cfg: LlmSettings | None = None
+        self._processor: Any = None
+        self._tokenizer: Any = None
+        self._model: Any = None
+        self._kind = "image-text-to-text"
+
+    def load(self, cfg: LlmSettings) -> None:
+        _guard_remote_source(cfg)
+        source = _source_ref(cfg)
+        if not source:
+            raise LlmLoadError("transformers LLM requires llm.model_path or llm.model_id.")
+        options = dict(cfg.llm_options)
+        self._kind = str(options.pop("task", "image-text-to-text"))
+        model_kwargs = dict(options.pop("model_kwargs", {}))
+        revision = options.pop("revision", model_kwargs.get("revision"))
+        trust_remote_code = bool(
+            options.pop("trust_remote_code", model_kwargs.pop("trust_remote_code", False))
+        )
+        if trust_remote_code and _looks_remote_source(source) and not _is_pinned_revision(revision):
+            raise LlmLoadError(
+                "trust_remote_code for a remote LLM source requires llm_options.revision "
+                "to be pinned to a commit SHA, or use a vetted local model_path."
+            )
+        try:
+            import torch
+            from transformers import (
+                AutoModelForCausalLM,
+                AutoModelForImageTextToText,
+                AutoProcessor,
+                AutoTokenizer,
+            )
+        except ImportError as exc:
+            raise LlmLoadError(
+                "transformers LLM requires torch and transformers in the environment."
+            ) from exc
+
+        loader_kwargs: dict[str, Any] = {}
+        if revision:
+            loader_kwargs["revision"] = revision
+            model_kwargs["revision"] = revision
+        if trust_remote_code:
+            loader_kwargs["trust_remote_code"] = True
+            model_kwargs["trust_remote_code"] = True
+        dtype_name = options.pop("torch_dtype", None)
+        if dtype_name:
+            model_kwargs["torch_dtype"] = _torch_dtype(torch, str(dtype_name))
+
+        if self._kind == "text-generation":
+            self._tokenizer = AutoTokenizer.from_pretrained(source, **loader_kwargs)
+            self._model = AutoModelForCausalLM.from_pretrained(source, **model_kwargs)
+        else:
+            self._processor = AutoProcessor.from_pretrained(source, **loader_kwargs)
+            self._model = AutoModelForImageTextToText.from_pretrained(source, **model_kwargs)
+
+        if cfg.device and cfg.device != "auto":
+            self._model.to(cfg.device)
+        self.source_ref = source
+        self._cfg = cfg
+
+    def info_extra(self) -> dict[str, Any]:
+        return {"task": self._kind}
+
+    def generate(self, prompt: dict[str, Any]) -> str:
+        if self._model is None or self._cfg is None:
+            raise RuntimeError("transformers LLM is not loaded.")
+        if self._kind == "text-generation":
+            return self._generate_text_only(prompt)
+        return self._generate_image_text_to_text(prompt)
+
+    def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:
+        if self._model is None or self._cfg is None:
+            raise RuntimeError("transformers LLM is not loaded.")
+        if self._kind == "text-generation":
+            yield from self._stream_text_only(prompt)
+            return
+        yield from self._stream_image_text_to_text(prompt)
+
+    def _generation_kwargs(self) -> dict[str, Any]:
+        assert self._cfg is not None
+        kwargs: dict[str, Any] = {
+            "max_new_tokens": self._cfg.max_new_tokens,
+            "do_sample": self._cfg.temperature > 0,
+        }
+        if self._cfg.temperature > 0:
+            kwargs["temperature"] = self._cfg.temperature
+            kwargs["top_p"] = self._cfg.top_p
+        return kwargs
+
+    def _generate_image_text_to_text(self, prompt: dict[str, Any]) -> str:
+        assert self._processor is not None
+        messages = [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": _prompt_text(prompt)}],
+            }
+        ]
+        inputs = self._processor.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+        inputs = inputs.to(self._model.device)
+        outputs = self._model.generate(**inputs, **self._generation_kwargs())
+        input_length = inputs["input_ids"].shape[-1]
+        return self._processor.decode(
+            outputs[0][input_length:],
+            skip_special_tokens=True,
+        ).strip()
+
+    def _stream_image_text_to_text(self, prompt: dict[str, Any]) -> Iterator[str]:
+        assert self._processor is not None
+        tokenizer = getattr(self._processor, "tokenizer", None)
+        if tokenizer is None:
+            yield self._generate_image_text_to_text(prompt)
+            return
+        from transformers import TextIteratorStreamer
+
+        messages = [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": _prompt_text(prompt)}],
+            }
+        ]
+        inputs = self._processor.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+        inputs = inputs.to(self._model.device)
+        streamer = TextIteratorStreamer(
+            tokenizer,
+            skip_prompt=True,
+            skip_special_tokens=True,
+        )
+        kwargs = {**inputs, **self._generation_kwargs(), "streamer": streamer}
+        yield from self._stream_generate(kwargs, streamer)
+
+    def _generate_text_only(self, prompt: dict[str, Any]) -> str:
+        assert self._tokenizer is not None
+        messages = [
+            {"role": "system", "content": prompt.get("system", "")},
+            {"role": "user", "content": _prompt_text(prompt)},
+        ]
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            tokenize=False,
+        )
+        inputs = self._tokenizer(text, return_tensors="pt").to(self._model.device)
+        kwargs = self._generation_kwargs()
+        if self._tokenizer.eos_token_id is not None:
+            kwargs["pad_token_id"] = self._tokenizer.eos_token_id
+        outputs = self._model.generate(**inputs, **kwargs)
+        input_length = inputs["input_ids"].shape[-1]
+        return self._tokenizer.decode(
+            outputs[0][input_length:],
+            skip_special_tokens=True,
+        ).strip()
+
+    def _stream_text_only(self, prompt: dict[str, Any]) -> Iterator[str]:
+        assert self._tokenizer is not None
+        from transformers import TextIteratorStreamer
+
+        messages = [
+            {"role": "system", "content": prompt.get("system", "")},
+            {"role": "user", "content": _prompt_text(prompt)},
+        ]
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            tokenize=False,
+        )
+        inputs = self._tokenizer(text, return_tensors="pt").to(self._model.device)
+        streamer = TextIteratorStreamer(
+            self._tokenizer,
+            skip_prompt=True,
+            skip_special_tokens=True,
+        )
+        kwargs = {**inputs, **self._generation_kwargs(), "streamer": streamer}
+        if self._tokenizer.eos_token_id is not None:
+            kwargs["pad_token_id"] = self._tokenizer.eos_token_id
+        yield from self._stream_generate(kwargs, streamer)
+
+    def _stream_generate(self, kwargs: dict[str, Any], streamer: Any) -> Iterator[str]:
+        errors: list[BaseException] = []
+
+        def run_generate() -> None:
+            try:
+                self._model.generate(**kwargs)
+            except BaseException as exc:  # pragma: no cover - defensive thread bridge.
+                errors.append(exc)
+                if hasattr(streamer, "end"):
+                    streamer.end()
+
+        thread = threading.Thread(target=run_generate, daemon=True)
+        thread.start()
+        for chunk in streamer:
+            if chunk:
+                yield chunk
+        thread.join()
+        if errors:
+            raise errors[0]
+
+
+def _torch_dtype(torch: Any, name: str) -> Any:
+    if name == "auto":
+        return "auto"
+    aliases = {
+        "float16": "float16",
+        "fp16": "float16",
+        "bfloat16": "bfloat16",
+        "bf16": "bfloat16",
+        "float32": "float32",
+        "fp32": "float32",
+    }
+    attr = aliases.get(name)
+    if not attr or not hasattr(torch, attr):
+        raise LlmLoadError(f"Unsupported torch_dtype {name!r}.")
+    return getattr(torch, attr)
+
+
+GENERATORS: dict[str, type] = {
+    "fake": FakeTextGenerator,
+    "transformers": TransformersTextGenerator,
+}
+
+
+class LlmManager:
+    def __init__(self, cfg: LlmSettings) -> None:
+        self.cfg = cfg
+        self._generator: TextGenerator | None = None
+        self._load_error: str | None = None
+        self._lock = threading.RLock()
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> LlmManager:
+        return cls(settings.llm)
+
+    @property
+    def enabled(self) -> bool:
+        return self.cfg.enabled
+
+    def load_initial(self) -> None:
+        if self.cfg.enabled and self.cfg.preload:
+            self.ensure_loaded()
+
+    def ensure_loaded(self) -> TextGenerator:
+        if not self.cfg.enabled:
+            raise LlmLoadError("LLM is disabled.")
+        with self._lock:
+            if self._generator is not None:
+                return self._generator
+            generator_cls = GENERATORS.get(self.cfg.provider)
+            if generator_cls is None:
+                raise LlmLoadError(f"Unknown LLM provider {self.cfg.provider!r}.")
+            try:
+                generator: TextGenerator = generator_cls()
+                generator.load(self.cfg)
+                self._generator = generator
+                self._load_error = None
+            except Exception as exc:
+                self._load_error = str(exc)
+                raise
+            return self._generator
+
+    def generate(self, prompt: dict[str, Any]) -> LlmResult:
+        if not self.cfg.enabled:
+            return LlmResult(
+                status="disabled",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+            )
+        try:
+            # Local model backends, especially MPS, are not reliably reentrant.
+            with self._lock:
+                generator = self.ensure_loaded()
+                text = generator.generate(prompt)
+                extra = generator.info_extra()
+            if not text:
+                raise RuntimeError("LLM returned an empty description.")
+            return LlmResult(
+                status="generated",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+                text=text,
+                extra=extra,
+            )
+        except Exception as exc:
+            return LlmResult(
+                status="fallback",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+                error=str(exc),
+            )
+
+    def stream(self, prompt: dict[str, Any]) -> Iterator[LlmResult]:
+        if not self.cfg.enabled:
+            yield LlmResult(
+                status="disabled",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+            )
+            return
+        try:
+            chunks: list[str] = []
+            with self._lock:
+                generator = self.ensure_loaded()
+                extra = generator.info_extra()
+                for chunk in generator.generate_stream(prompt):
+                    if not chunk:
+                        continue
+                    chunks.append(chunk)
+                    yield LlmResult(
+                        status="delta",
+                        provider=self.cfg.provider,
+                        model_id=_source_ref(self.cfg),
+                        text=chunk,
+                    )
+            text = "".join(chunks).strip()
+            if not text:
+                raise RuntimeError("LLM returned an empty description.")
+            yield LlmResult(
+                status="generated",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+                text=text,
+                extra=extra,
+            )
+        except Exception as exc:
+            yield LlmResult(
+                status="fallback",
+                provider=self.cfg.provider,
+                model_id=_source_ref(self.cfg),
+                error=str(exc),
+            )
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "enabled": self.cfg.enabled,
+            "provider": self.cfg.provider,
+            "model_id": _source_ref(self.cfg),
+            "loaded": self._generator is not None,
+            "preload": self.cfg.preload,
+            "load_error": self._load_error,
+        }
+
+
+def apply_llm_description(
+    response: UsecaseResponse,
+    manager: LlmManager,
+) -> UsecaseResponse:
+    if response.usecase_id != "power_tax_forecast":
+        return response
+    prompt = response.raw.get("llm_prompt")
+    if not isinstance(prompt, dict):
+        return response
+    result = manager.generate(prompt)
+    return response_with_llm_result(response, result)
+
+
+def response_with_llm_result(response: UsecaseResponse, result: LlmResult) -> UsecaseResponse:
+    result = _validated_llm_result(response, result)
+    raw = dict(response.raw)
+    raw["llm"] = result.to_raw()
+    updates: dict[str, Any] = {"raw": raw}
+    if result.status == "generated" and result.text and not _looks_like_contract_echo(result.text):
+        updates["text_description"] = result.text
+    return response.model_copy(update=updates)
+
+
+def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
+    if (
+        response.usecase_id != "power_tax_forecast"
+        or result.status != "generated"
+        or not result.text
+    ):
+        return result
+    expected_bill = _expected_power_bill_krw(response)
+    if expected_bill is None:
+        return result
+    text, validation = _enforce_expected_bill_text(result.text, expected_bill)
+    if validation["status"] == "ok":
+        return result
+    extra = dict(result.extra or {})
+    extra["validation"] = validation
+    return LlmResult(
+        status="generated" if text else "fallback",
+        provider=result.provider,
+        model_id=result.model_id,
+        text=text,
+        error=None if text else "LLM output did not include the calculated bill amount.",
+        extra=extra,
+    )
+
+
+def _expected_power_bill_krw(response: UsecaseResponse) -> int | None:
+    bill = response.raw.get("bill")
+    if isinstance(bill, dict):
+        value = bill.get("estimated_bill_krw")
+        if isinstance(value, int | float):
+            return int(value)
+    prompt = response.raw.get("llm_prompt")
+    if isinstance(prompt, dict):
+        facts = prompt.get("user", {}).get("facts", {})
+        estimated = facts.get("estimated_bill_krw", {}) if isinstance(facts, dict) else {}
+        value = estimated.get("total") if isinstance(estimated, dict) else None
+        if isinstance(value, int | float):
+            return int(value)
+    return None
+
+
+def _enforce_expected_bill_text(text: str, expected_bill: int) -> tuple[str | None, dict[str, Any]]:
+    expected_compact = f"{expected_bill:,}원"
+    compact_text = re.sub(r"\s+", "", text)
+    if expected_compact in compact_text or f"{expected_bill}원" in compact_text:
+        return text, {"status": "ok", "expected_bill_krw": expected_bill}
+
+    replacement = f"약 {expected_bill:,}원"
+    corrected, count = _EXPECTED_BILL_RE.subn(
+        lambda match: f"{match.group('prefix')}{replacement}",
+        text,
+        count=1,
+    )
+    if count:
+        return corrected, {
+            "status": "corrected_bill_amount",
+            "expected_bill_krw": expected_bill,
+        }
+
+    amounts = list(_KRW_AMOUNT_RE.finditer(text))
+    if len(amounts) == 1:
+        only = amounts[0]
+        corrected = f"{text[: only.start()]}{replacement}{text[only.end() :]}"
+        return corrected, {
+            "status": "corrected_single_krw_amount",
+            "expected_bill_krw": expected_bill,
+        }
+
+    return None, {
+        "status": "rejected_missing_expected_bill",
+        "expected_bill_krw": expected_bill,
+        "found_krw_amounts": [match.group("amount") for match in amounts],
+    }
+
+
+def _looks_like_contract_echo(text: str) -> bool:
+    stripped = text.strip()
+    return (
+        stripped.startswith("{")
+        or stripped.startswith("[")
+        or '"must_include"' in stripped
+        or '"output_contract"' in stripped
+        or '"language"' in stripped[:120]
+    )

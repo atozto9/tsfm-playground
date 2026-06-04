@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import importlib
+import json
 import math
+import shutil
+import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -243,6 +247,190 @@ class Chronos2ForecastBackend:
         )
 
 
+_CHRONOS2_SUBPROCESS_SCRIPT = r"""
+import json
+import sys
+
+import pandas as pd
+from chronos import Chronos2Pipeline
+
+payload = json.load(sys.stdin)
+
+context_df = pd.DataFrame(payload["context_records"])
+context_df[payload["timestamp_column"]] = pd.to_datetime(
+    context_df[payload["timestamp_column"]]
+)
+
+future_records = payload.get("future_records") or []
+future_df = None
+if future_records:
+    future_df = pd.DataFrame(future_records)
+    future_df[payload["timestamp_column"]] = pd.to_datetime(
+        future_df[payload["timestamp_column"]]
+    )
+
+model_kwargs = dict(payload.get("model_kwargs") or {})
+device = payload.get("device")
+if device and "device_map" not in model_kwargs:
+    model_kwargs["device_map"] = device
+
+pipeline = Chronos2Pipeline.from_pretrained(payload["source"], **model_kwargs)
+pred_df = pipeline.predict_df(
+    context_df,
+    future_df=future_df,
+    prediction_length=payload["horizon"],
+    quantile_levels=payload["quantiles"],
+    id_column=payload["id_column"],
+    timestamp_column=payload["timestamp_column"],
+    target=payload["target"],
+    **dict(payload.get("predict_kwargs") or {}),
+)
+
+print(
+    json.dumps(
+        {
+            "columns": list(pred_df.columns),
+            "records": pred_df.to_dict(orient="records"),
+        },
+        default=str,
+    )
+)
+"""
+
+
+class Chronos2SubprocessForecastBackend:
+    name = "chronos2-isolated"
+    capabilities = BackendCapabilities(
+        multivariate=True,
+        covariates=True,
+        quantiles=True,
+        local_library_path=False,
+        remote_download=True,
+    )
+
+    def __init__(self) -> None:
+        self.source_ref: str | None = None
+        self._cfg: BackendSettings | None = None
+        self._uv_command = "uv"
+        self._chronos_version = "2.2.2"
+        self._transformers_version = "4.57.6"
+        self._timeout_s = 300.0
+        self._model_kwargs: dict[str, Any] = {}
+        self._predict_kwargs: dict[str, Any] = {}
+
+    def load(self, cfg: BackendSettings) -> None:
+        source = _source_ref(cfg)
+        if not source:
+            raise BackendLoadError("chronos2-isolated backend requires model_path or model_id.")
+        _guard_remote_source(cfg)
+        options = dict(cfg.backend_options)
+        self._uv_command = str(options.pop("uv_command", "uv"))
+        if shutil.which(self._uv_command) is None:
+            raise BackendLoadError(f"Could not find uv command: {self._uv_command!r}")
+        self._chronos_version = str(options.pop("chronos_version", "2.2.2"))
+        self._transformers_version = str(options.pop("transformers_version", "4.57.6"))
+        self._timeout_s = float(options.pop("timeout_s", 300.0))
+        self._model_kwargs = dict(options.pop("model_kwargs", {}))
+        self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
+        if options:
+            self._predict_kwargs.update(options)
+        self.source_ref = source
+        self._cfg = cfg
+
+    def info_extra(self) -> dict[str, Any]:
+        return {
+            "adapter": "Chronos2Pipeline.predict_df subprocess",
+            "chronos_forecasting": self._chronos_version,
+            "transformers": self._transformers_version,
+        }
+
+    def forecast(self, req: ForecastRequest) -> ForecastResponse:
+        if self._cfg is None or self.source_ref is None:
+            raise RuntimeError("chronos2-isolated backend is not loaded.")
+        prep = Timer()
+        input_echo = build_input_echo(req)
+        context_records, future_records = _request_to_chronos2_records(req)
+        payload = {
+            "source": self.source_ref,
+            "device": self._cfg.device,
+            "horizon": req.horizon,
+            "quantiles": req.quantiles,
+            "target": req.target,
+            "id_column": "id",
+            "timestamp_column": "timestamp",
+            "context_records": context_records,
+            "future_records": future_records,
+            "model_kwargs": self._model_kwargs,
+            "predict_kwargs": self._predict_kwargs,
+        }
+        prep_time_s = prep.elapsed()
+        timer = Timer()
+        output = self._run_worker(payload)
+        forecasts = _forecast_series_from_records(output["records"], output["columns"], req)
+        return ForecastResponse(
+            forecasts=forecasts,
+            input_echo=input_echo,
+            backend=self.name,
+            model_id=req.model_id,
+            prep_time_s=prep_time_s,
+            forecast_time_s=timer.elapsed(),
+            context=req.context,
+            raw={
+                "columns": list(output["columns"]),
+                "isolated": {
+                    "chronos_forecasting": self._chronos_version,
+                    "transformers": self._transformers_version,
+                },
+            },
+        )
+
+    def _run_worker(self, payload: dict[str, Any]) -> dict[str, Any]:
+        cmd = [
+            self._uv_command,
+            "run",
+            "--quiet",
+            "--isolated",
+            "--no-project",
+            "--with",
+            f"chronos-forecasting=={self._chronos_version}",
+            "--with",
+            f"transformers=={self._transformers_version}",
+            "--with",
+            "torch",
+            "--with",
+            "pandas",
+            "--with",
+            "accelerate",
+            "--with",
+            "safetensors",
+            "python",
+            "-c",
+            _CHRONOS2_SUBPROCESS_SCRIPT,
+        ]
+        try:
+            completed = subprocess.run(
+                cmd,
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=self._timeout_s,
+            )
+        except subprocess.CalledProcessError as exc:
+            stderr = exc.stderr.strip() or exc.stdout.strip()
+            raise RuntimeError(f"chronos2 isolated worker failed: {stderr}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"chronos2 isolated worker timed out after {self._timeout_s:g}s"
+            ) from exc
+        try:
+            return json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"chronos2 isolated worker returned invalid JSON: {completed.stdout[:500]}"
+            ) from exc
+
+
 def _request_to_dataframe(req: ForecastRequest):
     try:
         import pandas as pd
@@ -303,6 +491,72 @@ def _request_to_dataframe(req: ForecastRequest):
     return pd.DataFrame(context_rows), pd.DataFrame(future_rows) if future_rows else None
 
 
+def _synthetic_timestamp(index: int) -> str:
+    return (date(2000, 1, 1) + timedelta(days=index)).isoformat()
+
+
+def _series_timestamp(series: TimeSeriesIn, index: int) -> str:
+    if series.timestamps is not None:
+        return series.timestamps[index]
+    return _synthetic_timestamp(index)
+
+
+def _request_to_chronos2_records(
+    req: ForecastRequest,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    context_rows: list[dict[str, Any]] = []
+    future_rows_by_series: dict[str, dict[int, dict[str, Any]]] = {}
+    series_by_id: dict[str, TimeSeriesIn] = {}
+    for series_index, series in enumerate(req.series):
+        sid = series_id(series, series_index)
+        series_by_id[sid] = series
+        for value_index, value in enumerate(series.values):
+            context_rows.append(
+                {
+                    "id": sid,
+                    "timestamp": _series_timestamp(series, value_index),
+                    req.target: value,
+                    "_position": value_index,
+                }
+            )
+
+    for covariate in req.covariates:
+        target_ids = (
+            [covariate.series_id]
+            if covariate.series_id is not None
+            else [series_id(series, index) for index, series in enumerate(req.series)]
+        )
+        if covariate.alignment == "past":
+            for row in context_rows:
+                if row["id"] in target_ids:
+                    series = series_by_id[row["id"]]
+                    pos = min(row["_position"], len(series.values) - 1, len(covariate.values) - 1)
+                    row[covariate.name] = covariate.values[pos]
+        else:
+            for sid in target_ids:
+                series = series_by_id[sid]
+                for step, value in enumerate(covariate.values):
+                    timestamp = (
+                        covariate.timestamps[step]
+                        if covariate.timestamps is not None
+                        else _synthetic_timestamp(len(series.values) + step)
+                    )
+                    future_rows_by_series.setdefault(sid, {}).setdefault(
+                        step,
+                        {"id": sid, "timestamp": timestamp},
+                    )
+                    future_rows_by_series[sid][step][covariate.name] = value
+
+    for row in context_rows:
+        row.pop("_position", None)
+    future_rows = [
+        row
+        for step_rows in future_rows_by_series.values()
+        for _step, row in sorted(step_rows.items())
+    ]
+    return context_rows, future_rows
+
+
 def _find_column(columns: list[Any], value: float) -> Any | None:
     candidates = {value, str(value), f"{value:g}", f"q{value:g}", f"quantile_{value:g}"}
     for column in columns:
@@ -341,6 +595,44 @@ def _forecast_series_from_dataframe(pred_df: Any, req: ForecastRequest) -> list[
                 point=point,
                 quantiles=quantiles,
                 timestamps=[str(value) for value in rows["timestamp"].tolist()]
+                if series.timestamps is not None and "timestamp" in columns
+                else None,
+            )
+        )
+    return out
+
+
+def _forecast_series_from_records(
+    records: list[dict[str, Any]],
+    columns: list[Any],
+    req: ForecastRequest,
+) -> list[ForecastSeriesOut]:
+    if "predictions" in columns:
+        point_column = "predictions"
+    elif "mean" in columns:
+        point_column = "mean"
+    else:
+        point_column = _find_column(columns, 0.5) or _find_column(
+            columns,
+            min(req.quantiles, key=lambda value: abs(value - 0.5)),
+        )
+    out: list[ForecastSeriesOut] = []
+    for index, series in enumerate(req.series):
+        sid = series_id(series, index)
+        rows = [row for row in records if row.get("id") == sid][: req.horizon]
+        point = [float(row[point_column]) for row in rows] if point_column else []
+        quantiles: dict[str, list[float]] = {}
+        for quantile in req.quantiles:
+            column = _find_column(columns, quantile)
+            if column is not None:
+                quantiles[_quantile_key(quantile)] = [float(row[column]) for row in rows]
+        out.append(
+            ForecastSeriesOut(
+                id=sid,
+                name=series.name,
+                point=point,
+                quantiles=quantiles,
+                timestamps=[str(row["timestamp"]) for row in rows]
                 if series.timestamps is not None and "timestamp" in columns
                 else None,
             )
@@ -488,6 +780,7 @@ class CustomForecastBackend:
 BACKENDS: dict[str, type] = {
     "fake": FakeForecastBackend,
     "chronos2": Chronos2ForecastBackend,
+    "chronos2-isolated": Chronos2SubprocessForecastBackend,
     "timesfm": TimesFMForecastBackend,
     "custom": CustomForecastBackend,
 }

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import json
 import re
+
+from fastapi.testclient import TestClient
+
+from tsfm_playground.app import create_app
+from tsfm_playground.config import BackendSettings, ForecastSettings, LlmSettings, Settings
 
 
 def test_health(client):
@@ -43,7 +49,8 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
-    assert "forecast_utils.js" in resp.text
+    assert "forecast_utils.js?v=20260604-cumulative-interval" in resp.text
+    assert "app.js?v=20260604-cumulative-interval" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -60,7 +67,22 @@ def test_info_reports_fake_backend(client):
     assert body["model_id"] == "default"
     assert body["loaded"] is True
     assert body["defaults"]["horizon"] == 6
+    assert body["defaults"]["initial_demo"] == "power_real"
     assert body["capabilities"]["quantiles"] is True
+
+
+def test_app_js_embeds_recent_kepco_power_demo(client):
+    resp = client.get("/app.js")
+    assert resp.status_code == 200
+    assert "daily_kwh_kepco_personal_202604" in resp.text
+    assert "2025-01-01,6.99" in resp.text
+    assert "2025-12-31,9.66" in resp.text
+    assert "2026-03-15,5.66" in resp.text
+    assert "2026-04-24,2.78" in resp.text
+    assert "12.75" in resp.text
+    assert "power_real" in resp.text
+    assert "progressiveTierTooltip" in resp.text
+    assert 'metric.label === "누진 구간"' in resp.text
 
 
 def test_models_reports_active_default(client):
@@ -212,6 +234,17 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
         ],
         "horizon": 2,
         "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "voltage": "low",
+                "year": 2026,
+                "month": 6,
+                "current_day": 5,
+                "days_in_month": 7,
+                "climate_rate_krw_per_kwh": 9,
+                "fuel_adjustment_rate_krw_per_kwh": 5,
+            }
+        },
     }
     resp = client.post("/api/usecases/power_tax_forecast/run", json=payload)
     assert resp.status_code == 200
@@ -219,7 +252,202 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["kind"] == "forecasting"
     assert body["forecast"]["backend"] == "fake"
     assert len(body["forecast"]["forecasts"][0]["point"]) == 2
-    assert any(metric["label"] == "월 누적 추정치" for metric in body["metrics"])
+    metric_labels = [metric["label"] for metric in body["metrics"]]
+    assert "월말 예측 사용량" in metric_labels
+    assert "예측 구간 사용량" not in metric_labels
+    assert body["raw"]["usage"]["forecast_window_kwh"] == 27
+    assert body["raw"]["usage"]["projected_month_kwh"] == 77
+    assert body["raw"]["bill"]["active_tier"] == "1단계"
+    assert body["raw"]["bill"]["power_industry_fund_krw"] == 300
+    assert body["raw"]["bill"]["rates"]["power_industry_fund_rate"] == 0.027
+    assert body["raw"]["bill"]["estimated_bill_krw"] == 12650
+    assert body["raw"]["bill"]["tier_schedule"][0]["tier"] == "1단계"
+    assert body["raw"]["bill"]["tier_schedule"][1]["tier"] == "2단계"
+    assert body["raw"]["bill"]["tier_schedule"][2]["tier"] == "3단계"
+    prompt = body["raw"]["llm_prompt"]
+    assert prompt["schema_version"] == "power_tax_llm_prompt.v2"
+    facts = prompt["user"]["facts"]
+    assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
+    assert facts["monthly_usage_kwh"]["current_cumulative"] == 50.0
+    assert facts["monthly_usage_kwh"]["forecast_added_until_month_end"] == 27.0
+    assert facts["monthly_usage_kwh"]["projected_month_total"] == 77.0
+    assert facts["progressive_tariff"]["active_tier"] == "1단계"
+    assert facts["estimated_bill_krw"]["total"] == 12650
+    component_labels = [
+        component["label"] for component in facts["estimated_bill_krw"]["components"]
+    ]
+    assert component_labels == [
+        "기본요금",
+        "전력량요금",
+        "기후환경요금",
+        "연료비조정요금",
+        "부가가치세",
+        "전력산업기반기금",
+    ]
+    prompt_json = json.dumps(prompt, ensure_ascii=False)
+    assert "forecast_window_kwh" not in prompt_json
+    assert "화석료" not in prompt_json
+    assert "에너지료" not in prompt_json
+    assert "전력산업금" not in prompt_json
+
+
+def test_power_tax_usecase_bills_only_latest_month_window(client):
+    payload = {
+        "series": [
+            {
+                "id": "power",
+                "name": "daily_kwh",
+                "values": [
+                    100.0,
+                    100.0,
+                    100.0,
+                    8.0,
+                    9.0,
+                    10.0,
+                    11.0,
+                    12.0,
+                    13.0,
+                    14.0,
+                    15.0,
+                    16.0,
+                    17.0,
+                ],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "voltage": "low",
+                "year": 2026,
+                "month": 6,
+                "current_day": 5,
+                "days_in_month": 7,
+                "climate_rate_krw_per_kwh": 9,
+                "fuel_adjustment_rate_krw_per_kwh": 5,
+            }
+        },
+    }
+    resp = client.post("/api/usecases/power_tax_forecast/run", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["billing_window"]["source_series_length"] == 13
+    assert body["raw"]["billing_window"]["start_index"] == 8
+    assert body["raw"]["billing_window"]["observed_days"] == 5
+    assert body["raw"]["usage"]["observed_kwh"] == 75
+    assert body["raw"]["usage"]["projected_month_kwh"] == 112
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert facts["billing_month"]["observed_days"] == 5
+    assert facts["monthly_usage_kwh"]["current_cumulative"] == 75.0
+    assert facts["monthly_usage_kwh"]["projected_month_total"] == 112.0
+    assert "start_index" not in json.dumps(facts, ensure_ascii=False)
+
+
+def test_power_tax_usecase_clamps_days_in_month_to_calendar_month(client):
+    payload = {
+        "series": [{"id": "power", "name": "daily_kwh", "values": [1.0] * 24}],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "year": 2026,
+                "month": 4,
+                "current_day": 24,
+                "days_in_month": 31,
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/power_tax_forecast/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["period"]["days_in_month"] == 30
+    assert body["raw"]["usage"]["remaining_days"] == 6
+
+
+def test_power_tax_usecase_can_replace_description_with_configured_llm():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.1, 0.5, 0.9], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "series": [
+            {
+                "id": "power",
+                "name": "daily_kwh",
+                "values": [8.0, 9.0, 10.0, 11.0, 12.0],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "voltage": "low",
+                "year": 2026,
+                "month": 6,
+                "current_day": 5,
+                "days_in_month": 7,
+            }
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/power_tax_forecast/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "월말 예측 사용량" in body["text_description"]
+    assert body["raw"]["llm"]["status"] == "generated"
+    assert body["raw"]["llm"]["provider"] == "fake"
+    assert body["raw"]["llm"]["model_id"] == "fake-qwen"
+
+
+def test_power_tax_usecase_streams_llm_description():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.1, 0.5, 0.9], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "series": [
+            {
+                "id": "power",
+                "name": "daily_kwh",
+                "values": [8.0, 9.0, 10.0, 11.0, 12.0],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.5],
+        "model_options": {
+            "tariff": {
+                "voltage": "low",
+                "year": 2026,
+                "month": 6,
+                "current_day": 5,
+                "days_in_month": 7,
+            }
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/power_tax_forecast/run/stream", json=payload)
+
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    event_names = [event["event"] for event in events]
+    assert event_names[0] == "stage"
+    assert "forecast" in event_names
+    assert "usecase" in event_names
+    assert "llm_start" in event_names
+    assert "llm_delta" in event_names
+    assert event_names[-1] == "done"
+    done = events[-1]["response"]
+    assert done["raw"]["llm"]["status"] == "generated"
+    assert "월말 예측 사용량" in done["text_description"]
 
 
 def test_temperature_usecase_reports_anomaly_event(client):

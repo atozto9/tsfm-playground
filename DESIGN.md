@@ -29,8 +29,8 @@
 ## Design principles
 - Principle 1: Forecasting is the primary action, so charts and horizon controls replace prompt/generation controls.
 - Principle 2: Backend-specific complexity stays behind adapter/config boundaries until it must be exposed.
-- Principle 3: Usecase descriptions are output evidence, not a prompt-chat surface; deterministic calculations produce facts before any LLM provider explains them.
-- Tradeoffs: compact controls over guided onboarding; local path flexibility over dependency auto-installation; demo determinism over live LLM variability until provider wiring is explicit
+- Principle 3: Usecase descriptions are output evidence, not a prompt-chat surface; deterministic calculations produce facts before any LLM provider explains them. The power-tax usecase sends tariff facts to the LLM as JSON and never asks the LLM to calculate KEPCO tiers or bill totals.
+- Tradeoffs: compact controls over guided onboarding; local path flexibility over dependency auto-installation; lazy Chronos/Qwen model loading over slower server startup; deterministic fallback over hard-failing the demo when the local LLM is unavailable
 
 ## Visual language
 - Color: neutral workbench base with blue action, green success, amber warning, red error
@@ -42,9 +42,11 @@
 
 ## Components
 - Existing components to reuse: tsllm-style theme toggle, model selector, file parser, time-series preview cards, Plotly rendering pattern
-- New/changed components: usecase selector/cards/result metrics/events/description, input source toolbar, text/draw add/edit series drawer, draw whole/focus scope switch, focus overview brush, compact series manager, context preview chart, forecast controls, context mode/range selector, quantile preset selector, historical+forecast+GT chart, raw forecast/usecase JSON panel
+- New/changed components: usecase selector/cards/result metrics/events/description, optional LLM-generated power description, power tariff JSON context in raw output, input source toolbar, text/draw add/edit series drawer, draw whole/focus scope switch, focus overview brush, compact series manager, context preview chart, forecast controls, context mode/range selector, quantile preset selector, historical+forecast+GT chart, raw forecast/usecase JSON panel
 - Variants and states: loading, empty input, add drawer open, text editing, whole draw editing, focus draw span editing, series editing, validation error, model switching, forecast success, usecase success, usecase warning/critical, range-context GT overlay
+- Default demo state: `power_real`, using a 479-day 2025-01-01..2026-04-24 KEPCO personal daily kWh sample as a derived date/value series without copying source files or identifiers into the repo. Power-tariff calculations deliberately use only the latest billing-month tail window, while forecast context can remain longer.
 - Chronos-2 local config opens with a multi-series demo (`retail_demand`, `site_traffic`, `ambient_temperature`) while keeping model loading lazy until forecast.
+- Chronos-2 + Qwen config keeps `power_real` as the first screen, sets `amazon/chronos-2` as the forecast model, and uses `Qwen/Qwen3.5-0.8B` only to rewrite the deterministic tariff facts into a Korean operator-facing explanation.
 - Token/component ownership: static CSS variables in `src/tsfm_playground/static/app.css`
 
 ## Accessibility

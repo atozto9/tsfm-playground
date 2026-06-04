@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from tsfm_playground.config import LlmSettings
+from tsfm_playground.llm import (
+    LlmLoadError,
+    LlmManager,
+    LlmResult,
+    TransformersTextGenerator,
+    apply_llm_description,
+)
+from tsfm_playground.schemas import UsecaseResponse
+
+
+class StaticLlmManager:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def generate(self, _prompt):
+        return LlmResult(
+            status="generated",
+            provider="transformers",
+            model_id="qwen-test",
+            text=self.text,
+        )
+
+
+def _power_response() -> UsecaseResponse:
+    return UsecaseResponse(
+        usecase_id="power_tax_forecast",
+        title="Power",
+        kind="forecasting",
+        status="ok",
+        label="ok",
+        confidence=1.0,
+        text_description="deterministic description",
+        raw={"llm_prompt": {"system": "system", "user": {"facts": {}}}},
+    )
+
+
+def _power_response_with_bill() -> UsecaseResponse:
+    response = _power_response()
+    return response.model_copy(
+        update={
+            "raw": {
+                **response.raw,
+                "bill": {"estimated_bill_krw": 24200},
+            }
+        }
+    )
+
+
+def test_apply_llm_description_keeps_deterministic_text_for_contract_echo():
+    response = apply_llm_description(
+        _power_response(),
+        StaticLlmManager('{"language": "ko", "must_include": ["현재 누적 kWh"]}'),
+    )
+
+    assert response.text_description == "deterministic description"
+    assert response.raw["llm"]["status"] == "generated"
+
+
+def test_apply_llm_description_replaces_text_for_natural_language():
+    response = apply_llm_description(
+        _power_response(),
+        StaticLlmManager("현재 누적 사용량은 120kWh이고 월말 예측은 180kWh입니다."),
+    )
+
+    assert response.text_description.startswith("현재 누적 사용량")
+
+
+def test_apply_llm_description_corrects_hallucinated_expected_bill():
+    response = apply_llm_description(
+        _power_response_with_bill(),
+        StaticLlmManager(
+            "월말 총 152.1kWh를 예상했습니다. 월말 예상 요금 152,100 원이 적용됩니다."
+        ),
+    )
+
+    assert "24,200원" in response.text_description
+    assert "152,100" not in response.text_description
+    assert response.raw["llm"]["extra"]["validation"]["status"] == "corrected_bill_amount"
+
+
+def test_apply_llm_description_rejects_untrusted_multi_amount_bill_text():
+    response = apply_llm_description(
+        _power_response_with_bill(),
+        StaticLlmManager("기본요금 1,600원과 전력량요금 32,214원으로 구성됩니다."),
+    )
+
+    assert response.text_description == "deterministic description"
+    assert response.raw["llm"]["status"] == "fallback"
+    assert (
+        response.raw["llm"]["extra"]["validation"]["status"]
+        == "rejected_missing_expected_bill"
+    )
+
+
+def test_llm_manager_stream_emits_deltas_and_final_result():
+    manager = LlmManager(LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"))
+
+    events = list(manager.stream(_power_response().raw["llm_prompt"]))
+
+    assert events[0].status == "delta"
+    assert events[-1].status == "generated"
+    streamed_text = "".join(event.text or "" for event in events if event.status == "delta")
+    assert streamed_text == events[-1].text
+
+
+def test_transformers_llm_rejects_unpinned_remote_trust_code():
+    generator = TransformersTextGenerator()
+
+    try:
+        generator.load(
+            LlmSettings(
+                enabled=True,
+                provider="transformers",
+                model_id="org/custom-model",
+                allow_remote_download=True,
+                llm_options={"trust_remote_code": True},
+            )
+        )
+    except LlmLoadError as exc:
+        assert "commit SHA" in str(exc)
+    else:
+        raise AssertionError("expected unpinned trust_remote_code to be rejected")
+
+
+def test_transformers_llm_rejects_unpinned_remote_trust_code_in_model_kwargs():
+    generator = TransformersTextGenerator()
+
+    try:
+        generator.load(
+            LlmSettings(
+                enabled=True,
+                provider="transformers",
+                model_id="org/custom-model",
+                allow_remote_download=True,
+                llm_options={"model_kwargs": {"trust_remote_code": True}},
+            )
+        )
+    except LlmLoadError as exc:
+        assert "commit SHA" in str(exc)
+    else:
+        raise AssertionError("expected unpinned trust_remote_code to be rejected")

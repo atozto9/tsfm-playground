@@ -49,8 +49,23 @@ class ServingSettings:
 
 
 @dataclass
+class LlmSettings:
+    enabled: bool = False
+    provider: str = "none"
+    model_path: str | None = None
+    model_id: str | None = None
+    device: str | None = None
+    allow_remote_download: bool = False
+    preload: bool = False
+    max_new_tokens: int = 180
+    temperature: float = 0.2
+    top_p: float = 0.9
+    llm_options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class UiSettings:
-    initial_demo: str = "wave"
+    initial_demo: str = "power_real"
 
 
 @dataclass
@@ -86,6 +101,7 @@ class Settings:
     backend: BackendSettings = field(default_factory=BackendSettings)
     forecast: ForecastSettings = field(default_factory=ForecastSettings)
     serving: ServingSettings = field(default_factory=ServingSettings)
+    llm: LlmSettings = field(default_factory=LlmSettings)
     ui: UiSettings = field(default_factory=UiSettings)
     models: list[ModelEntry] = field(default_factory=list)
 
@@ -117,6 +133,14 @@ def _coerce_backend_options(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return dict(raw)
     raise ValueError("backend_options must be a mapping.")
+
+
+def _coerce_llm_options(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return dict(raw)
+    raise ValueError("llm_options must be a mapping.")
 
 
 def _coerce_backend(raw: Any) -> BackendSettings:
@@ -159,6 +183,21 @@ def _coerce_serving(raw: Any) -> ServingSettings:
     if not isinstance(raw, dict):
         raise ValueError("serving config must be a mapping.")
     return ServingSettings(**_merge_section(asdict(ServingSettings()), dict(raw)))
+
+
+def _coerce_llm(raw: Any) -> LlmSettings:
+    if raw is None:
+        return LlmSettings()
+    if isinstance(raw, LlmSettings):
+        _validate_llm_settings(raw)
+        return raw
+    if not isinstance(raw, dict):
+        raise ValueError("llm config must be a mapping.")
+    merged = _merge_section(asdict(LlmSettings()), dict(raw))
+    merged["llm_options"] = _coerce_llm_options(merged.get("llm_options"))
+    cfg = LlmSettings(**merged)
+    _validate_llm_settings(cfg)
+    return cfg
 
 
 def _coerce_ui(raw: Any) -> UiSettings:
@@ -228,6 +267,17 @@ def _validate_forecast_settings(cfg: ForecastSettings) -> None:
     _validate_quantiles(cfg.quantiles)
 
 
+def _validate_llm_settings(cfg: LlmSettings) -> None:
+    if cfg.max_new_tokens <= 0:
+        raise ValueError("llm.max_new_tokens must be positive.")
+    if cfg.temperature < 0:
+        raise ValueError("llm.temperature must be >= 0.")
+    if cfg.top_p <= 0 or cfg.top_p > 1:
+        raise ValueError("llm.top_p must be between 0 and 1.")
+    if cfg.enabled and cfg.provider not in {"fake", "transformers"}:
+        raise ValueError("llm.provider must be one of: fake, transformers.")
+
+
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tsfm-playground",
@@ -274,6 +324,7 @@ def settings_from_args(argv: list[str] | None = None) -> Settings:
     backend = _coerce_backend(raw.get("backend"))
     forecast = _coerce_forecast(raw.get("forecast"))
     serving = _coerce_serving(raw.get("serving"))
+    llm = _coerce_llm(raw.get("llm"))
     ui = _coerce_ui(raw.get("ui"))
     models = _coerce_models(raw.get("models"))
 
@@ -306,6 +357,7 @@ def settings_from_args(argv: list[str] | None = None) -> Settings:
         backend=backend,
         forecast=forecast,
         serving=serving,
+        llm=llm,
         ui=ui,
         models=models,
     )
