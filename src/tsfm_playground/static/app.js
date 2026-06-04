@@ -838,7 +838,9 @@ function syncHorizonToRangeHoldout(options = {}) {
 function contextSuffix(options) {
   if (!options || !options.context) return "";
   const context = options.context;
-  if (context.mode === "range") return ` · ctx=${context.startIndex}:${context.endIndex}`;
+  if (context.mode === "range") {
+    return ` · ctx=${forecastUtils.formatContextRangeDisplay(selectedSeries(), context).compact}`;
+  }
   if (context.mode === "tail") return ` · ctx=last ${context.tailLength}`;
   return " · ctx=full";
 }
@@ -847,7 +849,7 @@ function contextSummary(options) {
   if (!options || !options.context) return "invalid";
   const context = options.context;
   if (context.mode === "range") {
-    return `${context.startIndex}:${context.endIndex} · n=${context.endIndex - context.startIndex}`;
+    return forecastUtils.formatContextRangeDisplay(selectedSeries(), context).full;
   }
   if (context.mode === "tail") return `last ${context.tailLength}`;
   return "full";
@@ -1849,7 +1851,12 @@ function updateRangeDragPreview(startIndex, currentIndex) {
   preview.style.left = `${Math.min(left, right)}px`;
   preview.style.width = `${Math.max(8, Math.abs(right - left))}px`;
   const badge = preview.querySelector(".range-drag-badge");
-  if (badge) badge.textContent = `${start}:${end}`;
+  if (badge) {
+    badge.textContent = forecastUtils.formatContextRangeDisplay(
+      selectedSeries(),
+      { mode: "range", startIndex: start, endIndex: end },
+    ).compact;
+  }
 }
 
 function hideRangeDragPreview() {
@@ -1925,9 +1932,8 @@ function renderInputChart() {
     context.endIndex != null
   ) {
     const bounds = forecastUtils.rangeAxisBounds(state.series, context);
-    const start = context.startIndex;
-    const end = context.endIndex;
     if (bounds) {
+      const rangeDisplay = forecastUtils.formatContextRangeDisplay(selectedSeries(), context);
       rangeLayout.shapes = [{
         type: "rect",
         xref: "x",
@@ -1941,7 +1947,7 @@ function renderInputChart() {
         layer: "below",
       }];
       rangeLayout.annotations = [{
-        text: `${start}:${end} · n=${end - start}`,
+        text: rangeDisplay.compact,
         x: bounds.xMid,
         y: 1.04,
         xref: "x",

@@ -961,6 +961,85 @@
     return left + ((right - left) / 2);
   }
 
+  function displayLabelFromTimestamp(value) {
+    if (typeof value === "string") {
+      const dateMatch = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+      if (dateMatch) return dateMatch[1];
+      if (value.trim()) return value;
+    }
+    const millis = Date.parse(value);
+    return Number.isFinite(millis) ? dateOnlyFromMillis(millis) : null;
+  }
+
+  function compactDateRange(startLabel, endLabel) {
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(startLabel) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(endLabel)
+    ) {
+      if (startLabel.slice(0, 8) === endLabel.slice(0, 8)) {
+        return `${startLabel}~${endLabel.slice(8)}`;
+      }
+      if (startLabel.slice(0, 5) === endLabel.slice(0, 5)) {
+        return `${startLabel}~${endLabel.slice(5)}`;
+      }
+    }
+    return `${startLabel}~${endLabel}`;
+  }
+
+  function timestampLabelsForRange(series, start, end) {
+    const selected = enabledSeries(series);
+    const length = minSeriesLength(selected);
+    if (end > length) return null;
+    const timestamped = selected.find((item) => (
+      item.timestamps && item.timestamps.length === (item.values || []).length
+    ));
+    if (!timestamped) return null;
+    const startLabel = displayLabelFromTimestamp(timestamped.timestamps[start]);
+    const endLabel = displayLabelFromTimestamp(timestamped.timestamps[end - 1]);
+    if (!startLabel || !endLabel) return null;
+    return { startLabel, endLabel };
+  }
+
+  function formatContextRangeDisplay(series, context) {
+    const start = integerOrNull(context && context.startIndex);
+    const end = integerOrNull(context && context.endIndex);
+    if (start == null || end == null || start < 0 || end <= start) {
+      return {
+        hasDates: false,
+        primary: "invalid range",
+        secondary: "",
+        compact: "invalid range",
+        full: "invalid range",
+      };
+    }
+
+    const last = end - 1;
+    const count = end - start;
+    const indexText = `idx ${start}-${last}`;
+    const countText = `n=${count}`;
+    const labels = timestampLabelsForRange(series, start, end);
+    if (!labels) {
+      const fallback = `${indexText} · ${countText}`;
+      return {
+        hasDates: false,
+        primary: fallback,
+        secondary: countText,
+        compact: fallback,
+        full: fallback,
+      };
+    }
+
+    const fullRange = `${labels.startLabel}~${labels.endLabel}`;
+    const compactRange = compactDateRange(labels.startLabel, labels.endLabel);
+    return {
+      hasDates: true,
+      primary: fullRange,
+      secondary: `${indexText} · ${countText}`,
+      compact: `${compactRange} · ${indexText}`,
+      full: `${fullRange} · ${indexText} · ${countText}`,
+    };
+  }
+
   function rangeAxisBounds(series, context) {
     if (!context || context.mode !== "range") return null;
     const start = Number(context.startIndex);
@@ -1071,6 +1150,7 @@
     buildInputContextTraces,
     brushToIndexSpan,
     countGroundTruthPoints,
+    formatContextRangeDisplay,
     mergeDrawnSeries,
     normalizeDrawPoints,
     nearestQuantileKey,

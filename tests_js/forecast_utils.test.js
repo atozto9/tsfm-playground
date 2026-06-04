@@ -542,6 +542,36 @@ test("rangeAxisBounds converts timestamped ranges to date-axis boundaries", () =
   assert.equal(bounds.xMid, "2026-01-02T12:00:00.000Z");
 });
 
+test("formatContextRangeDisplay shows dates and selected indexes", () => {
+  const context = { mode: "range", startIndex: 1, endIndex: 3 };
+  const display = utils.formatContextRangeDisplay(
+    [{
+      id: "a",
+      values: [1, 2, 3, 4],
+      timestamps: ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"],
+      enabled: true,
+    }],
+    context,
+  );
+  assert.equal(display.hasDates, true);
+  assert.equal(display.primary, "2026-01-02~2026-01-03");
+  assert.equal(display.secondary, "idx 1-2 · n=2");
+  assert.equal(display.compact, "2026-01-02~03 · idx 1-2");
+  assert.equal(display.full, "2026-01-02~2026-01-03 · idx 1-2 · n=2");
+});
+
+test("formatContextRangeDisplay falls back to index display without timestamps", () => {
+  const context = { mode: "range", startIndex: 1, endIndex: 3 };
+  const display = utils.formatContextRangeDisplay(
+    [{ id: "a", values: [1, 2, 3, 4], enabled: true }],
+    context,
+  );
+  assert.equal(display.hasDates, false);
+  assert.equal(display.primary, "idx 1-2 · n=2");
+  assert.equal(display.compact, "idx 1-2 · n=2");
+  assert.equal(display.full, "idx 1-2 · n=2");
+});
+
 test("rangeFromSelectedPoints returns an exclusive end index", () => {
   const range = utils.rangeFromSelectedPoints([
     { pointIndex: 4, data: { meta: { startIndex: 0 } } },

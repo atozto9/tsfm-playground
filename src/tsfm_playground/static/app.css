@@ -991,6 +991,7 @@ input {
 
 .context-row {
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .context-label {
@@ -1001,6 +1002,7 @@ input {
 
 .context-summary {
   min-width: 84px;
+  max-width: 100%;
   padding: 4px 8px;
   color: var(--muted);
   background: var(--panel-alt);
@@ -1008,6 +1010,8 @@ input {
   border-radius: 8px;
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
