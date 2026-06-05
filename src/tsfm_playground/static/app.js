@@ -3385,7 +3385,6 @@ function renderInfo() {
     loaded,
     capText,
   ].filter(Boolean).join(" · ");
-  setDemoButtonLabel();
   if (info.defaults && !state.defaultsApplied) {
     $("horizon-input").value = info.defaults.horizon || $("horizon-input").value;
     if (!state.quantilesTouched) {
@@ -3516,7 +3515,6 @@ function disableBusyControls(disabled) {
     "draw-smooth-btn",
     "draw-clear-btn",
     "paste-btn",
-    "demo-btn",
     "load-usecase-demo-btn",
     "run-usecase-btn",
     "clear-series-btn",
@@ -4298,18 +4296,6 @@ function initialDemoMode() {
     : "wave";
 }
 
-function demoLabel(mode) {
-  if (mode === "chronos2_multiseries") return "Multi-series";
-  if (mode === "power_real") return "Real Power";
-  return "Wave";
-}
-
-function setDemoButtonLabel() {
-  const node = $("demo-btn");
-  if (!node) return;
-  node.textContent = demoLabel(initialDemoMode());
-}
-
 function loadConfiguredDemo() {
   const definitions = demoDefinitions(initialDemoMode());
   state.series = definitions.map((definition) => ({
@@ -4560,7 +4546,6 @@ function wireControls() {
   $("add-series-btn").addEventListener("click", addFromText);
   $("cancel-edit-btn").addEventListener("click", cancelSeriesEdit);
   $("paste-btn").addEventListener("click", () => pasteValues());
-  $("demo-btn").addEventListener("click", loadConfiguredDemo);
   $("load-usecase-demo-btn").addEventListener("click", loadUsecaseDemo);
   $("run-usecase-btn").addEventListener("click", runSelectedUsecase);
   $("clear-series-btn").addEventListener("click", clearSeries);

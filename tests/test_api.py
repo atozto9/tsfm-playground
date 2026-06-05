@@ -24,6 +24,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="clear-series-btn"' in resp.text
     assert 'id="drop-zone"' in resp.text
     assert 'id="new-series-btn"' in resp.text
+    assert 'id="demo-btn"' not in resp.text
     assert 'id="series-editor"' in resp.text
     assert 'id="editor-mode-draw"' in resp.text
     assert 'id="draw-scope-focus"' in resp.text
@@ -118,6 +119,7 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'return "TSFM"' in resp.text
     assert "Chronos" + "-2" not in resp.text
     assert '"usecase-' + 'select"' not in resp.text
+    assert '"demo-btn"' not in resp.text
     assert "Forecast ready" in resp.text
     assert "Forecast response invalid" in resp.text
     assert "Array.isArray(state.lastResponse.forecasts)" in resp.text
