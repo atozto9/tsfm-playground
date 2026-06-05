@@ -6,11 +6,11 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v4"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v5"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
-    "forecast_band",
+    "reference_band",
     "direction",
     "anomaly_count",
     "anomaly_duration_summary",
@@ -38,14 +38,14 @@ def build_temperature_llm_prompt(
     label: str,
     detector: str,
     context: dict[str, Any],
-    forecast_assessment: dict[str, Any] | None,
+    anomaly_assessment: dict[str, Any] | None,
     events: list[UsecaseEvent],
     anomaly_point_count: int | None = None,
 ) -> dict[str, Any]:
     anomaly_events = [event for event in events if event.label == "temperature_outlier"]
-    point_count = _anomaly_point_count(forecast_assessment, anomaly_events, anomaly_point_count)
-    representative = _representative_anomaly(forecast_assessment, context, anomaly_events)
-    anomaly_segments = _compact_anomaly_segments(forecast_assessment, anomaly_events)
+    point_count = _anomaly_point_count(anomaly_assessment, anomaly_events, anomaly_point_count)
+    representative = _representative_anomaly(anomaly_assessment, context, anomaly_events)
+    anomaly_segments = _compact_anomaly_segments(anomaly_assessment, anomaly_events)
     context_events = _compact_context_events(context)
     comparison = _comparison_channel(context)
     cause_candidates = _cause_candidates(context, representative, comparison)
@@ -53,9 +53,9 @@ def build_temperature_llm_prompt(
         "status": status,
         "label": label,
         "detector": detector,
-        **_forecast_detection_fields(forecast_assessment, context),
+        **_inference_detection_fields(anomaly_assessment, context),
     }
-    comparison_window = _comparison_window(context, forecast_assessment)
+    comparison_window = _comparison_window(context, anomaly_assessment)
     exact_values = _exact_output_values(
         status=status,
         label=label,
@@ -70,7 +70,7 @@ def build_temperature_llm_prompt(
         cause_candidates=cause_candidates,
     )
     facts = {
-        "scenario": "temperature_forecast_anomaly",
+        "scenario": "temperature_sliding_context_anomaly",
         "response_mode": {
             "language": "ko",
             "audience": "demo_operator",
@@ -91,7 +91,7 @@ def build_temperature_llm_prompt(
         "comparison_window": comparison_window,
         "representative_anomaly": representative,
         "anomaly_segments": anomaly_segments,
-        "anomaly_points": _compact_anomaly_points(forecast_assessment, anomaly_events),
+        "anomaly_points": _compact_anomaly_points(anomaly_assessment, anomaly_events),
         "evidence_summary": _evidence_summary(
             exact_values=exact_values,
             detection=detection,
@@ -113,7 +113,7 @@ def build_temperature_llm_prompt(
         "source": _source(context),
         "small_llm_guidance": _small_llm_guidance(exact_values),
         "reasoning_guardrails": [
-            "예측구간 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
+            "정상 context 기준 구간 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
             (
                 "여러 이상 구간이 있으면 anomaly_segments와 segment_summary를 사용해 "
                 "각 구간을 빠뜨리지 않는다."
@@ -127,7 +127,8 @@ def build_temperature_llm_prompt(
     return {
         "schema_version": _SCHEMA_VERSION,
         "system": (
-            "You write concise Korean anomaly explanations for a temperature forecasting demo. "
+            "You write concise Korean anomaly explanations for a sliding-context "
+            "temperature anomaly demo. "
             "Use only the facts in the JSON payload. Do not invent root causes, sensors, "
             "timestamps, thresholds, or safety claims. Copy exact_output_values verbatim "
             "when writing numbers, labels, cause candidates, and time values. Separate observed "
@@ -137,7 +138,7 @@ def build_temperature_llm_prompt(
             "instruction": (
                 "이상온도 탐지 결과를 2~3문장으로 설명하라. "
                 "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
-                "두 번째 문장은 이상 구간 수와 구간별 요약, 예측구간 이탈 방향, "
+                "두 번째 문장은 이상 구간 수와 구간별 요약, 정상 context 기준 구간 이탈 방향, "
                 "비교 채널 상태를 설명하라. "
                 "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
                 "context 기반 후보로만 제시하라. "
@@ -149,10 +150,10 @@ def build_temperature_llm_prompt(
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
                 "sentence_plan": [
-                    "대표 이상 시점, 관측 온도, 예측 범위를 설명한다.",
+                    "대표 이상 시점, 관측 온도, 정상 context 기준 범위를 설명한다.",
                     (
                         "여러 구간이면 segment_summary와 segment_evidence_summary로 "
-                        "구간별 관측 범위와 예측구간 이탈을 설명한다."
+                        "구간별 관측 범위와 정상 context 기준 구간 이탈을 설명한다."
                     ),
                     "이탈 방향, 탐지 기준, 비교 채널 상태를 설명한다.",
                     "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
@@ -160,7 +161,7 @@ def build_temperature_llm_prompt(
                 "must_include": [
                     "대표 이상 시점",
                     "관측 온도",
-                    "예측구간 또는 예측 범위",
+                    "정상 context 기준 구간 또는 기준 범위",
                     "이탈 방향",
                     "primary_context 또는 주요 context 이벤트",
                     "원인 후보는 단정이 아니라 후보라는 표현",
@@ -209,7 +210,7 @@ def _exact_output_values(
         "segment_evidence_summary": _segment_evidence_summary_text(anomaly_segments),
         "representative_time": time,
         "observed_temperature": observed,
-        "forecast_band": band,
+        "reference_band": band,
         "direction": direction,
         "detection_basis": str(detection.get("basis") or "없음"),
         "breach_score": breach_score,
@@ -235,7 +236,7 @@ def _evidence_summary(
             "type": "model_detection",
             "summary": (
                 f"{exact_values['representative_time']} {exact_values['observed_temperature']}가 "
-                f"{exact_values['forecast_band']} {exact_values['detection_basis']} 기준을 "
+                f"{exact_values['reference_band']} {exact_values['detection_basis']} 기준을 "
                 f"{exact_values['direction']} 방향으로 벗어남"
             ),
             "allowed_use": "이상온도 탐지 근거 설명",
@@ -306,7 +307,7 @@ def _decision_boundary(cause_candidates: list[dict[str, Any]]) -> dict[str, Any]
             "comparison_channel에 들어온 비교 센서 값",
         ],
         "model_inference": [
-            "forecast quantile band 또는 expected_range 밖 이탈 여부",
+            "sliding context quantile band 또는 expected_range 밖 이탈 여부",
             "breach_score와 status",
         ],
         "candidate_causes": [
@@ -337,7 +338,7 @@ def _data_quality(
         "matched_points": coverage.get("matched_points"),
         "length_mismatch": coverage.get("length_mismatch", False),
         "detection_basis_source": (
-            "forecast band breach score" if coverage else "context expected range"
+            "sliding context band breach score" if coverage else "context expected range"
         ),
         "limitations": [
             "데모용 탐지 결과이며 현장 원인 확정에는 추가 센서/이벤트 검증이 필요하다.",
@@ -392,10 +393,10 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
                 "use_exact_fields": [
                     "representative_time",
                     "observed_temperature",
-                    "forecast_band",
+                    "reference_band",
                     "direction",
                 ],
-                "purpose": "대표 이상 시점과 예측 범위 이탈을 설명",
+                "purpose": "대표 이상 시점과 정상 context 기준 범위 이탈을 설명",
             },
             {
                 "sentence": 2,
@@ -419,7 +420,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
         "response_template": (
             f"{exact_values['representative_time']}에 "
             f"{exact_values['observed_temperature']}가 "
-            f"{exact_values['forecast_band']} 밖으로 벗어난 "
+            f"{exact_values['reference_band']} 밖으로 벗어난 "
             f"{exact_values['direction']} 이상온도입니다. "
             f"{exact_values['anomaly_duration_summary']} "
             f"{exact_values['detection_basis']} 기준으로 탐지되었고, "
@@ -458,7 +459,7 @@ def _anomaly_point_count(
     return len(anomaly_events)
 
 
-def _forecast_detection_fields(
+def _inference_detection_fields(
     assessment: dict[str, Any] | None,
     context: dict[str, Any],
 ) -> dict[str, Any]:
@@ -470,12 +471,12 @@ def _forecast_detection_fields(
             include_quantiles=True,
         )
         return {
-            "method": assessment.get("method", "forecast_quantile_band"),
+            "method": assessment.get("method", "sliding_context_quantile_band"),
             "basis": f"{interval_label} 밖",
             "max_breach_score": round(float(assessment.get("max_breach_score") or 0.0), 4),
             "breach_score_name": "band_breach_ratio",
             "breach_score_semantics": (
-                "실측값이 forecast quantile 예측구간 밖으로 벗어난 거리 / 예측구간 폭. "
+                "실측값이 sliding context quantile 기준 구간 밖으로 벗어난 거리 / 기준 구간 폭. "
                 "모델 신뢰도가 아니라 이탈 강도 배율이다."
             ),
             "coverage": assessment.get("coverage", {}),
@@ -503,7 +504,7 @@ def _comparison_window(
         values = actual.get("values") if isinstance(actual.get("values"), list) else []
         timestamps = actual.get("timestamps") if isinstance(actual.get("timestamps"), list) else []
         return {
-            "mode": "forecast_holdout",
+            "mode": "sliding_context_holdout",
             "start_index": actual.get("start_index"),
             "points": len(values),
             "start_timestamp": timestamps[0] if timestamps else None,
@@ -574,7 +575,7 @@ def _representative_anomaly(
         "actual_c": _round_float(selected_event.value),
         "low_c": expected.get("low_c") if expected else None,
         "high_c": expected.get("high_c") if expected else None,
-        "forecast_median_c": expected.get("median_c") if expected else None,
+        "reference_median_c": expected.get("median_c") if expected else None,
         "direction": _observed_direction(context) or "outlier",
         "breach_score": None,
         "severity": selected_event.severity,
@@ -622,7 +623,7 @@ def _compact_anomaly_segments(
             "direction_label": "이탈",
             "observed_temperature": _format_celsius(event.value),
             "observed_temperature_range": _format_celsius(event.value),
-            "forecast_band": "없음",
+            "reference_band": "없음",
             "breach_score": "없음",
             "severity": event.severity,
         }
@@ -653,7 +654,10 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
             item.get("observed_max"),
             fallback=item.get("representative_actual"),
         ),
-        "forecast_band": _format_band(item.get("forecast_low"), item.get("forecast_high")),
+        "reference_band": _format_band(
+            item.get("reference_low", item.get("forecast_low")),
+            item.get("reference_high", item.get("forecast_high")),
+        ),
         "breach_score": _format_score(item.get("max_breach_score")),
         "severity": item.get("severity"),
         "representative_time": (
@@ -712,10 +716,12 @@ def _segment_evidence_summary_text(segments: list[dict[str, Any]]) -> str:
         ordinal = segment.get("ordinal") or len(pieces) + 1
         range_text = segment.get("time_range") or segment.get("index_range") or ""
         observed = segment.get("observed_temperature_range") or "없음"
-        band = segment.get("forecast_band") or "없음"
+        band = segment.get("reference_band") or "없음"
         breach = segment.get("breach_score") or "없음"
         prefix = f"{ordinal}구간 {range_text}".strip()
-        pieces.append(f"{prefix} 관측 {observed}, 예측 범위 {band}, band 이탈 배율 {breach}")
+        pieces.append(
+            f"{prefix} 관측 {observed}, context 기준 범위 {band}, band 이탈 배율 {breach}"
+        )
     if len(segments) > 4:
         pieces.append(f"외 {len(segments) - 4}개 구간")
     return "; ".join(pieces)
@@ -728,7 +734,9 @@ def _comparison_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "actual_c": _round_float(item.get("actual")),
         "low_c": _round_float(item.get("low")),
         "high_c": _round_float(item.get("high")),
-        "forecast_median_c": _round_float(item.get("forecast_median")),
+        "reference_median_c": _round_float(
+            item.get("context_median", item.get("forecast_median"))
+        ),
         "direction": item.get("direction"),
         "breach_score": _round_float(item.get("breach_score"), digits=4),
     }
@@ -788,7 +796,7 @@ def _cause_candidates(
             {
                 "candidate": "국소 환경 변화 또는 센서 주변 조건 변화",
                 "evidence": [
-                    "예측구간 밖 온도 이탈",
+                    "정상 context 기준 구간 밖 온도 이탈",
                     "확정 원인을 판단할 추가 context는 없음",
                 ],
                 "certainty": "candidate_not_confirmed",
@@ -955,7 +963,7 @@ def _prediction_interval_label(
     low = _quantile_number(low_value)
     high = _quantile_number(high_value)
     if low is None or high is None or high <= low:
-        return f"{quantile_label} 예측구간"
+        return f"{quantile_label} 정상 context 구간"
     percent = (high - low) * 100
     rounded = round(percent)
     percent_text = (
@@ -963,7 +971,7 @@ def _prediction_interval_label(
         if abs(percent - rounded) < 0.05
         else f"{percent:.1f}".rstrip("0").rstrip(".")
     )
-    label = f"{percent_text}% 예측구간"
+    label = f"{percent_text}% 정상 context 구간"
     return f"{label}({quantile_label})" if include_quantiles else label
 
 

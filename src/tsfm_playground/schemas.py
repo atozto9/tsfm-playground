@@ -164,6 +164,61 @@ class ForecastResponse(BaseModel):
     raw: dict[str, Any] | None = None
 
 
+class TemperatureAnomalyInferenceRequest(BaseModel):
+    series: list[TimeSeriesIn] = Field(default_factory=list)
+    target_start_index: int = Field(ge=0)
+    target_end_index: int = Field(ge=0)
+    context_length: int = Field(gt=0)
+    quantiles: list[float] = Field(default_factory=lambda: [0.01, 0.5, 0.99])
+    target_series_id: str | None = None
+    target_series_name: str | None = None
+    method: Literal["sliding_context_quantile_band"] = "sliding_context_quantile_band"
+
+    @field_validator("series")
+    @classmethod
+    def series_must_not_be_empty(cls, series: list[TimeSeriesIn]) -> list[TimeSeriesIn]:
+        if not series:
+            raise ValueError("at least one time series is required.")
+        return series
+
+    @field_validator("quantiles")
+    @classmethod
+    def quantiles_must_be_valid(cls, values: list[float]) -> list[float]:
+        if len(values) < 2:
+            raise ValueError("temperature anomaly inference requires at least two quantiles.")
+        seen: set[float] = set()
+        for value in values:
+            if value <= 0 or value >= 1:
+                raise ValueError("quantiles must be between 0 and 1.")
+            if value in seen:
+                raise ValueError("quantiles must not contain duplicates.")
+            seen.add(value)
+        return sorted(values)
+
+    @model_validator(mode="after")
+    def target_range_must_be_valid(self) -> TemperatureAnomalyInferenceRequest:
+        if self.target_start_index >= self.target_end_index:
+            raise ValueError("target range requires target_start_index < target_end_index.")
+        return self
+
+
+class TemperatureAnomalyInferenceResponse(BaseModel):
+    method: Literal["sliding_context_quantile_band"]
+    series_id: str
+    series_name: str | None = None
+    target_start_index: int
+    target_end_index: int
+    context_length: int
+    band: dict[str, str]
+    coverage: dict[str, Any]
+    comparisons: list[dict[str, Any]]
+    context_windows: list[dict[str, int]]
+    anomaly_segment_count: int
+    anomaly_point_count: int
+    max_breach_score: float
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
 class UsecaseInfo(BaseModel):
     id: str
     title: str

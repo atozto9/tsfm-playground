@@ -2573,9 +2573,9 @@ function temperatureBandLabel(assessment, { includeQuantiles = false } = {}) {
   const lowNumber = quantileNumber(low);
   const highNumber = quantileNumber(high);
   if (lowNumber == null || highNumber == null || highNumber <= lowNumber) {
-    return `${quantileLabel} 예측구간`;
+    return `${quantileLabel} 정상 context 구간`;
   }
-  const label = `${formatIntervalPercent((highNumber - lowNumber) * 100)}% 예측구간`;
+  const label = `${formatIntervalPercent((highNumber - lowNumber) * 100)}% 정상 context 구간`;
   return includeQuantiles ? `${label}(${quantileLabel})` : label;
 }
 
@@ -2690,7 +2690,7 @@ function buildTemperatureAnomalyChart(assessment) {
       index: Number(item.index),
       timestamp: item.timestamp || "",
       actual: numericValue(item.actual),
-      median: numericValue(item.forecast_median),
+      median: numericValue(item.context_median ?? item.forecast_median),
       low: numericValue(item.low),
       high: numericValue(item.high),
       direction: item.direction || "normal",
@@ -2981,7 +2981,7 @@ function renderTemperatureAnomalyGraph(assessment) {
   [
     ["band", temperatureBandLabel(assessment)],
     ["actual", "실측 온도"],
-    ["median", "예측 중앙값"],
+    ["median", "context 중앙값"],
     ["range", "이상 구간"],
   ].forEach(([id, text]) => {
     const item = document.createElement("span");
@@ -3095,7 +3095,7 @@ function renderTemperatureSegmentList(assessment) {
 }
 
 function renderTemperatureAnomalyPanel(response) {
-  const assessment = response && response.raw ? response.raw.forecast_anomaly : null;
+  const assessment = response && response.raw ? response.raw.anomaly_inference : null;
   if (!assessment || !Array.isArray(assessment.comparisons) || !assessment.comparisons.length) {
     return null;
   }
@@ -3736,7 +3736,7 @@ function displayUsecaseLabel(response) {
   }
   if (response.usecase_id === "temperature_anomaly") {
     const segmentCount = Number(
-      response.raw?.forecast_anomaly?.anomaly_segment_count
+      response.raw?.anomaly_inference?.anomaly_segment_count
       ?? response.raw?.anomaly_segment_count,
     ) || 0;
     return segmentCount > 0 ? `${segmentCount}개 이상온도 구간` : "정상 온도";
@@ -3757,7 +3757,7 @@ function displayUsecaseScore(response) {
     ]);
   }
   if (response.usecase_id === "temperature_anomaly") {
-    const assessment = response.raw?.forecast_anomaly || response.raw || {};
+    const assessment = response.raw?.anomaly_inference || response.raw || {};
     const segmentCount = Number(
       assessment.anomaly_segment_count,
     ) || 0;
@@ -4315,7 +4315,7 @@ function quantileDetectionConfig(quantiles) {
     .sort((a, b) => a - b);
   if (sorted.length < 2) return null;
   return {
-    method: "forecast_quantile_band",
+    method: "sliding_context_quantile_band",
     low_quantile: sorted[0],
     high_quantile: sorted[sorted.length - 1],
     actual_source: "target_range_holdout",
@@ -4361,8 +4361,9 @@ function withTemperatureActualWindow(usecaseId, body) {
       ...(timestamps ? { timestamps } : {}),
     },
     source_series: serializableSourceSeries(),
-    sliding_forecast: {
+    anomaly_inference: {
       enabled: true,
+      method: "sliding_context_quantile_band",
       context_length: body.series && body.series.length ? body.series[0].values.length : null,
       target_start_index: start,
       target_end_index: end,

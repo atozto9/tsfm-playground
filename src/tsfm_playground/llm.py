@@ -129,7 +129,7 @@ class FakeTextGenerator:
 
     def generate(self, prompt: dict[str, Any]) -> str:
         facts = prompt.get("user", {}).get("facts", {})
-        if facts.get("scenario") == "temperature_forecast_anomaly":
+        if facts.get("scenario") == "temperature_sliding_context_anomaly":
             return self._generate_temperature_anomaly(facts)
         if facts.get("scenario") == "monthly_power_bill_forecast":
             return self._generate_power_bill(facts)
@@ -170,7 +170,7 @@ class FakeTextGenerator:
         exact = facts.get("exact_output_values", {})
         time = exact.get("representative_time", "대표 시점")
         observed = exact.get("observed_temperature", "관측 온도")
-        band = exact.get("forecast_band", "예측 범위")
+        band = exact.get("reference_band", "context 기준 범위")
         direction = exact.get("direction", "이탈")
         comparison = exact.get("comparison_channel", "비교 채널 없음")
         count = exact.get("anomaly_count", "0개")
@@ -179,7 +179,7 @@ class FakeTextGenerator:
         count_text = duration_summary or f"총 {count} 구간"
         if point_count and not duration_summary:
             count_text = f"{count_text}({point_count})"
-        basis = exact.get("detection_basis", "forecast band 밖")
+        basis = exact.get("detection_basis", "context 기준 구간 밖")
         score = exact.get("breach_score", "없음")
         comparison_text = (
             f", {comparison}로 함께 확인했으며"
