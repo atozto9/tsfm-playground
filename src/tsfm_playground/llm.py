@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections.abc import Iterator
@@ -19,6 +20,7 @@ _EXPECTED_BILL_RE = re.compile(
     r"(?P<amount>\d{1,3}(?:,\d{3})+|\d+)\s*원"
 )
 _REVISION_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 
 
 class LlmLoadError(RuntimeError):
@@ -500,6 +502,8 @@ class LlmManager:
                 extra=extra,
             )
         except Exception as exc:
+            self._load_error = str(exc)
+            logger.warning("LLM generation fell back: %s", exc, exc_info=True)
             return LlmResult(
                 status="fallback",
                 provider=self.cfg.provider,
@@ -541,6 +545,8 @@ class LlmManager:
                 extra=extra,
             )
         except Exception as exc:
+            self._load_error = str(exc)
+            logger.warning("LLM streaming fell back: %s", exc, exc_info=True)
             yield LlmResult(
                 status="fallback",
                 provider=self.cfg.provider,

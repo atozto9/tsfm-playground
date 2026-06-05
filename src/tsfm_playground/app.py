@@ -108,6 +108,8 @@ def _forecast_defaults(settings: Settings) -> dict[str, object]:
             "enabled": settings.llm.enabled,
             "provider": settings.llm.provider,
             "model_id": settings.llm.model_path or settings.llm.model_id,
+            "preload": settings.llm.preload,
+            "task": settings.llm.llm_options.get("task"),
         },
     }
 
@@ -148,7 +150,12 @@ def create_app(
     @app.get("/api/info", response_model=InfoResponse)
     async def info(request: Request) -> InfoResponse:
         session = _get_session(request)
-        return _manager(request).info(session.model_id, _forecast_defaults(settings))
+        response = _manager(request).info(session.model_id, _forecast_defaults(settings))
+        defaults = dict(response.defaults)
+        llm_defaults = dict(defaults.get("llm") or {})
+        llm_defaults["runtime"] = _llm_manager(request).info()
+        defaults["llm"] = llm_defaults
+        return response.model_copy(update={"defaults": defaults})
 
     @app.get("/api/models", response_model=ModelsResponse)
     async def list_models(request: Request) -> ModelsResponse:

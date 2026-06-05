@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from tsfm_playground.config import LlmSettings
 from tsfm_playground.llm import (
+    GENERATORS,
     LlmLoadError,
     LlmManager,
     LlmResult,
@@ -22,6 +23,24 @@ class StaticLlmManager:
             model_id="qwen-test",
             text=self.text,
         )
+
+
+class FailingStreamGenerator:
+    provider = "failing"
+    source_ref = "failing://test"
+
+    def load(self, _cfg):
+        return
+
+    def generate(self, _prompt):
+        raise RuntimeError("boom")
+
+    def generate_stream(self, _prompt):
+        raise RuntimeError("boom")
+        yield ""  # pragma: no cover
+
+    def info_extra(self):
+        return {}
 
 
 def _power_response() -> UsecaseResponse:
@@ -125,6 +144,23 @@ def test_llm_manager_stream_emits_deltas_and_final_result():
     assert events[-1].status == "generated"
     streamed_text = "".join(event.text or "" for event in events if event.status == "delta")
     assert streamed_text == events[-1].text
+
+
+def test_llm_manager_logs_stream_fallback(caplog):
+    GENERATORS["failing"] = FailingStreamGenerator
+    try:
+        manager = LlmManager(
+            LlmSettings(enabled=True, provider="failing", model_id="failing-test")
+        )
+
+        events = list(manager.stream(_power_response().raw["llm_prompt"]))
+
+        assert events[-1].status == "fallback"
+        assert events[-1].error == "boom"
+        assert manager.info()["load_error"] == "boom"
+        assert "LLM streaming fell back" in caplog.text
+    finally:
+        GENERATORS.pop("failing", None)
 
 
 def test_transformers_llm_rejects_unpinned_remote_trust_code():
