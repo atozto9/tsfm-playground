@@ -55,7 +55,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="runtime-label"' in resp.text
     assert "app.css?v=20260605-control-visibility" in resp.text
     assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
-    assert "app.js?v=20260605-result-meta" in resp.text
+    assert "app.js?v=20260605-power-range-default" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -99,6 +99,14 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'metric.label === "누진 구간"' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
+    assert "POWER_DEMO_CONTEXT_START = 91" in resp.text
+    assert "POWER_DEMO_CONTEXT_END = 191" in resp.text
+    assert "POWER_DEMO_HORIZON = 21" in resp.text
+    assert "contextStart: POWER_DEMO_CONTEXT_START" in resp.text
+    assert "contextEnd: POWER_DEMO_CONTEXT_END" in resp.text
+    assert "year: 2025" in resp.text
+    assert "month: 7" in resp.text
+    assert "current_day: 10" in resp.text
     assert "status-badge-tooltip" in resp.text
     assert "node.tabIndex = 0" in resp.text
     assert 'critical: "위험"' in resp.text
