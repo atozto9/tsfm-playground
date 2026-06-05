@@ -101,6 +101,8 @@ uv run tsfm-playground --config configs/chronos2-local.yaml --host 127.0.0.1 --p
 Transformers provider로 연결한다. Qwen3.5는 main server venv에서
 `transformers>=5.2,<5.3`로 실행하고, Chronos-2 forecast는 isolated subprocess가
 `chronos-forecasting==2.2.2`와 `transformers==4.57.6`을 사용한다.
+기본 LLM device는 `auto`라서 Linux 서버에서 Apple 전용 `mps`로 강제 이동하지 않는다.
+CUDA 서버에서 GPU를 명시적으로 쓰려면 config의 `llm.device`를 `cuda`로 바꾼다.
 
 ```bash
 uv run tsfm-playground --config configs/chronos2-qwen-local.yaml --host 127.0.0.1 --port 8017

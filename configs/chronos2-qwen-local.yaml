@@ -36,7 +36,7 @@ llm:
   enabled: true
   provider: transformers
   model_id: "Qwen/Qwen3.5-0.8B"
-  device: "mps"
+  device: "auto"
   allow_remote_download: true
   preload: false
   max_new_tokens: 384

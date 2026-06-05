@@ -73,7 +73,7 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.llm.enabled is True
     assert settings.llm.provider == "transformers"
     assert settings.llm.model_id == "Qwen/Qwen3.5-0.8B"
-    assert settings.llm.device == "mps"
+    assert settings.llm.device == "auto"
     assert settings.llm.preload is False
     assert settings.llm.allow_remote_download is True
     assert settings.llm.max_new_tokens == 384
