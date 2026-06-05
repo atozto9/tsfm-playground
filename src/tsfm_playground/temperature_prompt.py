@@ -139,7 +139,8 @@ def build_temperature_llm_prompt(
                 "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
                 "두 번째 문장은 이상 구간 수와 구간별 요약, forecast band 이탈 방향, "
                 "비교 채널 상태를 설명하라. "
-                "마지막에는 원인 후보를 단정하지 말고 context 기반 후보로만 제시하라. "
+                "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
+                "context 기반 후보로만 제시하라. "
                 "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라."
             ),
             "facts": facts,
@@ -154,13 +155,14 @@ def build_temperature_llm_prompt(
                         "구간별 관측 범위와 band 이탈을 설명한다."
                     ),
                     "이탈 방향, 탐지 기준, 비교 채널 상태를 설명한다.",
-                    "원인 후보와 확실성 한계를 함께 말한다.",
+                    "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
                 ],
                 "must_include": [
                     "대표 이상 시점",
                     "관측 온도",
                     "forecast band 또는 예측 범위",
                     "이탈 방향",
+                    "primary_context 또는 주요 context 이벤트",
                     "원인 후보는 단정이 아니라 후보라는 표현",
                 ],
                 "must_not_include": _MUST_NOT_INCLUDE,
@@ -347,11 +349,10 @@ def _operator_next_steps(
     context_events: list[dict[str, Any]],
     comparison: dict[str, Any] | None,
 ) -> list[dict[str, str]]:
-    first_cause = cause_candidates[0] if cause_candidates else {}
-    if first_cause.get("candidate") == "환기 또는 외기 유입":
+    if context_events:
         steps = [
-            ("환기 이벤트 확인", "창문 열림/닫힘 로그와 대표 이상 시점을 대조한다."),
-            ("센서 주변 확인", "실측 센서 주변 외기 유입 또는 개방 상태를 확인한다."),
+            ("입력 이벤트 확인", "입력 이벤트와 대표 이상 시점의 시간 관계를 대조한다."),
+            ("센서 주변 확인", "입력 이벤트가 센서 주변 환경에 준 영향을 확인한다."),
         ]
     else:
         steps = [
@@ -375,6 +376,11 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
         f"{exact_values['comparison_channel']}로 함께 확인했습니다. "
         if exact_values.get("comparison_channel") != "없음"
         else "비교 채널은 제공되지 않았습니다. "
+    )
+    primary_context_text = (
+        f"주요 context는 {exact_values['primary_context']}이고, "
+        if exact_values.get("primary_context") != "없음"
+        else ""
     )
     return {
         "copy_verbatim_from": "facts.exact_output_values",
@@ -420,6 +426,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             f"구간별로는 {exact_values['segment_summary']}입니다. "
             f"{exact_values['segment_evidence_summary']}이며, "
             f"{comparison_text}"
+            f"{primary_context_text}"
             f"{exact_values['cause_candidate']}은 "
             f"{exact_values['cause_certainty']}이며, 확정 원인으로 단정하지 않습니다."
         ),
@@ -738,22 +745,12 @@ def _cause_candidates(
     comparison: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    if _context_suggests_ventilation(context):
-        evidence = []
-        event = next(iter(_compact_context_events(context)), None)
-        if event:
-            evidence.append(_context_event_text(event))
-        if representative:
-            evidence.append(
-                f"{_direction_label(str(representative.get('direction')))} 이상 "
-                f"{_format_celsius(representative.get('actual_c'))}"
-            )
-        if comparison:
-            evidence.append(_comparison_text(comparison))
+    context_events = _compact_context_events(context)
+    if context_events:
         candidates.append(
             {
-                "candidate": "환기 또는 외기 유입",
-                "evidence": evidence,
+                "candidate": _context_event_candidate(context_events[0]),
+                "evidence": _cause_evidence(context_events, representative, comparison),
                 "certainty": "context_supported_candidate_not_confirmed",
             }
         )
@@ -782,10 +779,36 @@ def _source(context: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _context_suggests_ventilation(context: dict[str, Any]) -> bool:
-    if str(context.get("scenario_tag") or "").lower() in {"ventilation", "window_open"}:
-        return True
-    return any(event.get("type") == "window_open" for event in _compact_context_events(context))
+def _cause_evidence(
+    context_events: list[dict[str, Any]],
+    representative: dict[str, Any] | None,
+    comparison: dict[str, Any] | None,
+) -> list[str]:
+    evidence = []
+    event = next(iter(context_events), None)
+    if event:
+        evidence.append(_context_event_text(event))
+    if representative:
+        evidence.append(
+            f"{_direction_label(str(representative.get('direction')))} 이상 "
+            f"{_format_celsius(representative.get('actual_c'))}"
+        )
+    if comparison:
+        evidence.append(_comparison_text(comparison))
+    return evidence
+
+
+def _context_event_candidate(event: dict[str, Any]) -> str:
+    label = str(event.get("label") or _context_event_label(event.get("type"))).strip()
+    description = str(event.get("description") or "").strip()
+    event_text = label
+    if description and label and label in description:
+        event_text = description
+    elif description and description not in label:
+        event_text = f"{label} {description}".strip()
+    if not event_text:
+        event_text = "입력 이벤트"
+    return f"{event_text} 관련 공간 상태 변화"
 
 
 def _expected_range(context: dict[str, Any]) -> dict[str, float] | None:
@@ -820,6 +843,9 @@ def _observed_direction(context: dict[str, Any]) -> str | None:
 
 def _context_event_label(event_type: Any) -> str:
     return {
+        "aircon_on": "에어컨 가동",
+        "ac_on": "에어컨 가동",
+        "hvac_on": "HVAC 가동",
         "window_open": "거실 창문 열림",
         "window_closed": "거실 창문 닫힘",
     }.get(str(event_type), str(event_type or "context_event"))
@@ -828,7 +854,8 @@ def _context_event_label(event_type: Any) -> str:
 def _context_event_text(event: dict[str, Any]) -> str:
     label = str(event.get("label") or _context_event_label(event.get("type")))
     timestamp = str(event.get("timestamp") or "")
-    return " ".join(part for part in [timestamp, label] if part).strip()
+    description = str(event.get("description") or "")
+    return " ".join(part for part in [timestamp, label, description] if part).strip()
 
 
 def _comparison_text(comparison: dict[str, Any] | None) -> str:

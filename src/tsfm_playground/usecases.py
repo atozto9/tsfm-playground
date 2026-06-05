@@ -146,8 +146,115 @@ def _metric(
     *,
     unit: str | None = None,
     status: str = "info",
+    status_reason: str | None = None,
 ) -> UsecaseMetric:
-    return UsecaseMetric(label=label, value=value, unit=unit, status=status)
+    return UsecaseMetric(
+        label=label,
+        value=value,
+        unit=unit,
+        status=status,
+        status_reason=status_reason,
+    )
+
+
+_TEMPERATURE_CRITICAL_BREACH_SCORE = 0.5
+
+
+def _temperature_breach_status(breach_score: float) -> str:
+    return (
+        "critical"
+        if breach_score >= _TEMPERATURE_CRITICAL_BREACH_SCORE
+        else "warning"
+    )
+
+
+def _temperature_breach_reason(breach_score: float) -> str:
+    rounded = f"{breach_score:.2f}x"
+    if breach_score >= _TEMPERATURE_CRITICAL_BREACH_SCORE:
+        return (
+            f"forecast band 밖 이탈 배율이 {rounded}로 "
+            f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 이상이라 위험으로 표시합니다."
+        )
+    return (
+        f"forecast band 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
+        f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 미만이라 주의로 표시합니다."
+    )
+
+
+def _temperature_metric_status_reason(
+    label: str,
+    *,
+    status: str = "info",
+    band_label: str = "",
+    range_label: str = "",
+    max_breach_score: float | None = None,
+    point_count: int = 0,
+    segment_count: int = 0,
+) -> str:
+    if label == "판정 기준":
+        return f"실측 온도가 forecast band {band_label} 밖이면 이상온도로 표시합니다."
+    if label == "탐지 수행 구간":
+        return f"실측 held-out 구간 {range_label}과 forecast band를 비교한 범위입니다."
+    if label.startswith("관측 온도"):
+        if point_count:
+            return (
+                f"{point_count}개 시점이 forecast band 밖으로 벗어나 "
+                f"{_status_reason_label(status)}로 표시합니다."
+            )
+        return "탐지 수행 구간의 실측 온도가 forecast band 안에 있어 정상으로 표시합니다."
+    if label.startswith("예측"):
+        return "선택한 하위/상위 quantile로 만든 forecast band의 범위입니다."
+    if label == "최대 이탈 배율":
+        if max_breach_score is None:
+            return "forecast band 밖 이탈량을 band 폭으로 나눈 최대값입니다."
+        return (
+            f"forecast band 밖 이탈량을 band 폭으로 나눈 최대값입니다. "
+            f"현재 최대값은 {max_breach_score:.2f}x입니다."
+        )
+    if label == "어노멀리 구간":
+        return (
+            f"연속된 이상 시점을 하나로 묶어 {segment_count}개 구간, "
+            f"{point_count}개 시점으로 계산했습니다."
+        )
+    return {
+        "critical": "위험 기준을 만족해 즉시 확인 대상으로 표시합니다.",
+        "warning": "주의 기준을 만족해 우선 확인 대상으로 표시합니다.",
+        "ok": "현재 기준을 벗어나지 않아 정상으로 표시합니다.",
+        "info": "판정에 필요한 참고 정보입니다.",
+    }.get(status, "판정에 필요한 참고 정보입니다.")
+
+
+def _temperature_input_context_reason() -> str:
+    return (
+        "사용자가 입력한 context 이벤트입니다. 탐지 결과가 아니라 "
+        "원인 후보 판단에 쓰는 참고 정보입니다."
+    )
+
+
+def _temperature_response_status_reason(
+    status: str,
+    *,
+    segment_count: int,
+    point_count: int,
+    max_score: float,
+    detector: str,
+) -> str:
+    if status == "critical":
+        if detector == "forecast-quantile-band":
+            return (
+                f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 있고 "
+                f"최대 이탈 배율 {max_score:.2f}x가 위험 기준을 만족합니다."
+            )
+        return (
+            f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 fallback "
+            f"이상 탐지 기준에서 위험으로 분류되었습니다."
+        )
+    if status == "warning":
+        return (
+            f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 탐지되어 "
+            "우선 확인 대상으로 표시합니다."
+        )
+    return "탐지 수행 구간에서 이상 시점이 없어 정상으로 표시합니다."
 
 
 def _run_occupancy(req: UsecaseRequest) -> UsecaseResponse:
@@ -245,6 +352,10 @@ def _run_temperature_anomaly(
                 or (context_outlier and context_score is not None and context_score >= 0.9)
                 else "warning"
             )
+            severity_reason = (
+                "context에서 제공된 이상온도 시점이거나 robust z-score/delta 기준을 넘어 "
+                f"{'위험' if severity == 'critical' else '주의'}로 표시합니다."
+            )
             point_events.append(
                 UsecaseEvent(
                     index=index,
@@ -260,6 +371,7 @@ def _run_temperature_anomaly(
                         median,
                         temperature_context,
                     ),
+                    severity_reason=severity_reason,
                 )
             )
         events = _temperature_event_segments(point_events)
@@ -315,9 +427,26 @@ def _run_temperature_anomaly(
         metrics = _temperature_forecast_metrics(forecast_assessment, status)
     else:
         metrics = [
-            _metric("중앙 온도", f"{median:.1f}", unit="°C"),
-            _metric("최대 anomaly score", f"{max_score:.2f}", status=status),
-            _metric("탐지 이벤트", str(segment_count), status=status),
+            _metric(
+                "중앙 온도",
+                f"{median:.1f}",
+                unit="°C",
+                status_reason="입력 시계열의 중앙값으로 fallback 이상 탐지 기준을 계산합니다.",
+            ),
+            _metric(
+                "최대 anomaly score",
+                f"{max_score:.2f}",
+                status=status,
+                status_reason=(
+                    "fallback 탐지에서 중앙값 대비 robust z-score로 계산한 최대 편차입니다."
+                ),
+            ),
+            _metric(
+                "탐지 이벤트",
+                str(segment_count),
+                status=status,
+                status_reason=f"연속 이상 시점을 묶어 {segment_count}개 이벤트로 계산했습니다.",
+            ),
         ]
         context_metrics = _temperature_context_metrics(temperature_context)
         if context_metrics:
@@ -343,6 +472,17 @@ def _run_temperature_anomaly(
             "median": median,
             "scale": scale,
             "max_score": max_score,
+            "status_reason": _temperature_response_status_reason(
+                status,
+                segment_count=segment_count,
+                point_count=point_event_count,
+                max_score=(
+                    float(forecast_assessment.get("max_breach_score") or 0.0)
+                    if forecast_assessment
+                    else max_score
+                ),
+                detector=detector,
+            ),
             "anomaly_segment_count": segment_count,
             "anomaly_point_count": point_event_count,
             "anomaly_segments": [_usecase_event_raw(event) for event in events],
@@ -424,7 +564,7 @@ def _temperature_forecast_assessment(
         comparisons.append(comparison)
         if direction == "normal":
             continue
-        severity = "critical" if breach_score >= 0.5 else "warning"
+        severity = _temperature_breach_status(breach_score)
         point_events.append(
             UsecaseEvent(
                 index=index,
@@ -438,6 +578,7 @@ def _temperature_forecast_assessment(
                     low_key,
                     high_key,
                 ),
+                severity_reason=_temperature_breach_reason(breach_score),
             )
         )
     segments = _temperature_event_segments(point_events)
@@ -531,7 +672,8 @@ def _temperature_forecast_segment_summaries(
                 "time_range": _temperature_segment_time_range(start_time, end_time),
                 "point_count": len(group),
                 "direction": direction,
-                "severity": "critical" if max_breach_score >= 0.5 else "warning",
+                "severity": _temperature_breach_status(max_breach_score),
+                "severity_reason": _temperature_breach_reason(max_breach_score),
                 "representative": representative,
                 "representative_index": representative.get("index"),
                 "representative_timestamp": representative.get("timestamp") or None,
@@ -579,6 +721,10 @@ def _temperature_segment_event(group: list[UsecaseEvent]) -> UsecaseEvent:
             f"연속 이탈 구간 {segment_label}에서 {len(group)}개 시점이 "
             f"탐지 기준 밖으로 벗어났습니다. 대표 시점: {representative.description}"
         ),
+        severity_reason=(
+            f"연속 구간 안의 {len(group)}개 이상 시점 중 가장 높은 판정이 "
+            f"{_status_reason_label(severity)}이라 구간도 같은 상태로 표시합니다."
+        ),
     )
 
 
@@ -596,6 +742,15 @@ def _severity_rank(severity: str) -> int:
         "warning": 2,
         "critical": 3,
     }.get(severity, 0)
+
+
+def _status_reason_label(status: str) -> str:
+    return {
+        "critical": "위험",
+        "warning": "주의",
+        "ok": "정상",
+        "info": "참고",
+    }.get(status, status)
 
 
 def _temperature_actual_window(context: dict[str, Any]) -> dict[str, Any] | None:
@@ -753,13 +908,13 @@ def _temperature_forecast_description(
             f"step {first.index}의 {first.value:.1f}°C입니다."
         )
         comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
-        if comparison is not None and _temperature_context_suggests_ventilation(context):
+        if comparison is not None and event_summary:
             description += (
-                f" 비교 채널인 침실 온도는 {comparison:.1f}°C로 안정적이라 거실 창문 환기나 "
-                "외기 유입 원인을 우선 설명으로 제시합니다."
+                f" 비교 채널인 침실 온도는 {comparison:.1f}°C로 안정적이라 입력 이벤트와 "
+                "해당 공간의 국소 조건 변화를 원인 후보로 제시합니다."
             )
-        elif _temperature_context_suggests_ventilation(context):
-            description += " 문열림 컨텍스트가 있어 환기나 외기 유입을 원인 후보로 제시합니다."
+        elif event_summary:
+            description += " 입력 이벤트와 온도 이탈의 시간 관계를 원인 후보로 제시합니다."
         return description
     return (
         f"{', '.join(pieces)}. {_series_label(series, 'temperature')} 실측은 forecast band "
@@ -804,32 +959,60 @@ def _temperature_forecast_metrics(
     segment_count = int(assessment.get("anomaly_segment_count") or 0)
     observed_label = "관측 온도" if point_count == 1 else "관측 온도 범위"
     forecast_label = "예측 범위" if point_count == 1 else "예측 band 범위"
+    band_label = f"{_quantile_label(band['low_key'])}~{_quantile_label(band['high_key'])}"
+    max_breach_score = float(assessment.get("max_breach_score") or 0.0)
     return [
         _metric(
             "판정 기준",
-            f"{_quantile_label(band['low_key'])}~{_quantile_label(band['high_key'])} 밖",
+            f"{band_label} 밖",
+            status_reason=_temperature_metric_status_reason(
+                "판정 기준",
+                band_label=band_label,
+            ),
         ),
-        _metric("탐지 수행 구간", range_label),
+        _metric(
+            "탐지 수행 구간",
+            range_label,
+            status_reason=_temperature_metric_status_reason(
+                "탐지 수행 구간",
+                range_label=range_label,
+            ),
+        ),
         _metric(
             observed_label,
             _temperature_celsius_range_text(observed_values),
             unit="°C",
             status=status,
+            status_reason=_temperature_metric_status_reason(
+                observed_label,
+                status=status,
+                point_count=point_count,
+            ),
         ),
         _metric(
             forecast_label,
             _temperature_celsius_interval_text(low_values, high_values),
             unit="°C",
+            status_reason=_temperature_metric_status_reason(forecast_label),
         ),
         _metric(
             "최대 이탈 배율",
-            f"{assessment['max_breach_score']:.2f}x",
+            f"{max_breach_score:.2f}x",
             status=status,
+            status_reason=_temperature_metric_status_reason(
+                "최대 이탈 배율",
+                max_breach_score=max_breach_score,
+            ),
         ),
         _metric(
             "어노멀리 구간",
             _temperature_segment_count_text(segment_count, point_count),
             status=status,
+            status_reason=_temperature_metric_status_reason(
+                "어노멀리 구간",
+                segment_count=segment_count,
+                point_count=point_count,
+            ),
         ),
     ]
 
@@ -843,7 +1026,14 @@ def _temperature_forecast_context_metrics(context: dict[str, Any]) -> list[Useca
         label = _context_event_label(context_event)
         timestamp = _short_time(_nested_str(context_event, ("timestamp",)) or "")
         value = f"{label} {timestamp}".strip()
-        metrics.append(_metric("원인 컨텍스트", value, status="warning"))
+        metrics.append(
+            _metric(
+                "주요 입력 이벤트",
+                value,
+                status="info",
+                status_reason=_temperature_input_context_reason(),
+            )
+        )
     return metrics
 
 
@@ -962,20 +1152,18 @@ def _temperature_context_description(
         f"{', '.join(pieces)} {_series_label(series, 'temperature')}가 {observed_time}에 "
         f"{observed_phrase} {range_text}를 벗어났습니다."
     )
-    if comparison is not None and _temperature_context_suggests_ventilation(context):
+    if comparison is not None and event_summary:
         description += (
-            f" 비교 채널인 침실 온도는 {comparison:.1f}°C로 안정적이라 거실 창문 환기나 "
-            "외기 유입 원인을 우선 설명으로 제시합니다."
+            f" 비교 채널 온도는 {comparison:.1f}°C로 안정적이라 입력 이벤트와 해당 공간의 "
+            "국소 조건 변화를 우선 확인해야 합니다."
         )
     elif comparison is not None:
         description += (
             f" 비교 채널 온도는 {comparison:.1f}°C로 안정적이라 해당 공간의 국소 조건이나 "
             "센서 주변 환경 변화를 우선 확인해야 합니다."
         )
-    elif _temperature_context_suggests_ventilation(context):
-        description += (
-            " 문열림 컨텍스트와 급격한 온도 하락이 함께 관측되어 환기 원인을 우선 제시합니다."
-        )
+    elif event_summary:
+        description += " 입력 이벤트와 온도 이탈의 시간 관계를 원인 후보로 제시합니다."
     else:
         description += (
             " 컨텍스트 이벤트와 TSFM 예측 범위 이탈을 함께 확인해 원인 후보를 좁혀야 합니다."
@@ -993,19 +1181,42 @@ def _temperature_context_metrics(context: dict[str, Any]) -> list[UsecaseMetric]
         value = f"{observed:.1f}"
         if observed_time:
             value = f"{value} @ {_short_time(observed_time)}"
-        metrics.append(_metric("관측 온도", value, unit="°C", status="critical"))
+        metrics.append(
+            _metric(
+                "관측 온도",
+                value,
+                unit="°C",
+                status="critical",
+                status_reason=(
+                    "context에서 제공된 대표 관측 온도이며 예측 범위 밖 "
+                    "이상 시점으로 표시합니다."
+                ),
+            )
+        )
     expected = _expected_range(context)
     if expected:
         low, mid, high = expected
         metrics.append(
-            _metric("예측 범위", f"{low:.1f}~{high:.1f} / 중앙 {mid:.1f}", unit="°C")
+            _metric(
+                "예측 범위",
+                f"{low:.1f}~{high:.1f} / 중앙 {mid:.1f}",
+                unit="°C",
+                status_reason="context에서 제공된 정상 예측 범위입니다.",
+            )
         )
     context_event = _primary_context_event(context)
     if context_event:
         label = _context_event_label(context_event)
         timestamp = _short_time(_nested_str(context_event, ("timestamp",)) or "")
         value = f"{label} {timestamp}".strip()
-        metrics.append(_metric("원인 컨텍스트", value, status="warning"))
+        metrics.append(
+            _metric(
+                "주요 입력 이벤트",
+                value,
+                status="info",
+                status_reason=_temperature_input_context_reason(),
+            )
+        )
     return metrics
 
 
@@ -1023,17 +1234,17 @@ def _temperature_context_events(
         timestamp = _nested_str(raw, ("timestamp",))
         event_type = _nested_str(raw, ("type",)) or "context_event"
         index = _temperature_context_event_index(context, series, timestamp)
-        severity = "warning" if event_type == "window_open" else "info"
         events.append(
             UsecaseEvent(
                 index=index,
                 label=event_type,
                 display_label=_context_event_label(raw),
-                severity=severity,
+                severity="info",
                 value=None,
                 timestamp=timestamp or None,
                 source="input_context",
                 description=_context_event_description(raw),
+                severity_reason=_temperature_input_context_reason(),
             )
         )
     return events
@@ -1074,9 +1285,6 @@ def _primary_context_event(context: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(raw_events, list):
         return None
     for raw in raw_events:
-        if isinstance(raw, dict) and raw.get("type") == "window_open":
-            return raw
-    for raw in raw_events:
         if isinstance(raw, dict):
             return raw
     return None
@@ -1088,6 +1296,9 @@ def _context_event_label(event: dict[str, Any]) -> str:
         return label
     event_type = _nested_str(event, ("type",)) or "context_event"
     return {
+        "aircon_on": "에어컨 가동",
+        "ac_on": "에어컨 가동",
+        "hvac_on": "HVAC 가동",
         "window_open": "거실 창문 열림",
         "window_closed": "거실 창문 닫힘",
     }.get(event_type, event_type)
@@ -1180,23 +1391,6 @@ def _temperature_representative_event(
             key=lambda event: event.value if event.value is not None else -math.inf,
         )
     return events[0]
-
-
-def _temperature_context_suggests_ventilation(context: dict[str, Any]) -> bool:
-    scenario = _nested_str(context, ("scenario_tag",)).lower()
-    if scenario in {"ventilation", "window_open", "door_open"}:
-        return True
-    raw_events = context.get("events")
-    if not isinstance(raw_events, list):
-        return False
-    for raw in raw_events:
-        if not isinstance(raw, dict):
-            continue
-        event_type = _nested_str(raw, ("type",)).lower()
-        label = _context_event_label(raw)
-        if event_type in {"window_open", "door_open"} or "창문" in label or "문" in label:
-            return True
-    return False
 
 
 def _timestamp_at(series: TimeSeriesIn, index: int) -> str:

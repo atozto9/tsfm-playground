@@ -48,6 +48,18 @@ const DRAW_CANVAS_HEIGHT = 220;
 const DRAW_OVERVIEW_WIDTH = 640;
 const DRAW_OVERVIEW_HEIGHT = 96;
 const DRAW_OVERVIEW_HANDLE_WIDTH = 8;
+const STATUS_LABELS = {
+  critical: "위험",
+  warning: "주의",
+  ok: "정상",
+  info: "참고",
+};
+const STATUS_DEFAULT_REASONS = {
+  critical: "위험 기준을 만족해 즉시 확인 대상으로 표시합니다.",
+  warning: "주의 기준을 만족해 우선 확인 대상으로 표시합니다.",
+  ok: "현재 기준을 벗어나지 않아 정상으로 표시합니다.",
+  info: "판정에 필요한 참고 정보입니다.",
+};
 const PROGRESSIVE_TIER_FALLBACK_TOOLTIP = "월별 전력 사용량이 정해진 kWh 범위를 넘을 때 "
   + "단계별 단가와 기본요금이 바뀌는 전기요금 구간입니다. 이 데모는 월말 예측 "
   + "사용량 기준으로 KEPCO 주택용 저압 구간을 계산합니다.";
@@ -2128,6 +2140,37 @@ function statusClass(status) {
   return "";
 }
 
+function statusLabel(status) {
+  return STATUS_LABELS[status] || status || "참고";
+}
+
+function statusReason(status, reason = "") {
+  const trimmed = String(reason || "").trim();
+  return trimmed || STATUS_DEFAULT_REASONS[status] || STATUS_DEFAULT_REASONS.info;
+}
+
+function responseStatusReason(response) {
+  return statusReason(response?.status, response?.raw?.status_reason);
+}
+
+function decorateStatusBadge(node, status, reason = "") {
+  const text = statusLabel(status);
+  const tooltip = statusReason(status, reason);
+  node.classList.add("status-badge-tooltip");
+  node.tabIndex = 0;
+  node.textContent = text;
+  node.title = tooltip;
+  node.dataset.tooltip = tooltip;
+  node.setAttribute("aria-label", `${text}: ${tooltip}`);
+  return node;
+}
+
+function renderStatusBadge(className, status, reason = "") {
+  const badge = document.createElement("span");
+  badge.className = `${className} ${statusClass(status)}`.trim();
+  return decorateStatusBadge(badge, status, reason);
+}
+
 function renderUsecaseCards() {
   const root = $("usecase-cards");
   if (!root) return;
@@ -2223,9 +2266,7 @@ function renderMetricItem(metric, response = null) {
     label.setAttribute("aria-label", `${metric.label}: ${tooltip}`);
   }
   label.textContent = metric.label;
-  const status = document.createElement("span");
-  status.className = `metric-status ${statusClass(metric.status)}`.trim();
-  status.textContent = metric.status;
+  const status = renderStatusBadge("metric-status", metric.status, metric.status_reason);
   head.append(label, status);
   const value = document.createElement("div");
   value.className = "metric-value";
@@ -2242,9 +2283,7 @@ function renderEventItem(event) {
   const label = document.createElement("span");
   label.className = "event-label";
   label.textContent = eventTitleText(event);
-  const severity = document.createElement("span");
-  severity.className = `event-severity ${statusClass(event.severity)}`.trim();
-  severity.textContent = event.severity;
+  const severity = renderStatusBadge("event-severity", event.severity, event.severity_reason);
   head.append(label, severity);
   const description = document.createElement("div");
   description.className = "event-description";
@@ -2354,6 +2393,7 @@ function temperatureAnomalySegments(assessment, indexToOffset) {
         endOffset: indexToOffset.get(endIndex),
         count: Number(segment.point_count) || 1,
         severity: segment.severity || "warning",
+        severityReason: segment.severity_reason || "",
         value: numericValue(segment.representative_actual),
         observedMin: numericValue(segment.observed_min),
         observedMax: numericValue(segment.observed_max),
@@ -2369,6 +2409,7 @@ function temperatureAnomalySegments(assessment, indexToOffset) {
     .map((event) => ({
       index: Number(event.index),
       severity: event.severity || "warning",
+      severityReason: event.severity_reason || "",
       value: numericValue(event.value),
     }))
     .filter((event) => Number.isInteger(event.index) && indexToOffset.has(event.index))
@@ -2390,6 +2431,9 @@ function temperatureAnomalySegments(assessment, indexToOffset) {
     endOffset: indexToOffset.get(group[group.length - 1].index),
     count: group.length,
     severity: group.some((event) => event.severity === "critical") ? "critical" : "warning",
+    severityReason: group.find((event) => event.severity === "critical")?.severityReason
+      || group[0].severityReason
+      || "",
     value: group.find((event) => event.value != null)?.value,
     observedMin: null,
     observedMax: null,
@@ -2461,9 +2505,10 @@ function appendTemperatureSegmentRects(svg, chart, box) {
     });
     const title = svgNode("title");
     title.textContent = compactParts([
-      `step ${segment.startIndex}~${segment.endIndex}`,
+      segment.timeRange || `step ${segment.startIndex}~${segment.endIndex}`,
       `${segment.count}개 시점`,
-      segment.severity || "",
+      statusLabel(segment.severity),
+      segment.severityReason || "",
     ]);
     rect.appendChild(title);
     svg.appendChild(rect);
@@ -2647,10 +2692,14 @@ function renderTemperatureSegmentList(assessment) {
     title.className = "temperature-segment-title";
     const rangeLabel = segment.time_range || segment.index_range || `구간 ${index + 1}`;
     title.textContent = `${segment.ordinal || index + 1}구간 · ${rangeLabel}`;
-    const severity = document.createElement("span");
-    severity.className = `event-severity ${statusClass(segment.severity || "warning")}`.trim();
-    severity.textContent = segment.severity || "info";
-    head.append(title, severity);
+    head.append(
+      title,
+      renderStatusBadge(
+        "event-severity",
+        segment.severity || "warning",
+        segment.severity_reason,
+      ),
+    );
 
     const detail = document.createElement("div");
     detail.className = "temperature-segment-detail";
@@ -2690,10 +2739,7 @@ function renderTemperatureAnomalyPanel(response) {
   const title = document.createElement("span");
   title.className = "temperature-anomaly-title";
   title.textContent = "이상온도 구간";
-  const status = document.createElement("span");
-  status.className = `event-severity ${statusClass(response.status)}`.trim();
-  status.textContent = response.status;
-  head.append(title, status);
+  head.append(title, renderStatusBadge("event-severity", response.status, responseStatusReason(response)));
   panel.appendChild(head);
 
   const meta = document.createElement("div");
@@ -2729,7 +2775,13 @@ function powerPeriodLabel(summary) {
   return compactParts([month, period.season_label, period.contract_label]);
 }
 
-function appendPowerMonthlyRow(root, { label, value, detail = "", status = "" }) {
+function appendPowerMonthlyRow(root, {
+  label,
+  value,
+  detail = "",
+  status = "",
+  statusReason = "",
+}) {
   const row = document.createElement("div");
   row.className = "power-month-row";
   const head = document.createElement("div");
@@ -2738,10 +2790,7 @@ function appendPowerMonthlyRow(root, { label, value, detail = "", status = "" })
   rowLabel.className = "power-month-row-label";
   rowLabel.textContent = label;
   if (status) {
-    const badge = document.createElement("span");
-    badge.className = `power-month-row-status ${statusClass(status)}`.trim();
-    badge.textContent = status;
-    head.append(rowLabel, badge);
+    head.append(rowLabel, renderStatusBadge("power-month-row-status", status, statusReason));
   } else {
     head.appendChild(rowLabel);
   }
@@ -2960,10 +3009,7 @@ function renderPowerMonthlyPanel(response) {
   const title = document.createElement("span");
   title.className = "power-month-title";
   title.textContent = "월 누적 계산";
-  const status = document.createElement("span");
-  status.className = `event-severity ${statusClass(response.status)}`.trim();
-  status.textContent = response.status;
-  head.append(title, status);
+  head.append(title, renderStatusBadge("event-severity", response.status, responseStatusReason(response)));
   panel.appendChild(head);
 
   const meta = document.createElement("div");
@@ -2994,6 +3040,7 @@ function renderPowerMonthlyPanel(response) {
       summary.forecast.remaining_days != null ? `남은 ${summary.forecast.remaining_days}일 기준` : "",
     ]),
     status: response.status,
+    statusReason: responseStatusReason(response),
   });
   if (summary.ground_truth) {
     appendPowerMonthlyRow(rows, {
@@ -3005,19 +3052,27 @@ function renderPowerMonthlyPanel(response) {
         summary.ground_truth.complete_month ? "월 전체" : "부분 GT",
       ]),
       status: summary.ground_truth.complete_month ? "ok" : "info",
+      statusReason: summary.ground_truth.complete_month
+        ? "월 전체 실제값이 있어 예측과 비교 가능한 정상 기준 데이터입니다."
+        : "부분 실제값이라 참고 정보로 표시합니다.",
     });
   }
   appendPowerMonthlyRow(rows, {
     label: "적용 누진 구간",
     value: summary.tariff.active_tier || response.label,
     status: response.status,
+    statusReason: responseStatusReason(response),
   });
   if (summary.tariff.next_tier_remaining_kwh != null) {
+    const nextTierStatus = summary.tariff.next_tier_remaining_kwh <= 20 ? "warning" : "info";
     appendPowerMonthlyRow(rows, {
       label: "다음 구간까지",
       value: formatKwh(summary.tariff.next_tier_remaining_kwh),
       detail: summary.tariff.next_tier ? `${summary.tariff.next_tier} 진입 전 여유` : "",
-      status: summary.tariff.next_tier_remaining_kwh <= 20 ? "warning" : "info",
+      status: nextTierStatus,
+      statusReason: nextTierStatus === "warning"
+        ? "다음 누진 구간까지 20kWh 이하만 남아 주의로 표시합니다."
+        : "다음 누진 구간까지 남은 사용량이 충분해 참고 정보로 표시합니다.",
     });
   }
   panel.appendChild(rows);

@@ -51,9 +51,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="cancel-edit-btn"' in resp.text
     assert 'id="temperature-events-control"' in resp.text
     assert 'id="temperature-events-enabled"' in resp.text
-    assert "app.css?v=20260605-event-editor" in resp.text
+    assert "app.css?v=20260605-status-tooltips" in resp.text
     assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
-    assert "app.js?v=20260605-event-input" in resp.text
+    assert "app.js?v=20260605-status-tooltips" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -88,6 +88,9 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'metric.label === "누진 구간"' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
+    assert "status-badge-tooltip" in resp.text
+    assert "node.tabIndex = 0" in resp.text
+    assert 'critical: "위험"' in resp.text
 
 
 def test_app_js_embeds_synthetic_temperature_demo(client):
@@ -644,7 +647,7 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert "1개 연속 구간(3개 시점)" in body["text_description"]
     assert "거실 창문" in body["text_description"]
     metric_labels = [metric["label"] for metric in body["metrics"]]
-    assert metric_labels[0] == "원인 컨텍스트"
+    assert metric_labels[0] == "주요 입력 이벤트"
     assert "TSFM score" not in metric_labels
     assert "판정 기준" in metric_labels
     assert "탐지 수행 구간" in metric_labels
@@ -653,10 +656,19 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert "최대 이탈 배율" in metric_labels
     event_metric = next(metric for metric in body["metrics"] if metric["label"] == "어노멀리 구간")
     assert event_metric["value"] == "1개 연속 구간(3개 시점)"
+    assert "연속된 이상 시점" in event_metric["status_reason"]
+    breach_metric = next(
+        metric for metric in body["metrics"] if metric["label"] == "최대 이탈 배율"
+    )
+    assert "band 폭" in breach_metric["status_reason"]
+    context_metric = body["metrics"][0]
+    assert context_metric["status"] == "info"
+    assert "사용자가 입력한 context 이벤트" in context_metric["status_reason"]
     anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
     assert len(anomaly_events) == 1
     assert anomaly_events[0]["index"] == 5
     assert anomaly_events[0]["value"] == 19.7
+    assert "가장 높은 판정" in anomaly_events[0]["severity_reason"]
     assert "연속 이탈 구간 10:30~10:50" in anomaly_events[0]["description"]
     assert "3개 시점" in anomaly_events[0]["description"]
     assert "forecast band q0.01~q0.99" in anomaly_events[0]["description"]
@@ -676,6 +688,11 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
         "거실 창문 닫힘",
     ]
     assert {event["source"] for event in context_events} == {"input_context"}
+    assert {event["severity"] for event in context_events} == {"info"}
+    assert all(
+        "사용자가 입력한 context 이벤트" in event["severity_reason"]
+        for event in context_events
+    )
     raw = body["raw"]["forecast_anomaly"]
     assert body["raw"]["anomaly_segment_count"] == 1
     assert body["raw"]["anomaly_point_count"] == 3
@@ -702,6 +719,8 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert raw["segment_summaries"][0]["observed_min"] == 19.7
     assert raw["segment_summaries"][0]["observed_max"] == 19.7
     assert raw["segment_summaries"][0]["max_breach_score"] == 1.635738
+    assert "위험으로 표시" in raw["segment_summaries"][0]["severity_reason"]
+    assert "위험 기준" in body["raw"]["status_reason"]
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6, 7]
     prompt = body["raw"]["llm_prompt"]
@@ -727,7 +746,7 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert facts["exact_output_values"]["observed_temperature"] == "19.7 °C"
     assert facts["exact_output_values"]["direction"] == "하락"
     assert facts["exact_output_values"]["detection_basis"] == "q0.01~q0.99 밖"
-    assert facts["exact_output_values"]["cause_candidate"] == "환기 또는 외기 유입"
+    assert facts["exact_output_values"]["cause_candidate"] == "거실 창문 열림 관련 공간 상태 변화"
     assert facts["exact_output_values"]["cause_certainty"] == "context 기반 후보"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
@@ -751,17 +770,20 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
         "화재, 고장, 위험 확정 표현"
         not in prompt["user"]["output_contract"]["must_not_include"]
     )
-    assert facts["decision_boundary"]["candidate_causes"][0]["candidate"] == "환기 또는 외기 유입"
+    assert (
+        facts["decision_boundary"]["candidate_causes"][0]["candidate"]
+        == "거실 창문 열림 관련 공간 상태 변화"
+    )
     assert "확정 원인" in facts["decision_boundary"]["not_allowed_claims"]
     assert facts["data_quality"]["status"] == "usable_for_demo"
     assert facts["data_quality"]["detection_basis_source"] == "forecast band breach score"
     assert facts["data_quality"]["length_mismatch"] is False
-    assert facts["operator_next_steps"][0]["label"] == "환기 이벤트 확인"
+    assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
     assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
     assert "response_template" in facts["small_llm_guidance"]
     assert "must_copy_exact_values" in prompt["user"]["output_contract"]
     assert facts["representative_anomaly"]["direction"] == "drop"
-    assert facts["cause_candidates"][0]["candidate"] == "환기 또는 외기 유입"
+    assert facts["cause_candidates"][0]["candidate"] == "거실 창문 열림 관련 공간 상태 변화"
     assert "확정 원인" in json.dumps(prompt["user"]["output_contract"], ensure_ascii=False)
 
 
@@ -858,6 +880,91 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
         facts["exact_output_values"]["segment_evidence_summary"]
         == "1구간 10:30~10:40 관측 19.7 °C, 예측 범위 21.1~21.9 °C, band 이탈 배율 1.64x; "
         "2구간 11:00~11:10 관측 23.8 °C, 예측 범위 20.7~22.3 °C, band 이탈 배율 0.86x"
+    )
+
+
+def test_temperature_aircon_context_changes_llm_cause_candidate(client):
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+        "2026-04-12T11:00:00",
+        "2026-04-12T11:10:00",
+        "2026-04-12T11:20:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:5],
+            }
+        ],
+        "horizon": 6,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 11},
+        },
+        "model_options": {
+            "temperature_context": {
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 19.7, 19.7, 21.5, 21.5, 21.5],
+                    "timestamps": full_timestamps[5:],
+                },
+                "events": [
+                    {
+                        "type": "aircon_on",
+                        "label": "에어컨",
+                        "timestamp": "2026-04-12T10:30:00",
+                        "description": "에어컨 가동",
+                    }
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert facts["context_events"][0] == {
+        "source": "provided_input_context",
+        "type": "aircon_on",
+        "label": "에어컨",
+        "timestamp": "2026-04-12T10:30:00",
+        "description": "에어컨 가동",
+    }
+    assert (
+        facts["exact_output_values"]["primary_context"]
+        == "2026-04-12T10:30:00 에어컨 에어컨 가동"
+    )
+    assert (
+        facts["exact_output_values"]["cause_candidate"]
+        == "에어컨 가동 관련 공간 상태 변화"
+    )
+    assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
+    assert "입력 이벤트와 온도 이탈의 시간 관계" in body["text_description"]
+    must_include = body["raw"]["llm_prompt"]["user"]["output_contract"]["must_include"]
+    assert "primary_context 또는 주요 context 이벤트" in must_include
+    assert "에어컨 가동 관련 공간 상태 변화" in facts["small_llm_guidance"][
+        "response_template"
+    ]
+    assert (
+        "주요 context는 2026-04-12T10:30:00 에어컨 에어컨 가동"
+        in facts["small_llm_guidance"]["response_template"]
     )
 
 
@@ -1186,7 +1293,7 @@ def test_temperature_usecase_uses_synthetic_context(client):
     assert body["confidence"] is None
     assert "거실 창문" in body["text_description"]
     assert "예측 범위 21.4~21.6°C" in body["text_description"]
-    assert "침실 온도는 21.4°C" in body["text_description"]
+    assert "비교 채널 온도는 21.4°C" in body["text_description"]
     assert body["label"] == "1 anomaly"
     labels = [event["label"] for event in body["events"]]
     assert labels == ["temperature_outlier", "window_open", "window_closed"]

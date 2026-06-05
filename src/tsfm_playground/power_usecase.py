@@ -45,6 +45,7 @@ def run_power_tax(
     tier = str(bill["active_tier"])
     status = power_status(tier, bill.get("next_tier"))
     risk_text = _power_risk_text(tier, bill.get("next_tier"))
+    status_reason = _power_status_reason(tier, bill.get("next_tier"))
 
     description = (
         f"현재 누적 사용량은 {usage['observed_kwh']:.1f}kWh이고, 월말 예측치는 "
@@ -75,14 +76,16 @@ def run_power_tax(
                 f"{usage['projected_month_kwh']:.1f}",
                 unit="kWh",
                 status=status,
+                status_reason=status_reason,
             ),
             _metric(
                 "예상 전기요금",
                 format_krw(bill["estimated_bill_krw"]),
                 unit="원",
                 status=status,
+                status_reason=status_reason,
             ),
-            _metric("누진 구간", tier, status=status),
+            _metric("누진 구간", tier, status=status, status_reason=status_reason),
         ],
         events=[
             UsecaseEvent(
@@ -91,6 +94,7 @@ def run_power_tax(
                 severity=status,
                 value=usage["projected_month_kwh"],
                 description=risk_text,
+                severity_reason=status_reason,
             )
         ],
         input_echo=forecast.input_echo,
@@ -102,6 +106,7 @@ def run_power_tax(
             "usage": usage,
             "bill": bill,
             "risk_flags": risk_flags,
+            "status_reason": status_reason,
             "llm_prompt": llm_prompt,
         },
     )
@@ -113,8 +118,28 @@ def _metric(
     *,
     unit: str | None = None,
     status: str = "info",
+    status_reason: str | None = None,
 ) -> UsecaseMetric:
-    return UsecaseMetric(label=label, value=value, unit=unit, status=status)
+    return UsecaseMetric(
+        label=label,
+        value=value,
+        unit=unit,
+        status=status,
+        status_reason=status_reason,
+    )
+
+
+def _power_status_reason(tier: str, next_tier: dict | None) -> str:
+    if tier in {"3단계", "슈퍼유저"}:
+        return f"월말 예측 사용량이 {tier} 누진 구간에 들어가 위험으로 표시합니다."
+    if next_tier and next_tier["remaining_kwh"] <= 20:
+        return (
+            f"{next_tier['tier']} 진입까지 {next_tier['remaining_kwh']:.1f}kWh만 남아 "
+            "주의로 표시합니다."
+        )
+    if tier == "2단계":
+        return "월말 예측 사용량이 2단계 누진 구간에 들어가 주의로 표시합니다."
+    return "월말 예측 사용량이 1단계 누진 구간 안에 있어 정상으로 표시합니다."
 
 
 def _power_risk_text(tier: str, next_tier: dict | None) -> str:

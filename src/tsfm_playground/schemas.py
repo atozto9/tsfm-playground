@@ -188,6 +188,7 @@ class UsecaseMetric(BaseModel):
     value: str
     unit: str | None = None
     status: Literal["info", "ok", "warning", "critical"] = "info"
+    status_reason: str | None = None
 
 
 class UsecaseEvent(BaseModel):
@@ -200,6 +201,7 @@ class UsecaseEvent(BaseModel):
     time_range: str | None = None
     source: str | None = None
     description: str
+    severity_reason: str | None = None
 
 
 class UsecaseResponse(BaseModel):
