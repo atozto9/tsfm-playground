@@ -3863,7 +3863,7 @@ function renderUsecaseControls() {
   const runButton = $("run-usecase-btn");
   if (summary) summary.textContent = usecase ? usecase.summary : "No usecase selected";
   if (loadDemoButton) loadDemoButton.disabled = isBusy() || !usecase;
-  const validation = validateForecastForm({ silent: true });
+  const validation = validateUsecaseForm({ silent: true });
   if (runButton) runButton.disabled = isBusy() || !usecase || !validation.ok;
   renderUsecaseCards();
   renderUsecaseResult();
@@ -4091,6 +4091,86 @@ function readForecastOptions() {
   return validation.options;
 }
 
+function validateUsecaseForm(options = {}) {
+  const usecase = activeUsecase();
+  if (usecase?.id === "temperature_anomaly") {
+    return validateTemperatureAnomalyForm(options);
+  }
+  return validateForecastForm(options);
+}
+
+function readUsecaseOptions() {
+  const validation = validateUsecaseForm();
+  if (!validation.ok) throw new Error(validation.error);
+  return validation.options;
+}
+
+function validateTemperatureAnomalyForm(options = {}) {
+  const selected = selectedSeries();
+  if (!selected.length) {
+    return { ok: false, error: "Select at least one series.", options: null };
+  }
+  const quantiles = forecastUtils.parseQuantiles($("quantiles-input").value);
+  if (!quantiles.ok) {
+    return { ok: false, error: quantiles.error, options: null };
+  }
+  const range = selectedTargetRange();
+  const targetWindow = targetForecastWindowForUsecase("temperature_anomaly", range);
+  if (!range || !targetWindow) {
+    return {
+      ok: false,
+      error: "Select a target range for anomaly detection.",
+      options: null,
+    };
+  }
+  if (targetWindow.startIndex <= 0) {
+    return {
+      ok: false,
+      error: "Target range requires at least one prior context point.",
+      options: null,
+    };
+  }
+  const baseOptions = { ...readContextOptions() };
+  const contextStart = contextStartForTarget(baseOptions, targetWindow.startIndex);
+  const contextLength = targetWindow.startIndex - contextStart;
+  if (contextLength <= 0) {
+    return {
+      ok: false,
+      error: "Anomaly detection requires a non-empty context window.",
+      options: null,
+    };
+  }
+  const maxHorizon = state.info && state.info.defaults ? state.info.defaults.max_horizon : 10000;
+  if (targetWindow.endIndex - targetWindow.startIndex > maxHorizon) {
+    return {
+      ok: false,
+      error: `Target range must be <= configured max_horizon (${maxHorizon}).`,
+      options: null,
+    };
+  }
+  const modelOptions = forecastUtils.parseJsonObject($("model-options-input").value, "backend options JSON");
+  if (!modelOptions.ok) return { ok: false, error: modelOptions.error, options: null };
+  const context = {
+    mode: "range",
+    startIndex: contextStart,
+    endIndex: targetWindow.startIndex,
+    originalLengths: Object.fromEntries(
+      selected.map((series) => [String(series.id), series.values.length]),
+    ),
+  };
+  const resolved = {
+    quantiles: quantiles.values,
+    context,
+    contextStart,
+    contextLength,
+    targetWindow,
+    modelOptions: modelOptions.value,
+    modelId: selectedModelId(),
+  };
+  if (!options.silent) setValidation("ready", "ok");
+  return { ok: true, error: "", options: resolved };
+}
+
 function contextStartForTarget(options, forecastStart) {
   if (forecastStart <= 0) return 0;
   const mode = forecastUtils.normalizeContextMode(options.contextMode);
@@ -4286,15 +4366,18 @@ function handleUsecaseStreamEvent(event) {
 }
 
 async function runUsecaseWithStream(usecaseId, body) {
+  const basePath = usecaseId === "temperature_anomaly"
+    ? "/api/usecases/temperature_anomaly/infer"
+    : `/api/usecases/${usecaseId}/run`;
   if (!window.ReadableStream || !window.TextDecoder) {
-    state.lastUsecaseResponse = await api(`/api/usecases/${usecaseId}/run`, {
+    state.lastUsecaseResponse = await api(basePath, {
       method: "POST",
       body: JSON.stringify(body),
     });
     state.lastResponse = state.lastUsecaseResponse.forecast || null;
     return;
   }
-  await apiStream(`/api/usecases/${usecaseId}/run/stream`, {
+  await apiStream(`${basePath}/stream`, {
     method: "POST",
     body: JSON.stringify(body),
   }, handleUsecaseStreamEvent);
@@ -4322,62 +4405,37 @@ function quantileDetectionConfig(quantiles) {
   };
 }
 
-function serializableSourceSeries() {
-  return selectedSeries().map((series) => ({
-    id: String(series.id),
-    name: series.name || "",
-    values: Array.isArray(series.values) ? series.values.slice() : [],
-    ...(series.timestamps && series.timestamps.length === series.values.length
-      ? { timestamps: series.timestamps.slice() }
-      : {}),
-  }));
-}
-
-function withTemperatureActualWindow(usecaseId, body) {
-  if (usecaseId !== "temperature_anomaly") return body;
-  const forecastWindow = targetForecastWindowForUsecase(usecaseId);
-  if (!forecastWindow) return body;
+function buildTemperatureAnomalyUsecaseRequest(options) {
+  const targetWindow = options.targetWindow;
   const target = selectedTemperatureTargetSeries();
-  if (!target || !Array.isArray(target.values)) return body;
-  const start = forecastWindow.startIndex;
-  const end = Math.min(target.values.length, forecastWindow.endIndex);
-  if (end <= start) return body;
-  const timestamps = target.timestamps && target.timestamps.length === target.values.length
-    ? target.timestamps.slice(start, end)
-    : null;
-  const modelOptions = { ...(body.model_options || {}) };
+  if (!target || !Array.isArray(target.values)) {
+    throw new Error("Select a temperature series for anomaly detection.");
+  }
+  const start = targetWindow.startIndex;
+  const end = Math.min(target.values.length, targetWindow.endIndex);
+  if (end <= start) throw new Error("Select a non-empty anomaly target range.");
+  const modelOptions = { ...(options.modelOptions || {}) };
   const existingContext = modelOptions.temperature_context
     && typeof modelOptions.temperature_context === "object"
     && !Array.isArray(modelOptions.temperature_context)
     ? modelOptions.temperature_context
     : {};
+  delete modelOptions.temperature_context;
   const temperatureContext = {
     ...existingContext,
-    actual_window: {
-      series_id: String(target.id),
-      series_name: target.name || "",
-      start_index: start,
-      values: target.values.slice(start, end),
-      ...(timestamps ? { timestamps } : {}),
-    },
-    source_series: serializableSourceSeries(),
-    anomaly_inference: {
-      enabled: true,
-      method: "sliding_context_quantile_band",
-      context_length: body.series && body.series.length ? body.series[0].values.length : null,
-      target_start_index: start,
-      target_end_index: end,
-    },
   };
-  const detection = quantileDetectionConfig(body.quantiles);
+  const detection = quantileDetectionConfig(options.quantiles);
   if (detection) temperatureContext.detection = detection;
-  return {
-    ...body,
-    model_options: {
-      ...modelOptions,
-      temperature_context: temperatureContext,
-    },
-  };
+  return forecastUtils.buildTemperatureAnomalyUsecaseRequest(selectedSeries(), {
+    ...options,
+    targetStartIndex: start,
+    targetEndIndex: end,
+    targetSeriesId: String(target.id),
+    targetSeriesName: target.name || "",
+    quantiles: options.quantiles,
+    temperatureContext,
+    modelOptions,
+  });
 }
 
 function temperatureEventsVisible() {
@@ -4654,14 +4712,15 @@ async function runSelectedUsecase() {
   updateForecastButton();
   renderUsecaseControls();
   try {
-    const baseBody = forecastUtils.buildForecastRequest(
-      state.series,
-      forecastOptionsForTarget(readForecastOptions(), usecase.id),
-    );
-    const body = withTemperatureActualWindow(
-      usecase.id,
-      withPowerRangeTariffPeriod(usecase.id, baseBody),
-    );
+    const body = usecase.id === "temperature_anomaly"
+      ? buildTemperatureAnomalyUsecaseRequest(readUsecaseOptions())
+      : withPowerRangeTariffPeriod(
+        usecase.id,
+        forecastUtils.buildForecastRequest(
+          state.series,
+          forecastOptionsForTarget(readForecastOptions(), usecase.id),
+        ),
+      );
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
     await runUsecaseWithStream(usecase.id, body);

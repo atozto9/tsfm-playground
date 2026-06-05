@@ -1336,12 +1336,60 @@
     return request;
   }
 
+  function buildTemperatureAnomalyUsecaseRequest(series, options) {
+    const selected = enabledSeries(series);
+    if (!selected.length) throw new Error("Select at least one series.");
+    const target = selected.find((item) => (
+      options.targetSeriesId != null && seriesKey(item) === String(options.targetSeriesId)
+    )) || selected.find((item) => (
+      options.targetSeriesName && item.name === options.targetSeriesName
+    )) || selected[0];
+    const start = Number(options.targetStartIndex);
+    const end = Number(options.targetEndIndex);
+    const contextLength = Number(options.contextLength);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) {
+      throw new Error("Select a non-empty anomaly target range.");
+    }
+    if (!Number.isInteger(contextLength) || contextLength <= 0) {
+      throw new Error("Anomaly detection requires a non-empty context window.");
+    }
+    if (!Array.isArray(target.values) || end > target.values.length) {
+      throw new Error("Anomaly target range is outside the selected series.");
+    }
+    const modelOptions = { ...(options.modelOptions || {}) };
+    delete modelOptions.temperature_context;
+    const request = {
+      series: selected.map((item) => {
+        const out = {
+          id: seriesKey(item),
+          name: item.name || "",
+          values: Array.isArray(item.values) ? item.values.slice() : [],
+        };
+        if (item.timestamps && item.timestamps.length === out.values.length) {
+          out.timestamps = item.timestamps.slice();
+        }
+        return out;
+      }),
+      target_start_index: start,
+      target_end_index: end,
+      context_length: contextLength,
+      quantiles: options.quantiles,
+      target_series_id: seriesKey(target),
+      target_series_name: target.name || "",
+      temperature_context: options.temperatureContext || {},
+      model_options: modelOptions,
+    };
+    if (options.modelId) request.model_id = options.modelId;
+    return request;
+  }
+
   return {
     applyContextSelection,
     applyContextWindow,
     buildGroundTruthTraces,
     buildPowerMonthlySummary,
     buildForecastRequest,
+    buildTemperatureAnomalyUsecaseRequest,
     buildForecastTraces,
     buildInputContextTraces,
     brushToIndexSpan,

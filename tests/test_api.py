@@ -158,7 +158,6 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "normalTemperatureBaseline" in resp.text
     assert "temperature_bed1" not in resp.text
     assert "syntheticBedTemperature" not in resp.text
-    assert "actual_window" in resp.text
     assert "sliding_context_quantile_band" in resp.text
     assert "이상 구간 --" in resp.text
     assert "월말 계산 --" in resp.text
@@ -168,6 +167,11 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "입력 이벤트" in resp.text
     assert "syncModelOptionsFromTemperatureEvents" in resp.text
     assert "defaultTemperatureInputEvent" in resp.text
+    assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
+    assert "/api/usecases/temperature_anomaly/infer" in resp.text
+    assert "withTemperatureActualWindow" not in resp.text
+    assert "actual_window" not in resp.text
+    assert "source_series" not in resp.text
     assert "clearDemoVentilationScenarioTag" not in resp.text
     assert "temperatureEventsSuggestVentilation" not in resp.text
     assert "scenario_tag" not in resp.text
@@ -911,6 +915,31 @@ def _temperature_inference_payload():
     }
 
 
+def _temperature_anomaly_usecase_infer_payload():
+    source = _temperature_inference_payload()["model_options"]["temperature_context"][
+        "source_series"
+    ][0]
+    return {
+        "series": [source],
+        "target_start_index": 5,
+        "target_end_index": 7,
+        "context_length": 5,
+        "quantiles": [0.01, 0.5, 0.99],
+        "target_series_id": "living",
+        "target_series_name": "temperature_living",
+        "temperature_context": {
+            "events": [
+                {
+                    "type": "window_open",
+                    "label": "거실 창문 열림",
+                    "timestamp": "2026-04-12T10:30:00",
+                }
+            ],
+            "comparison": {"temperature_bed1_at_anchor": 21.4},
+        },
+    }
+
+
 def test_temperature_usecase_sliding_inference_moves_context_window(client):
     payload = _temperature_inference_payload()
 
@@ -931,6 +960,76 @@ def test_temperature_usecase_sliding_inference_moves_context_window(client):
     ]
     assert len(raw["comparisons"]) == 2
     assert all("forecast_median" not in item for item in raw["comparisons"])
+
+
+def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(client):
+    payload = _temperature_anomaly_usecase_infer_payload()
+
+    resp = client.post("/api/usecases/temperature_anomaly/infer", json=payload)
+
+    assert "horizon" not in payload
+    assert "context" not in payload
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["usecase_id"] == "temperature_anomaly"
+    assert body["forecast"] is None
+    assert body["raw"]["detector"] == "sliding-context-quantile-band"
+    raw = body["raw"]["anomaly_inference"]
+    assert raw["method"] == "sliding_context_quantile_band"
+    assert raw["actual_window"]["start_index"] == 5
+    assert raw["context_length"] == 5
+    assert raw["context_windows"] == [
+        {"target_index": 5, "context_start_index": 0, "context_end_index": 5},
+        {"target_index": 6, "context_start_index": 1, "context_end_index": 6},
+    ]
+    assert body["input_echo"][0]["values"] == [21.5, 21.5, 21.5, 21.5, 21.5]
+    assert body["raw"]["temperature_context"]["events"][0]["label"] == "거실 창문 열림"
+
+
+def test_temperature_anomaly_usecase_infer_honors_explicit_target_series(client):
+    payload = _temperature_anomaly_usecase_infer_payload()
+    payload["series"] = [
+        {
+            "id": "ambient",
+            "name": "ambient_temperature",
+            "values": [20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0],
+        },
+        *payload["series"],
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/infer", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["anomaly_inference"]["series_id"] == "living"
+    assert body["raw"]["anomaly_inference"]["series_name"] == "temperature_living"
+    assert body["input_echo"][0]["id"] == "living"
+    assert body["raw"]["anomaly_point_events"][0]["value"] == 19.7
+
+
+def test_temperature_anomaly_usecase_infer_stream_has_no_forecast_stage():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = _temperature_anomaly_usecase_infer_payload()
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/temperature_anomaly/infer/stream", json=payload)
+
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    event_names = [event["event"] for event in events]
+    assert "forecast" not in event_names
+    assert "usecase" in event_names
+    assert "llm_start" in event_names
+    assert "llm_delta" in event_names
+    assert event_names[-1] == "done"
+    done = events[-1]["response"]
+    assert done["raw"]["llm"]["status"] == "generated"
+    assert done["forecast"] is None
 
 
 def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):

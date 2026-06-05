@@ -10,9 +10,11 @@ from typing import Any
 from .forecast import build_input_echo
 from .power_usecase import run_power_tax
 from .schemas import (
+    ForecastContext,
     ForecastRequest,
     ForecastResponse,
     TemperatureAnomalyInferenceRequest,
+    TemperatureAnomalyUsecaseRequest,
     TimeSeriesIn,
     UsecaseEvent,
     UsecaseInfo,
@@ -110,6 +112,154 @@ def run_usecase(
     if usecase_id == "temperature_anomaly":
         return _run_temperature_anomaly(req)
     raise KeyError(f"Unknown usecase_id {usecase_id!r}.")
+
+
+def run_temperature_anomaly_usecase(
+    req: TemperatureAnomalyUsecaseRequest,
+) -> UsecaseResponse:
+    return _run_temperature_anomaly(_temperature_anomaly_request_to_usecase_request(req))
+
+
+def _temperature_anomaly_request_to_usecase_request(
+    req: TemperatureAnomalyUsecaseRequest,
+) -> UsecaseRequest:
+    target_series = _temperature_anomaly_request_target_series(req)
+    if req.target_end_index > len(target_series.values):
+        raise ValueError("temperature anomaly target range is outside the source series.")
+    context_start = req.target_start_index - req.context_length
+    context_end = req.target_start_index
+    if context_start < 0:
+        raise ValueError(
+            "temperature anomaly usecase requires a complete fixed context window."
+        )
+    context_series = [
+        _temperature_anomaly_context_slice(
+            series,
+            context_start=context_start,
+            context_end=context_end,
+        )
+        for series in req.series
+    ]
+    model_options = dict(req.model_options)
+    existing_context = model_options.get("temperature_context")
+    temperature_context = (
+        dict(existing_context)
+        if isinstance(existing_context, dict)
+        else {}
+    )
+    temperature_context.update(req.temperature_context)
+    actual_timestamps = (
+        target_series.timestamps[req.target_start_index:req.target_end_index]
+        if target_series.timestamps
+        and len(target_series.timestamps) == len(target_series.values)
+        else None
+    )
+    temperature_context.update(
+        {
+            "actual_window": {
+                "series_id": target_series.id or "",
+                "series_name": target_series.name or "",
+                "start_index": req.target_start_index,
+                "values": target_series.values[
+                    req.target_start_index:req.target_end_index
+                ],
+                **({"timestamps": actual_timestamps} if actual_timestamps else {}),
+            },
+            "source_series": [
+                series.model_dump(mode="json", exclude_none=True)
+                for series in req.series
+            ],
+            "anomaly_inference": {
+                "enabled": True,
+                "method": req.method,
+                "context_length": req.context_length,
+                "target_start_index": req.target_start_index,
+                "target_end_index": req.target_end_index,
+            },
+        }
+    )
+    model_options["temperature_context"] = temperature_context
+    original_lengths = {
+        str(series.id or series.name or index): len(series.values)
+        for index, series in enumerate(req.series)
+    }
+    return UsecaseRequest(
+        series=_temperature_target_first_series(context_series, target_series),
+        horizon=req.target_end_index - req.target_start_index,
+        quantiles=list(req.quantiles),
+        target="value",
+        model_options=model_options,
+        model_id=req.model_id,
+        context=ForecastContext(
+            mode="range",
+            start_index=context_start,
+            end_index=context_end,
+            original_lengths=original_lengths,
+        ),
+    )
+
+
+def _temperature_target_first_series(
+    series: list[TimeSeriesIn],
+    target: TimeSeriesIn,
+) -> list[TimeSeriesIn]:
+    target_id = str(target.id or "")
+    target_name = str(target.name or "")
+    matches: list[TimeSeriesIn] = []
+    others: list[TimeSeriesIn] = []
+    for item in series:
+        if (
+            (target_id and str(item.id or "") == target_id)
+            or (target_name and str(item.name or "") == target_name)
+        ):
+            matches.append(item)
+        else:
+            others.append(item)
+    return [*matches, *others] if matches else series
+
+
+def _temperature_anomaly_request_target_series(
+    req: TemperatureAnomalyUsecaseRequest,
+) -> TimeSeriesIn:
+    if req.target_series_id:
+        for series in req.series:
+            if str(series.id or "") == req.target_series_id:
+                return series
+        raise ValueError(
+            f"temperature anomaly target_series_id {req.target_series_id!r} "
+            "does not match any source series."
+        )
+    if req.target_series_name:
+        for series in req.series:
+            if series.name == req.target_series_name:
+                return series
+        raise ValueError(
+            f"temperature anomaly target_series_name {req.target_series_name!r} "
+            "does not match any source series."
+        )
+    return req.series[0]
+
+
+def _temperature_anomaly_context_slice(
+    series: TimeSeriesIn,
+    *,
+    context_start: int,
+    context_end: int,
+) -> TimeSeriesIn:
+    values = series.values[context_start:context_end]
+    if len(values) != context_end - context_start:
+        raise ValueError("temperature anomaly context window could not be built.")
+    timestamps = (
+        series.timestamps[context_start:context_end]
+        if series.timestamps and len(series.timestamps) == len(series.values)
+        else None
+    )
+    return TimeSeriesIn(
+        id=series.id,
+        name=series.name,
+        values=values,
+        timestamps=timestamps,
+    )
 
 
 def _echo(req: UsecaseRequest):
@@ -315,9 +465,9 @@ def _median_absolute_deviation(values: list[float], median: float) -> float:
 
 
 def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
-    series = _series_by_tokens(req, ("temp", "temperature", "ambient"))[0]
-    values = list(series.values)
     temperature_context = _temperature_context(req)
+    series = _temperature_primary_series(req, temperature_context)
+    values = list(series.values)
     median = statistics.median(values)
     mad = _median_absolute_deviation(values, median)
     scale = 1.4826 * mad
@@ -497,6 +647,18 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
             "llm_prompt": llm_prompt,
         },
     )
+
+
+def _temperature_primary_series(
+    req: UsecaseRequest,
+    context: dict[str, Any],
+) -> TimeSeriesIn:
+    actual = _temperature_actual_window(context)
+    if actual is not None:
+        for series in req.series:
+            if _temperature_series_matches_actual(series, actual):
+                return series
+    return _series_by_tokens(req, ("temp", "temperature", "ambient"))[0]
 
 
 def _temperature_context(req: UsecaseRequest) -> dict[str, Any]:

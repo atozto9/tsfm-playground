@@ -198,6 +198,60 @@ test("buildForecastRequest slices a common range and preserves timestamps", () =
   });
 });
 
+test("buildTemperatureAnomalyUsecaseRequest creates a non-forecast payload", () => {
+  const request = utils.buildTemperatureAnomalyUsecaseRequest(
+    [
+      {
+        id: "other",
+        name: "temperature_other",
+        values: [20, 20, 20, 20, 20, 20, 20],
+        enabled: true,
+      },
+      {
+        id: "living",
+        name: "temperature_living",
+        values: [21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.8],
+        timestamps: ["t0", "t1", "t2", "t3", "t4", "t5", "t6"],
+        enabled: true,
+      },
+    ],
+    {
+      targetStartIndex: 5,
+      targetEndIndex: 7,
+      contextLength: 5,
+      quantiles: [0.01, 0.5, 0.99],
+      targetSeriesId: "living",
+      targetSeriesName: "temperature_living",
+      temperatureContext: { events: [{ type: "window_open" }] },
+      modelOptions: {
+        temperature_context: { should_not_leak: true },
+        runtime: "demo",
+      },
+      modelId: "tsfm",
+    },
+  );
+
+  assert.equal(request.horizon, undefined);
+  assert.equal(request.context, undefined);
+  assert.equal(request.target, undefined);
+  assert.equal(request.target_start_index, 5);
+  assert.equal(request.target_end_index, 7);
+  assert.equal(request.context_length, 5);
+  assert.equal(request.target_series_id, "living");
+  assert.equal(request.target_series_name, "temperature_living");
+  assert.equal(request.model_id, "tsfm");
+  assert.deepEqual(request.quantiles, [0.01, 0.5, 0.99]);
+  assert.deepEqual(request.temperature_context, { events: [{ type: "window_open" }] });
+  assert.deepEqual(request.model_options, { runtime: "demo" });
+  assert.equal(request.series.length, 2);
+  assert.deepEqual(request.series[1], {
+    id: "living",
+    name: "temperature_living",
+    values: [21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.8],
+    timestamps: ["t0", "t1", "t2", "t3", "t4", "t5", "t6"],
+  });
+});
+
 test("resolveContextSpec rejects out-of-bounds ranges", () => {
   const resolved = utils.resolveContextSpec(
     [{ id: "a", values: [1, 2, 3], enabled: true }],

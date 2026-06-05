@@ -28,6 +28,7 @@ from .schemas import (
     SwitchResponse,
     TemperatureAnomalyInferenceRequest,
     TemperatureAnomalyInferenceResponse,
+    TemperatureAnomalyUsecaseRequest,
     UsecaseRequest,
     UsecaseResponse,
     UsecasesResponse,
@@ -38,6 +39,7 @@ from .ts_parsing import FileParseError, parse_upload
 from .usecases import (
     forecast_request_for_usecase,
     list_usecases,
+    run_temperature_anomaly_usecase,
     run_usecase,
     usecase_exists,
     usecase_requires_forecast,
@@ -238,6 +240,78 @@ def create_app(
     @app.get("/api/usecases", response_model=UsecasesResponse)
     async def usecases() -> UsecasesResponse:
         return UsecasesResponse(usecases=list_usecases())
+
+    @app.post(
+        "/api/usecases/temperature_anomaly/infer",
+        response_model=UsecaseResponse,
+    )
+    async def run_temperature_anomaly_infer_usecase_endpoint(
+        request: Request,
+        body: TemperatureAnomalyUsecaseRequest,
+    ) -> UsecaseResponse:
+        if body.target_end_index - body.target_start_index > settings.forecast.max_horizon:
+            raise HTTPException(
+                422,
+                "target range must be <= configured max_horizon "
+                f"({settings.forecast.max_horizon}).",
+            )
+        session = _get_session(request)
+        body = body.model_copy(update={"model_id": body.model_id or session.model_id})
+        try:
+            result = await anyio.to_thread.run_sync(
+                run_temperature_anomaly_usecase,
+                body,
+            )
+            result = await anyio.to_thread.run_sync(
+                apply_llm_description,
+                result,
+                _llm_manager(request),
+            )
+            return result
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/usecases/temperature_anomaly/infer/stream")
+    async def run_temperature_anomaly_infer_usecase_stream_endpoint(
+        request: Request,
+        body: TemperatureAnomalyUsecaseRequest,
+    ) -> StreamingResponse:
+        if body.target_end_index - body.target_start_index > settings.forecast.max_horizon:
+            raise HTTPException(
+                422,
+                "target range must be <= configured max_horizon "
+                f"({settings.forecast.max_horizon}).",
+            )
+        session = _get_session(request)
+        body = body.model_copy(update={"model_id": body.model_id or session.model_id})
+
+        def events():
+            try:
+                yield _json_stream_event("stage", message="Running anomaly inference")
+                result = run_temperature_anomaly_usecase(body)
+                yield _json_stream_event("usecase", response=_model_payload(result))
+                prompt = result.raw.get("llm_prompt")
+                if isinstance(prompt, dict):
+                    yield _json_stream_event("llm_start", message="Generating LLM description")
+                    final_llm = None
+                    for llm_result in _llm_manager(request).stream(prompt):
+                        if llm_result.status == "delta":
+                            yield _json_stream_event("llm_delta", text=llm_result.text or "")
+                        else:
+                            final_llm = llm_result
+                    if final_llm is not None:
+                        result = response_with_llm_result(result, final_llm)
+                        yield _json_stream_event(
+                            "llm_done",
+                            llm=result.raw.get("llm", final_llm.to_raw()),
+                            text_description=result.text_description,
+                        )
+
+                yield _json_stream_event("done", response=_model_payload(result))
+            except (RuntimeError, ValueError, TypeError) as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=422)
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
 
     @app.post("/api/usecases/{usecase_id}/run", response_model=UsecaseResponse)
     async def run_usecase_endpoint(

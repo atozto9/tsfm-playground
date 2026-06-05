@@ -219,6 +219,38 @@ class TemperatureAnomalyInferenceResponse(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
+class TemperatureAnomalyUsecaseRequest(BaseModel):
+    series: list[TimeSeriesIn] = Field(default_factory=list)
+    target_start_index: int = Field(ge=0)
+    target_end_index: int = Field(ge=0)
+    context_length: int = Field(gt=0)
+    quantiles: list[float] = Field(default_factory=lambda: [0.01, 0.5, 0.99])
+    target_series_id: str | None = None
+    target_series_name: str | None = None
+    temperature_context: dict[str, Any] = Field(default_factory=dict)
+    model_options: dict[str, Any] = Field(default_factory=dict)
+    model_id: str | None = None
+    method: Literal["sliding_context_quantile_band"] = "sliding_context_quantile_band"
+
+    @field_validator("series")
+    @classmethod
+    def series_must_not_be_empty(cls, series: list[TimeSeriesIn]) -> list[TimeSeriesIn]:
+        if not series:
+            raise ValueError("at least one time series is required.")
+        return series
+
+    @field_validator("quantiles")
+    @classmethod
+    def quantiles_must_be_valid(cls, values: list[float]) -> list[float]:
+        return TemperatureAnomalyInferenceRequest.quantiles_must_be_valid(values)
+
+    @model_validator(mode="after")
+    def target_range_must_be_valid(self) -> TemperatureAnomalyUsecaseRequest:
+        if self.target_start_index >= self.target_end_index:
+            raise ValueError("target range requires target_start_index < target_end_index.")
+        return self
+
+
 class UsecaseInfo(BaseModel):
     id: str
     title: str
@@ -235,7 +267,7 @@ class UsecasesResponse(BaseModel):
 
 
 class UsecaseRequest(ForecastRequest):
-    """Usecase runs share the forecast request shape for UI/API reuse."""
+    """Legacy usecase request shape for forecast-like and compatibility paths."""
 
 
 class UsecaseMetric(BaseModel):
