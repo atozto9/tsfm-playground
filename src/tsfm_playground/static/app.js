@@ -3278,30 +3278,14 @@ function renderUsecaseResult() {
 }
 
 function renderUsecaseControls() {
-  const select = $("usecase-select");
-  if (!select) return;
-  select.innerHTML = "";
-  if (!state.usecases.length) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "no usecases";
-    select.appendChild(option);
-    select.disabled = true;
-  } else {
-    state.usecases.forEach((usecase) => {
-      const option = document.createElement("option");
-      option.value = usecase.id;
-      option.textContent = `${usecase.title} (${usecase.kind})`;
-      option.selected = usecase.id === state.activeUsecaseId;
-      select.appendChild(option);
-    });
-    select.disabled = isBusy();
-  }
   const usecase = activeUsecase();
-  $("usecase-summary").textContent = usecase ? usecase.summary : "No usecase selected";
-  $("load-usecase-demo-btn").disabled = isBusy() || !usecase;
+  const summary = $("usecase-summary");
+  const loadDemoButton = $("load-usecase-demo-btn");
+  const runButton = $("run-usecase-btn");
+  if (summary) summary.textContent = usecase ? usecase.summary : "No usecase selected";
+  if (loadDemoButton) loadDemoButton.disabled = isBusy() || !usecase;
   const validation = validateForecastForm({ silent: true });
-  $("run-usecase-btn").disabled = isBusy() || !usecase || !validation.ok;
+  if (runButton) runButton.disabled = isBusy() || !usecase || !validation.ok;
   renderUsecaseCards();
   renderUsecaseResult();
 }
@@ -3312,7 +3296,7 @@ function renderModels() {
   if (!state.models.length) {
     const option = document.createElement("option");
     option.value = "";
-    option.textContent = "no models";
+    option.textContent = "No model";
     select.appendChild(option);
     select.disabled = true;
     return;
@@ -3320,17 +3304,36 @@ function renderModels() {
   state.models.forEach((model) => {
     const option = document.createElement("option");
     option.value = model.id;
-    option.textContent = `${model.label} (${model.backend})${model.loaded ? " loaded" : " lazy"}`;
+    option.textContent = friendlyModelLabel(model);
+    option.title = modelDetailText(model);
     option.selected = model.active;
     select.appendChild(option);
   });
   select.disabled = state.isSwitching || state.isForecasting;
 }
 
-function compactSourceRef(value) {
-  if (!value) return "";
-  const text = String(value);
-  return text.length <= 44 ? text : `...${text.slice(-41)}`;
+function friendlyModelLabel(model) {
+  const label = String(model?.label || model?.id || "Forecast model");
+  if (/chronos[-\s]?2/i.test(label) || /chronos[-\s]?2/i.test(String(model?.id || ""))) {
+    return "TSFM";
+  }
+  if (/fake|demo/i.test(label) || /fake|demo/i.test(String(model?.backend || ""))) {
+    return "Demo TSFM";
+  }
+  return label
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\b(isolated|backend|lazy|loaded)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    || "Forecast model";
+}
+
+function modelDetailText(model) {
+  if (!model) return "";
+  return [
+    friendlyModelLabel(model),
+    model.loaded ? "ready" : "loads on run",
+  ].join(" · ");
 }
 
 function quantilePresetValue(values) {
@@ -3356,19 +3359,29 @@ function renderInfo() {
   const info = state.info;
   if (!info) {
     $("backend-info").textContent = "backend unknown";
+    $("runtime-label").textContent = "Runtime";
     return;
   }
+  const activeModel = state.models.find((model) => model.active)
+    || state.models.find((model) => model.id === info.model_id);
   const caps = info.capabilities || {};
+  const modelLabel = friendlyModelLabel(activeModel || { id: info.model_id, backend: info.backend });
   const capText = [
-    caps.multivariate ? "multi" : "uni",
-    caps.covariates ? "covariates" : "no-covariates",
-    caps.quantiles ? "quantiles" : "point",
-  ].join(" · ");
-  const loaded = info.loaded ? "loaded" : "lazy";
-  const sourceText = info.source_ref ? ` · src=${compactSourceRef(info.source_ref)}` : "";
+    caps.multivariate ? "multi-series" : "single-series",
+    caps.covariates ? "covariates" : "",
+    caps.quantiles ? "intervals" : "point forecast",
+  ].filter(Boolean).join(" · ");
+  const loaded = info.loaded ? "ready" : "loads on run";
   const loadErrorText = info.extra && info.extra.load_error ? " · load failed" : "";
-  $("backend-info").textContent = `${info.backend} · ${info.model_id || "default"} · ${loaded} · ${capText}${sourceText}${loadErrorText}`;
-  $("backend-info").title = info.source_ref || "";
+  $("runtime-label").textContent = info.extra && info.extra.load_error
+    ? "Runtime issue"
+    : "Runtime ready";
+  $("backend-info").textContent = `${modelLabel} · ${loaded} · ${capText}${loadErrorText}`;
+  $("backend-info").title = [
+    modelLabel,
+    loaded,
+    capText,
+  ].filter(Boolean).join(" · ");
   setDemoButtonLabel();
   if (info.defaults && !state.defaultsApplied) {
     $("horizon-input").value = info.defaults.horizon || $("horizon-input").value;
@@ -3407,11 +3420,17 @@ function renderRawJson() {
     $("result-meta").textContent = `${state.lastUsecaseResponse.kind} · ${state.lastUsecaseResponse.status}`;
     return;
   }
-  $("result-meta").textContent = state.lastResponse
-    ? `${state.lastResponse.backend} · ${state.lastResponse.model_id || "default"}`
-      + ` · ${state.lastResponse.forecasts.length} forecast(s)`
-      + gtMetaSuffix(state.lastResponse)
-    : "idle";
+  if (!state.lastResponse) {
+    $("result-meta").textContent = "idle";
+    return;
+  }
+  if (!Array.isArray(state.lastResponse.forecasts)) {
+    $("result-meta").textContent = "Forecast response invalid · raw JSON shown";
+    return;
+  }
+  $("result-meta").textContent = "Forecast ready"
+    + ` · ${state.lastResponse.forecasts.length} forecast(s)`
+    + gtMetaSuffix(state.lastResponse);
 }
 
 function gtMetaSuffix(response) {
@@ -3497,7 +3516,6 @@ function disableBusyControls(disabled) {
     "demo-btn",
     "load-usecase-demo-btn",
     "run-usecase-btn",
-    "usecase-select",
     "clear-series-btn",
     "upload-btn",
     "horizon-input",
@@ -3545,7 +3563,7 @@ async function switchModel(modelId) {
       body: JSON.stringify({ model_id: modelId }),
     });
     await refreshInfo();
-    setSwitchStatus("ready", "ok");
+    setSwitchStatus("");
   } catch (err) {
     setSwitchStatus(err.message, "err");
   } finally {
@@ -4554,10 +4572,6 @@ function wireControls() {
   });
   $("model-select").addEventListener("change", (event) => {
     if (event.target.value) switchModel(event.target.value);
-  });
-  $("usecase-select").addEventListener("change", (event) => {
-    if (!event.target.value) return;
-    activateUsecase(event.target.value, { loadDemo: true });
   });
   wireContextControls();
   wireDrawControls();

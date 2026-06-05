@@ -50,6 +50,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -78,7 +82,7 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 20px;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--border);
   background: var(--panel-bg);
   box-shadow: var(--shadow);
@@ -98,11 +102,13 @@ select {
 .header-left,
 .section-head,
 .subsection-head,
-.title-stack {
+.title-stack,
+.header-title-stack {
   min-width: 0;
 }
 
 .header-right {
+  position: relative;
   justify-content: flex-end;
   flex-wrap: wrap;
 }
@@ -114,7 +120,7 @@ h2 {
 }
 
 h1 {
-  font-size: 16px;
+  font-size: 17px;
 }
 
 h2 {
@@ -134,10 +140,70 @@ h3 {
   gap: 2px;
 }
 
-.model-selector {
-  display: flex;
+.header-title-stack {
+  display: grid;
+  gap: 3px;
+}
+
+.header-subtitle {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.runtime-menu {
+  position: relative;
+}
+
+.runtime-summary {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-alt);
+  cursor: pointer;
+  list-style: none;
+}
+
+.runtime-summary::-webkit-details-marker {
+  display: none;
+}
+
+.runtime-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.runtime-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  gap: 10px;
+  width: min(360px, calc(100vw - 40px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
+}
+
+.runtime-field {
+  display: grid;
+  gap: 5px;
+}
+
+.runtime-field span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
 }
 
 select,
@@ -149,11 +215,10 @@ textarea {
   border-radius: 8px;
 }
 
-.model-selector select {
-  min-width: 220px;
+#model-select {
+  width: 100%;
   padding: 6px 10px;
-  font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .switch-status,
@@ -164,6 +229,11 @@ textarea {
   color: var(--muted);
   font-family: var(--mono);
   font-size: 12px;
+}
+
+.backend-info {
+  line-height: 1.45;
+  white-space: normal;
 }
 
 .status.err,
@@ -324,13 +394,6 @@ textarea {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.usecase-actions select {
-  min-width: 280px;
-  padding: 7px 10px;
-  font-family: var(--mono);
-  font-size: 12px;
 }
 
 .usecase-cards {

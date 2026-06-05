@@ -44,22 +44,31 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="context-start-input"' in resp.text
     assert 'id="context-end-input"' in resp.text
     assert 'id="context-summary"' in resp.text
-    assert 'id="usecase-select"' in resp.text
+    assert 'id="usecase-' + 'select"' not in resp.text
     assert 'id="load-usecase-demo-btn"' in resp.text
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
     assert 'id="temperature-events-control"' in resp.text
     assert 'id="temperature-events-enabled"' in resp.text
-    assert "app.css?v=20260605-status-tooltips" in resp.text
+    assert "TSFM Usecase Demo" in resp.text
+    assert 'id="runtime-label"' in resp.text
+    assert "app.css?v=20260605-control-visibility" in resp.text
     assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
-    assert "app.js?v=20260605-status-tooltips" in resp.text
+    assert "app.js?v=20260605-result-meta" in resp.text
 
 
 def test_favicon_is_served(client):
     resp = client.get("/favicon.ico")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("image/svg+xml")
+
+
+def test_app_css_preserves_hidden_controls(client):
+    resp = client.get("/app.css")
+    assert resp.status_code == 200
+    assert "[hidden]" in resp.text
+    assert "display: none !important" in resp.text
 
 
 def test_info_reports_fake_backend(client):
@@ -91,6 +100,15 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "status-badge-tooltip" in resp.text
     assert "node.tabIndex = 0" in resp.text
     assert 'critical: "위험"' in resp.text
+    assert 'return "TSFM"' in resp.text
+    assert "Chronos" + "-2" not in resp.text
+    assert '"usecase-' + 'select"' not in resp.text
+    assert "Forecast ready" in resp.text
+    assert "Forecast response invalid" in resp.text
+    assert "Array.isArray(state.lastResponse.forecasts)" in resp.text
+    assert "state.lastResponse.backend" not in resp.text
+    assert "state.lastResponse.model_id" not in resp.text
+    assert "state.lastResponse.forecasts || []" not in resp.text
 
 
 def test_app_js_embeds_synthetic_temperature_demo(client):
@@ -131,7 +149,6 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "detectionScoreTooltip" not in resp.text
     assert "탐지 점수 계산" not in resp.text
     assert "temperature-segment-list" in resp.text
-    assert "activateUsecase(event.target.value, { loadDemo: true })" in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
 

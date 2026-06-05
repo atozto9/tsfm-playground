@@ -16,27 +16,40 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260605-status-tooltips" />
+  <link rel="stylesheet" href="app.css?v=20260605-control-visibility" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
   <script src="forecast_utils.js?v=20260605-power-range-period" defer></script>
-  <script src="app.js?v=20260605-status-tooltips" defer></script>
+  <script src="app.js?v=20260605-result-meta" defer></script>
 </head>
 <body>
   <header class="header">
     <div class="header-left">
-      <h1>tsfm-playground</h1>
-      <div class="model-selector">
-        <select id="model-select" disabled>
-          <option value="">loading models...</option>
-        </select>
-        <span id="switch-status" class="switch-status"></span>
+      <div class="header-title-stack">
+        <h1>TSFM Usecase Demo</h1>
+        <span class="header-subtitle">Classification · Forecasting · Anomaly</span>
       </div>
     </div>
     <div class="header-right">
+      <details class="runtime-menu">
+        <summary class="runtime-summary">
+          <span class="runtime-dot" aria-hidden="true"></span>
+          <span id="runtime-label">Runtime</span>
+          <span id="switch-status" class="switch-status"></span>
+        </summary>
+        <div class="runtime-panel">
+          <label class="runtime-field">
+            <span>Engine</span>
+            <select id="model-select" disabled>
+              <option value="">loading models...</option>
+            </select>
+          </label>
+          <div id="backend-info" class="backend-info">loading backend...</div>
+        </div>
+      </details>
       <div class="theme-control">
-        <span class="theme-label">Theme</span>
+        <span class="theme-label">View</span>
         <div class="theme-segmented" role="radiogroup" aria-label="Theme mode">
           <input class="theme-input" id="theme-system" type="radio" name="theme-mode" value="system" checked />
           <label class="theme-chip" for="theme-system">System</label>
@@ -46,7 +59,6 @@
           <label class="theme-chip" for="theme-dark">Dark</label>
         </div>
       </div>
-      <div id="backend-info" class="backend-info">loading backend...</div>
     </div>
   </header>
 
@@ -58,9 +70,6 @@
           <span id="usecase-summary" class="hint">loading usecases...</span>
         </div>
         <div class="usecase-actions">
-          <select id="usecase-select" disabled>
-            <option value="">loading usecases...</option>
-          </select>
           <button type="button" id="load-usecase-demo-btn">Load Data</button>
           <button type="button" id="run-usecase-btn" class="primary">Run Usecase</button>
         </div>
