@@ -655,8 +655,8 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
             fallback=item.get("representative_actual"),
         ),
         "reference_band": _format_band(
-            item.get("reference_low", item.get("forecast_low")),
-            item.get("reference_high", item.get("forecast_high")),
+            item.get("reference_low"),
+            item.get("reference_high"),
         ),
         "breach_score": _format_score(item.get("max_breach_score")),
         "severity": item.get("severity"),
@@ -734,9 +734,7 @@ def _comparison_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "actual_c": _round_float(item.get("actual")),
         "low_c": _round_float(item.get("low")),
         "high_c": _round_float(item.get("high")),
-        "reference_median_c": _round_float(
-            item.get("context_median", item.get("forecast_median"))
-        ),
+        "reference_median_c": _round_float(item.get("context_median")),
         "direction": item.get("direction"),
         "breach_score": _round_float(item.get("breach_score"), digits=4),
     }

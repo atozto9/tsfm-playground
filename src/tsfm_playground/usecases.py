@@ -515,7 +515,10 @@ def _temperature_inference_assessment(
         return None
     source_series = _temperature_inference_source_series(req, context, actual)
     if not source_series:
-        return None
+        raise ValueError(
+            "temperature anomaly inference source_series must match actual_window "
+            "series_id or series_name."
+        )
 
     target_start = _temperature_inference_target_start(context, actual)
     target_end = _temperature_inference_target_end(context, actual, target_start)
@@ -528,7 +531,10 @@ def _temperature_inference_assessment(
         )
     target_series = _temperature_inference_target_series(source_series, actual)
     if target_series is None:
-        return None
+        raise ValueError(
+            "temperature anomaly inference target series must match actual_window "
+            "series_id or series_name."
+        )
 
     source_series = _temperature_inference_overlay_actual_window(
         source_series,
@@ -606,16 +612,12 @@ def _temperature_inference_enabled(context: dict[str, Any]) -> bool:
     raw = context.get("anomaly_inference")
     if isinstance(raw, dict):
         return raw.get("enabled", True) is not False
-    raw = context.get("sliding_forecast")
-    return isinstance(raw, dict) and raw.get("enabled") is True
+    return False
 
 
 def _temperature_inference_options(context: dict[str, Any]) -> dict[str, Any]:
     raw = context.get("anomaly_inference")
-    if isinstance(raw, dict):
-        return raw
-    legacy = context.get("sliding_forecast")
-    return legacy if isinstance(legacy, dict) else {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def _temperature_inference_target_start(

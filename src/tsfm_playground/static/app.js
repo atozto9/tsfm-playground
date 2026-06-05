@@ -2690,7 +2690,7 @@ function buildTemperatureAnomalyChart(assessment) {
       index: Number(item.index),
       timestamp: item.timestamp || "",
       actual: numericValue(item.actual),
-      median: numericValue(item.context_median ?? item.forecast_median),
+      median: numericValue(item.context_median),
       low: numericValue(item.low),
       high: numericValue(item.high),
       direction: item.direction || "normal",

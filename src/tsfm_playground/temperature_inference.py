@@ -75,7 +75,6 @@ def run_temperature_anomaly_inference(
                 "timestamp": timestamp,
                 "actual": round(actual, 6),
                 "context_median": round(median, 6),
-                "forecast_median": round(median, 6),
                 "low": round(low, 6),
                 "high": round(high, 6),
                 "direction": direction,
@@ -130,10 +129,18 @@ def _target_series(req: TemperatureAnomalyInferenceRequest) -> TimeSeriesIn:
         for series in req.series:
             if str(series.id or "") == req.target_series_id:
                 return series
+        raise ValueError(
+            f"temperature anomaly target_series_id {req.target_series_id!r} "
+            "does not match any source series."
+        )
     if req.target_series_name:
         for series in req.series:
             if series.name == req.target_series_name:
                 return series
+        raise ValueError(
+            f"temperature anomaly target_series_name {req.target_series_name!r} "
+            "does not match any source series."
+        )
     return req.series[0]
 
 

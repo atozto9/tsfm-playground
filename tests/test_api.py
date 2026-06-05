@@ -930,6 +930,7 @@ def test_temperature_usecase_sliding_inference_moves_context_window(client):
         "2026-04-12T10:40:00",
     ]
     assert len(raw["comparisons"]) == 2
+    assert all("forecast_median" not in item for item in raw["comparisons"])
 
 
 def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):
@@ -955,6 +956,25 @@ def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):
         {"target_index": 6, "context_start_index": 1, "context_end_index": 6},
     ]
     assert len(body["comparisons"]) == 2
+    assert all("forecast_median" not in item for item in body["comparisons"])
+
+
+def test_temperature_anomaly_infer_endpoint_rejects_unknown_target_series(client):
+    payload = _temperature_inference_payload()
+    source = payload["model_options"]["temperature_context"]["source_series"][0]
+    request_body = {
+        "series": [source],
+        "target_start_index": 5,
+        "target_end_index": 7,
+        "context_length": 5,
+        "quantiles": [0.01, 0.5, 0.99],
+        "target_series_id": "unknown-room",
+    }
+
+    resp = client.post("/api/anomaly/temperature/infer", json=request_body)
+
+    assert resp.status_code == 422
+    assert "target_series_id" in resp.json()["detail"]
 
 
 def test_temperature_inference_rejects_target_span_mismatch(client):
@@ -1223,12 +1243,8 @@ def test_temperature_inference_requires_matching_actual_series(client):
 
     resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
 
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["raw"]["detector"] == "demo-robust-zscore-delta"
-    assert body["raw"]["anomaly_inference"] is None
-    assert body["status"] == "ok"
-    assert [event["label"] for event in body["events"]] == []
+    assert resp.status_code == 422
+    assert "source_series must match actual_window" in resp.json()["detail"]
 
 
 def test_temperature_anomaly_events_are_not_hidden_by_many_input_events(client):

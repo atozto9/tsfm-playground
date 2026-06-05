@@ -249,7 +249,10 @@ def create_app(
             raise HTTPException(404, f"Unknown usecase_id {usecase_id!r}.")
         session = _get_session(request)
         model_id = body.model_id or session.model_id
-        if body.horizon > settings.forecast.max_horizon:
+        if (
+            usecase_requires_forecast(usecase_id)
+            and body.horizon > settings.forecast.max_horizon
+        ):
             raise HTTPException(
                 422,
                 f"horizon must be <= configured max_horizon ({settings.forecast.max_horizon}).",
@@ -287,7 +290,10 @@ def create_app(
             raise HTTPException(404, f"Unknown usecase_id {usecase_id!r}.")
         session = _get_session(request)
         model_id = body.model_id or session.model_id
-        if body.horizon > settings.forecast.max_horizon:
+        if (
+            usecase_requires_forecast(usecase_id)
+            and body.horizon > settings.forecast.max_horizon
+        ):
             raise HTTPException(
                 422,
                 f"horizon must be <= configured max_horizon ({settings.forecast.max_horizon}).",
