@@ -16,12 +16,12 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260605-usecase-wrap" />
+  <link rel="stylesheet" href="app.css?v=20260605-target-range" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260605-power-range-period" defer></script>
-  <script src="app.js?v=20260605-power-range-default" defer></script>
+  <script src="forecast_utils.js?v=20260605-target-range" defer></script>
+  <script src="app.js?v=20260605-target-range" defer></script>
 </head>
 <body>
   <header class="header">
@@ -264,7 +264,10 @@
       <div class="input-section preview-panel">
         <div class="subsection-head preview-head">
           <h3>Preview</h3>
-          <span id="input-context-chip" class="context-summary">full</span>
+          <div class="preview-chip-row">
+            <span id="input-target-chip" class="context-summary">target not set</span>
+            <span id="input-context-chip" class="context-summary">ctx full</span>
+          </div>
         </div>
         <div id="input-chart" class="chart chart-small"></div>
       </div>

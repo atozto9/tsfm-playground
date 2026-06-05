@@ -29,6 +29,8 @@ const state = {
   horizonTouched: false,
   quantilesTouched: false,
   powerChartMode: "daily",
+  targetRangeStart: null,
+  targetRangeEnd: null,
   editingSeriesId: null,
   isEditorOpen: false,
   editorMode: "text",
@@ -67,6 +69,8 @@ const PROGRESSIVE_TIER_FALLBACK_TOOLTIP = "월별 전력 사용량이 정해진 
 const POWER_DEMO_CONTEXT_START = 91;
 const POWER_DEMO_CONTEXT_END = 191;
 const POWER_DEMO_HORIZON = 21;
+const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
+const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
 2025-01-02,4.15
@@ -552,6 +556,7 @@ const TEMPERATURE_DEMO_CONTEXT_LENGTH = 512;
 const TEMPERATURE_DEMO_HORIZON = 16;
 const TEMPERATURE_DEMO_CONTEXT_START = 280;
 const TEMPERATURE_DEMO_CONTEXT_END = 473;
+const TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
@@ -921,6 +926,167 @@ function readContextOptions() {
   };
 }
 
+function selectedTargetRange() {
+  const length = shortestSelectedLength();
+  const start = Number(state.targetRangeStart);
+  const end = Number(state.targetRangeEnd);
+  if (
+    length <= 0
+    || !Number.isInteger(start)
+    || !Number.isInteger(end)
+    || start < 0
+    || end <= start
+    || end > length
+  ) {
+    return null;
+  }
+  return { startIndex: start, endIndex: end };
+}
+
+function targetRangeDisplay(range = selectedTargetRange()) {
+  if (!range) return "target not set";
+  return forecastUtils.formatContextRangeDisplay(
+    selectedSeries(),
+    { mode: "range", startIndex: range.startIndex, endIndex: range.endIndex },
+  ).full;
+}
+
+function targetSuffix() {
+  const range = selectedTargetRange();
+  if (!range) return "";
+  const label = forecastUtils.formatContextRangeDisplay(
+    selectedSeries(),
+    { mode: "range", startIndex: range.startIndex, endIndex: range.endIndex },
+  ).compact;
+  return ` · target=${label}`;
+}
+
+function clearTargetRange() {
+  state.targetRangeStart = null;
+  state.targetRangeEnd = null;
+}
+
+function clampTargetRangeToSelectedLength() {
+  const length = shortestSelectedLength();
+  if (length <= 0) {
+    clearTargetRange();
+    return;
+  }
+  const range = selectedTargetRange();
+  if (!range) {
+    if (state.targetRangeStart != null || state.targetRangeEnd != null) clearTargetRange();
+    return;
+  }
+  state.targetRangeStart = Math.max(0, Math.min(length - 1, range.startIndex));
+  state.targetRangeEnd = Math.max(
+    state.targetRangeStart + 1,
+    Math.min(length, range.endIndex),
+  );
+}
+
+function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
+  const range = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
+  if (range.ok && range.context && range.context.mode === "range") {
+    const start = Number(range.context.startIndex);
+    const end = Number(range.context.endIndex);
+    if (Number.isInteger(start) && Number.isInteger(end) && end > start) {
+      return end - start;
+    }
+  }
+  if (usecaseId === "temperature_anomaly") return 192;
+  if (usecaseId === "power_tax_forecast") return 100;
+  return Math.min(120, Math.max(1, shortestSelectedLength()));
+}
+
+function setContextRange(start, end) {
+  const length = shortestSelectedLength();
+  if (length <= 0) return;
+  const clampedEnd = Math.max(1, Math.min(length, Number(end)));
+  const clampedStart = Math.max(0, Math.min(clampedEnd - 1, Number(start)));
+  $("context-start-input").value = String(clampedStart);
+  $("context-end-input").value = String(clampedEnd);
+  setContextMode("range");
+}
+
+function datePartsFromTimestamp(timestamp) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(timestamp || ""));
+  if (!match) return null;
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+  };
+}
+
+function sameCalendarMonth(left, right) {
+  return Boolean(left && right && left.year === right.year && left.month === right.month);
+}
+
+function powerMonthEndExclusiveIndex(anchorIndex) {
+  const target = selectedPowerTargetSeries();
+  if (
+    !target
+    || !Array.isArray(target.timestamps)
+    || target.timestamps.length !== target.values.length
+  ) {
+    return null;
+  }
+  const anchorParts = datePartsFromTimestamp(target.timestamps[anchorIndex]);
+  if (!anchorParts) return null;
+  let end = anchorIndex + 1;
+  while (end < target.timestamps.length) {
+    const parts = datePartsFromTimestamp(target.timestamps[end]);
+    if (!sameCalendarMonth(anchorParts, parts)) break;
+    end += 1;
+  }
+  return end;
+}
+
+function normalizedTargetRangeForUsecase(startIndex, endIndex, usecaseId = activeUsecase()?.id || "") {
+  const length = shortestSelectedLength();
+  if (length <= 0) return null;
+  const start = Math.max(0, Math.min(length - 1, Math.min(startIndex, endIndex)));
+  let end = Math.min(length, Math.max(startIndex, endIndex) + 1);
+  if (usecaseId === "power_tax_forecast") {
+    const monthEnd = powerMonthEndExclusiveIndex(start);
+    end = monthEnd || end;
+  }
+  if (end <= start) end = Math.min(length, start + 1);
+  return { startIndex: start, endIndex: end };
+}
+
+function targetForecastWindowForUsecase(usecaseId = activeUsecase()?.id || "", range = selectedTargetRange()) {
+  if (!range) return null;
+  const forecastStart = usecaseId === "power_tax_forecast"
+    ? range.startIndex + 1
+    : range.startIndex;
+  const forecastEnd = range.endIndex;
+  if (forecastEnd <= forecastStart) return null;
+  return { startIndex: forecastStart, endIndex: forecastEnd };
+}
+
+function applyDefaultContextForTarget(usecaseId = activeUsecase()?.id || "") {
+  const range = selectedTargetRange();
+  const forecastWindow = targetForecastWindowForUsecase(usecaseId, range);
+  if (!range || !forecastWindow) return;
+  const contextEnd = forecastWindow.startIndex;
+  if (contextEnd <= 0) return;
+  const contextLength = defaultContextLengthForUsecase(usecaseId);
+  setContextRange(Math.max(0, contextEnd - contextLength), contextEnd);
+}
+
+function setTargetRange(range, options = {}) {
+  if (!range) {
+    clearTargetRange();
+    return;
+  }
+  state.targetRangeStart = range.startIndex;
+  state.targetRangeEnd = range.endIndex;
+  const usecaseId = options.usecaseId || activeUsecase()?.id || "";
+  if (options.applyContext !== false) applyDefaultContextForTarget(usecaseId);
+  syncHorizonToTargetRange({ force: options.forceHorizon !== false, usecaseId });
+}
+
 function updateContextControls() {
   const mode = selectedContextMode();
   $("context-tail-field").hidden = mode !== "tail";
@@ -957,18 +1123,15 @@ function clampRangeContextToSelectedLength() {
   endInput.value = String(end);
 }
 
-function rangeHoldoutLength() {
-  if (selectedContextMode() !== "range") return null;
-  const length = shortestSelectedLength();
-  if (length <= 0) return null;
-  const end = Number($("context-end-input").value);
-  if (!Number.isInteger(end) || end < 0 || end >= length) return null;
-  return length - end;
+function targetForecastLength(usecaseId = activeUsecase()?.id || "") {
+  const forecastWindow = targetForecastWindowForUsecase(usecaseId);
+  if (!forecastWindow) return null;
+  return forecastWindow.endIndex - forecastWindow.startIndex;
 }
 
-function syncHorizonToRangeHoldout(options = {}) {
+function syncHorizonToTargetRange(options = {}) {
   if (state.horizonTouched && !options.force) return;
-  const holdout = rangeHoldoutLength();
+  const holdout = targetForecastLength(options.usecaseId || activeUsecase()?.id || "");
   if (!holdout) return;
   const maxHorizon = state.info && state.info.defaults ? state.info.defaults.max_horizon : 10000;
   $("horizon-input").value = String(Math.max(1, Math.min(holdout, maxHorizon)));
@@ -999,7 +1162,10 @@ function updateInputPanelSummary(validation) {
   const selectedCount = selectedSeries().length;
   $("series-count").textContent = total ? `${selectedCount}/${total} selected` : "0 series";
   $("series-list-hint").textContent = total ? `${total} attached` : "none";
-  $("input-context-chip").textContent = validation.ok ? contextSummary(validation.options) : "no context";
+  $("input-target-chip").textContent = targetRangeDisplay();
+  $("input-context-chip").textContent = validation.ok
+    ? `ctx ${contextSummary(validation.options)}`
+    : "ctx invalid";
 }
 
 function addSeries(name, values, timestamps = null) {
@@ -1012,11 +1178,13 @@ function addSeries(name, values, timestamps = null) {
     enabled: true,
   });
   clampRangeContextToSelectedLength();
+  clampTargetRangeToSelectedLength();
   render();
 }
 
 function clearSeries() {
   state.series = [];
+  clearTargetRange();
   clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = true;
@@ -1035,6 +1203,7 @@ function removeSeries(id) {
     setStatus("");
   }
   clampRangeContextToSelectedLength();
+  clampTargetRangeToSelectedLength();
   render();
 }
 
@@ -1044,6 +1213,7 @@ function setSeriesEnabled(id, enabled) {
   item.enabled = enabled;
   clearRunResults();
   clampRangeContextToSelectedLength();
+  clampTargetRangeToSelectedLength();
   render();
 }
 
@@ -1862,12 +2032,13 @@ function attachInputChartSelection() {
   if (!target || target.dataset.selectionWired === "true" || !target.on) return;
   target.dataset.selectionWired = "true";
   target.on("plotly_selected", (event) => {
-    if (selectedContextMode() !== "range" || !event || !event.points) return;
+    if (!event || !event.points) return;
     const range = forecastUtils.rangeFromSelectedPoints(event.points);
     if (!range.ok) return;
-    $("context-start-input").value = String(range.startIndex);
-    $("context-end-input").value = String(range.endIndex);
-    syncHorizonToRangeHoldout();
+    setTargetRange(
+      normalizedTargetRangeForUsecase(range.startIndex, range.endIndex - 1),
+      { forceHorizon: true },
+    );
     updateContextControls();
     updateForecastButton();
     renderInputChart();
@@ -1981,8 +2152,10 @@ function ensureRangeDragPreview() {
 function updateRangeDragPreview(startIndex, currentIndex) {
   const preview = ensureRangeDragPreview();
   if (!preview) return;
-  const start = Math.max(0, Math.min(startIndex, currentIndex));
-  const end = Math.max(startIndex, currentIndex) + 1;
+  const range = normalizedTargetRangeForUsecase(startIndex, currentIndex);
+  if (!range) return;
+  const start = range.startIndex;
+  const end = range.endIndex;
   const left = chartXPosition(start);
   const right = chartXPosition(Math.max(start, end - 1));
   if (left == null || right == null) return;
@@ -2006,13 +2179,10 @@ function hideRangeDragPreview() {
 function applyChartDragRange(startIndex, endIndex) {
   const length = shortestSelectedLength();
   if (length < 2 || startIndex == null || endIndex == null) return;
-  const start = Math.max(0, Math.min(startIndex, endIndex));
-  let end = Math.min(length, Math.max(startIndex, endIndex) + 1);
-  if (end <= start) end = Math.min(length, start + 1);
-  $("context-start-input").value = String(start);
-  $("context-end-input").value = String(end);
-  setContextMode("range");
-  syncHorizonToRangeHoldout();
+  setTargetRange(
+    normalizedTargetRangeForUsecase(startIndex, endIndex),
+    { forceHorizon: true },
+  );
   updateContextControls();
   updateForecastButton();
   renderInputChart();
@@ -2025,7 +2195,7 @@ function attachInputChartRangeDrag() {
   let dragStart = null;
 
   target.addEventListener("mousedown", (event) => {
-    if (selectedContextMode() !== "range" || event.button !== 0) return;
+    if (event.button !== 0) return;
     const index = chartIndexFromClientX(event.clientX);
     if (index == null) return;
     dragStart = index;
@@ -2062,8 +2232,8 @@ function renderInputChart() {
   }
   const traces = forecastUtils.buildInputContextTraces(state.series, context);
   const target = $("input-chart");
-  if (target) target.classList.toggle("range-selecting", selectedContextMode() === "range");
-  const rangeLayout = {};
+  if (target) target.classList.toggle("range-selecting", selectedSeries().length > 0);
+  const rangeLayout = { shapes: [], annotations: [] };
   if (
     context &&
     context.mode === "range" &&
@@ -2073,7 +2243,7 @@ function renderInputChart() {
     const bounds = forecastUtils.rangeAxisBounds(state.series, context);
     if (bounds) {
       const rangeDisplay = forecastUtils.formatContextRangeDisplay(selectedSeries(), context);
-      rangeLayout.shapes = [{
+      rangeLayout.shapes.push({
         type: "rect",
         xref: "x",
         yref: "paper",
@@ -2084,9 +2254,9 @@ function renderInputChart() {
         fillcolor: getCssVar("--range-fill", "rgba(40,102,204,0.12)"),
         line: { width: 0 },
         layer: "below",
-      }];
-      rangeLayout.annotations = [{
-        text: rangeDisplay.compact,
+      });
+      rangeLayout.annotations.push({
+        text: `ctx ${rangeDisplay.compact}`,
         x: bounds.xMid,
         y: 1.04,
         xref: "x",
@@ -2096,11 +2266,52 @@ function renderInputChart() {
         bordercolor: getCssVar("--accent-strong", "#194f9e"),
         borderpad: 3,
         font: { color: "#ffffff", size: 11 },
-      }];
+      });
     }
   }
+  const range = selectedTargetRange();
+  if (range) {
+    const targetContext = {
+      mode: "range",
+      startIndex: range.startIndex,
+      endIndex: range.endIndex,
+    };
+    const bounds = forecastUtils.rangeAxisBounds(state.series, targetContext);
+    if (bounds) {
+      const rangeDisplay = forecastUtils.formatContextRangeDisplay(selectedSeries(), targetContext);
+      rangeLayout.shapes.push({
+        type: "rect",
+        xref: "x",
+        yref: "paper",
+        x0: bounds.x0,
+        x1: bounds.x1,
+        y0: 0,
+        y1: 1,
+        fillcolor: getCssVar("--target-fill", "rgba(164,101,19,0.14)"),
+        line: {
+          color: getCssVar("--target-border", "rgba(164,101,19,0.55)"),
+          width: 1,
+        },
+        layer: "below",
+      });
+      rangeLayout.annotations.push({
+        text: `target ${rangeDisplay.compact}`,
+        x: bounds.xMid,
+        y: 0.93,
+        xref: "x",
+        yref: "paper",
+        showarrow: false,
+        bgcolor: getCssVar("--target-strong", "#a46513"),
+        bordercolor: getCssVar("--target-strong", "#a46513"),
+        borderpad: 3,
+        font: { color: "#ffffff", size: 11 },
+      });
+    }
+  }
+  if (!rangeLayout.shapes.length) delete rangeLayout.shapes;
+  if (!rangeLayout.annotations.length) delete rangeLayout.annotations;
   const plotted = plot("input-chart", traces, "Attached series", {
-    dragmode: selectedContextMode() === "range" ? "select" : "zoom",
+    dragmode: "select",
     margin: { l: 44, r: 18, t: 34, b: 54 },
     legend: {
       orientation: "h",
@@ -3765,7 +3976,7 @@ function updateForecastButton() {
   $("forecast-btn").disabled = blocked;
   $("copy-json-btn").disabled = !currentJsonPayload();
   const selectedCount = selectedSeries().length;
-  $("selection-hint").textContent = `${selectedCount} selected${contextSuffix(validation.options)}`;
+  $("selection-hint").textContent = `${selectedCount} selected${targetSuffix()}${contextSuffix(validation.options)}`;
   $("context-summary").textContent = contextSummary(validation.options);
   updateInputPanelSummary(validation);
   setValidation(validation.ok ? "ready" : validation.error, validation.ok ? "ok" : "err");
@@ -3836,6 +4047,24 @@ function validateForecastForm(options = {}) {
   }
   const context = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
   if (!context.ok) return { ok: false, error: context.error, options: null };
+  const range = selectedTargetRange();
+  if (range) {
+    const forecastWindow = targetForecastWindowForUsecase(activeUsecase()?.id || "", range);
+    if (!forecastWindow) {
+      return {
+        ok: false,
+        error: "Target range must leave at least one forecast point.",
+        options: null,
+      };
+    }
+    if (forecastWindow.startIndex <= 0) {
+      return {
+        ok: false,
+        error: "Target range requires at least one prior context point.",
+        options: null,
+      };
+    }
+  }
   const modelOptions = forecastUtils.parseJsonObject($("model-options-input").value, "backend options JSON");
   if (!modelOptions.ok) return { ok: false, error: modelOptions.error, options: null };
   const resolved = {
@@ -3860,6 +4089,38 @@ function readForecastOptions() {
   const validation = validateForecastForm();
   if (!validation.ok) throw new Error(validation.error);
   return validation.options;
+}
+
+function contextStartForTarget(options, forecastStart) {
+  if (forecastStart <= 0) return 0;
+  const mode = forecastUtils.normalizeContextMode(options.contextMode);
+  if (mode === "full") return 0;
+  if (mode === "tail") {
+    const tail = forecastUtils.parsePositiveInteger(
+      options.contextTail,
+      "Context length",
+      { max: forecastStart },
+    );
+    const tailLength = tail.ok && tail.value ? tail.value : defaultContextLengthForUsecase();
+    return Math.max(0, forecastStart - tailLength);
+  }
+  const rawStart = Number(options.contextStart);
+  if (Number.isInteger(rawStart)) return Math.max(0, Math.min(forecastStart - 1, rawStart));
+  return Math.max(0, forecastStart - defaultContextLengthForUsecase());
+}
+
+function forecastOptionsForTarget(options, usecaseId = activeUsecase()?.id || "") {
+  const range = selectedTargetRange();
+  const forecastWindow = targetForecastWindowForUsecase(usecaseId, range);
+  if (!range || !forecastWindow) return options;
+  const contextStart = contextStartForTarget(options, forecastWindow.startIndex);
+  return {
+    ...options,
+    horizon: forecastWindow.endIndex - forecastWindow.startIndex,
+    contextMode: "range",
+    contextStart,
+    contextEnd: forecastWindow.startIndex,
+  };
 }
 
 function disableBusyControls(disabled) {
@@ -3944,7 +4205,10 @@ async function runForecast() {
   disableBusyControls(true);
   updateForecastButton();
   try {
-    const body = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
+    const body = forecastUtils.buildForecastRequest(
+      state.series,
+      forecastOptionsForTarget(readForecastOptions()),
+    );
     state.lastUsecaseResponse = null;
     state.lastResponse = await api("/api/forecast", {
       method: "POST",
@@ -4054,20 +4318,29 @@ function quantileDetectionConfig(quantiles) {
     method: "forecast_quantile_band",
     low_quantile: sorted[0],
     high_quantile: sorted[sorted.length - 1],
-    actual_source: "range_holdout",
+    actual_source: "target_range_holdout",
   };
+}
+
+function serializableSourceSeries() {
+  return selectedSeries().map((series) => ({
+    id: String(series.id),
+    name: series.name || "",
+    values: Array.isArray(series.values) ? series.values.slice() : [],
+    ...(series.timestamps && series.timestamps.length === series.values.length
+      ? { timestamps: series.timestamps.slice() }
+      : {}),
+  }));
 }
 
 function withTemperatureActualWindow(usecaseId, body) {
   if (usecaseId !== "temperature_anomaly") return body;
-  const context = body.context || {};
-  if (context.mode !== "range" || context.end_index == null) return body;
+  const forecastWindow = targetForecastWindowForUsecase(usecaseId);
+  if (!forecastWindow) return body;
   const target = selectedTemperatureTargetSeries();
   if (!target || !Array.isArray(target.values)) return body;
-  const start = Number(context.end_index);
-  const horizon = Number(body.horizon);
-  if (!Number.isInteger(start) || !Number.isInteger(horizon) || horizon <= 0) return body;
-  const end = Math.min(target.values.length, start + horizon);
+  const start = forecastWindow.startIndex;
+  const end = Math.min(target.values.length, forecastWindow.endIndex);
   if (end <= start) return body;
   const timestamps = target.timestamps && target.timestamps.length === target.values.length
     ? target.timestamps.slice(start, end)
@@ -4086,6 +4359,13 @@ function withTemperatureActualWindow(usecaseId, body) {
       start_index: start,
       values: target.values.slice(start, end),
       ...(timestamps ? { timestamps } : {}),
+    },
+    source_series: serializableSourceSeries(),
+    sliding_forecast: {
+      enabled: true,
+      context_length: body.series && body.series.length ? body.series[0].values.length : null,
+      target_start_index: start,
+      target_end_index: end,
     },
   };
   const detection = quantileDetectionConfig(body.quantiles);
@@ -4302,9 +4582,8 @@ function defaultTemperatureInputEvent() {
 function defaultTemperatureEventTimestamp() {
   const target = selectedTemperatureTargetSeries();
   if (!target || !Array.isArray(target.timestamps)) return "";
-  const context = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
-  if (!context.ok || context.context.mode !== "range") return "";
-  const index = Number(context.context.endIndex);
+  const forecastWindow = targetForecastWindowForUsecase("temperature_anomaly");
+  const index = forecastWindow ? forecastWindow.startIndex : null;
   if (!Number.isInteger(index) || index < 0 || index >= target.timestamps.length) return "";
   return target.timestamps[index];
 }
@@ -4314,16 +4593,6 @@ function selectedPowerTargetSeries() {
   return selected.find((series) => /daily_kwh|kwh|power|energy/i.test(`${series.name || ""} ${series.id || ""}`))
     || selected[0]
     || null;
-}
-
-function datePartsFromTimestamp(timestamp) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(timestamp || ""));
-  if (!match) return null;
-  return {
-    year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
-  };
 }
 
 function daysInCalendarMonth(year, month) {
@@ -4384,7 +4653,10 @@ async function runSelectedUsecase() {
   updateForecastButton();
   renderUsecaseControls();
   try {
-    const baseBody = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
+    const baseBody = forecastUtils.buildForecastRequest(
+      state.series,
+      forecastOptionsForTarget(readForecastOptions(), usecase.id),
+    );
     const body = withTemperatureActualWindow(
       usecase.id,
       withPowerRangeTariffPeriod(usecase.id, baseBody),
@@ -4589,6 +4861,8 @@ function usecaseDemoConfig(usecaseId) {
       contextMode: "range",
       contextStart: POWER_DEMO_CONTEXT_START,
       contextEnd: POWER_DEMO_CONTEXT_END,
+      targetStart: POWER_DEMO_TARGET_START,
+      targetEnd: POWER_DEMO_TARGET_END,
       modelOptions: {
         tariff: {
           voltage: "low",
@@ -4610,6 +4884,8 @@ function usecaseDemoConfig(usecaseId) {
       contextMode: "range",
       contextStart: TEMPERATURE_DEMO_CONTEXT_START,
       contextEnd: TEMPERATURE_DEMO_CONTEXT_END,
+      targetStart: TEMPERATURE_DEMO_TARGET_START,
+      targetEnd: SYNTHETIC_TEMPERATURE_DEMO.living.length,
       modelOptions: temperatureDemoModelOptions(),
       series: temperatureDemoDefinitions(),
     };
@@ -4649,8 +4925,17 @@ function loadUsecaseDemo() {
   $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
   $("context-end-input").value = demo.contextEnd == null ? "" : String(demo.contextEnd);
   setContextMode(demo.contextMode || "full");
+  if (demo.targetStart != null && demo.targetEnd != null) {
+    setTargetRange(
+      { startIndex: demo.targetStart, endIndex: demo.targetEnd },
+      { applyContext: false, forceHorizon: true, usecaseId: usecase ? usecase.id : "" },
+    );
+  } else {
+    clearTargetRange();
+  }
   clearSeriesForm();
   clampRangeContextToSelectedLength();
+  clampTargetRangeToSelectedLength();
   setStatus("");
   render();
 }
@@ -4670,6 +4955,7 @@ function loadConfiguredDemo() {
     timestamps: definition.timestamps || null,
     enabled: true,
   }));
+  clearTargetRange();
   clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = false;
@@ -4738,7 +5024,6 @@ async function uploadFiles(files) {
 }
 
 function refreshAfterControlChange() {
-  syncHorizonToRangeHoldout();
   updateContextControls();
   updateForecastButton();
   renderInputChart();
@@ -4748,7 +5033,6 @@ function wireContextControls() {
   document.querySelectorAll(".context-mode-input").forEach((input) => {
     input.addEventListener("change", () => {
       applyContextDefaultsForMode();
-      syncHorizonToRangeHoldout();
       refreshAfterControlChange();
     });
   });

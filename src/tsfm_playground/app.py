@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -16,16 +17,20 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .backends import BackendLoadError, ModelManager
 from .config import Settings, settings_from_args
+from .forecast import build_input_echo, series_id
 from .llm import LlmManager, apply_llm_description, response_with_llm_result
 from .schemas import (
+    ForecastContext,
     ForecastRequest,
     ForecastResponse,
+    ForecastSeriesOut,
     HealthResponse,
     InfoResponse,
     ModelsResponse,
     ParseFileResponse,
     SwitchRequest,
     SwitchResponse,
+    TimeSeriesIn,
     UsecaseRequest,
     UsecaseResponse,
     UsecasesResponse,
@@ -96,6 +101,271 @@ def _model_payload(value: object) -> object:
     if hasattr(value, "model_dump"):
         return value.model_dump(mode="json")  # type: ignore[no-any-return, attr-defined]
     return value
+
+
+def _finite_float_list(values: object) -> list[float] | None:
+    if not isinstance(values, list) or not values:
+        return None
+    parsed: list[float] = []
+    for value in values:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number):
+            return None
+        parsed.append(number)
+    return parsed
+
+
+def _temperature_context_options(body: UsecaseRequest) -> dict[str, object]:
+    raw = body.model_options.get("temperature_context")
+    return raw if isinstance(raw, dict) else {}
+
+
+def _temperature_sliding_enabled(body: UsecaseRequest) -> bool:
+    context = _temperature_context_options(body)
+    sliding = context.get("sliding_forecast")
+    return isinstance(sliding, dict) and sliding.get("enabled") is True
+
+
+def _temperature_source_series(body: UsecaseRequest) -> list[TimeSeriesIn]:
+    context = _temperature_context_options(body)
+    raw_series = context.get("source_series")
+    if not isinstance(raw_series, list):
+        return list(body.series)
+    parsed: list[TimeSeriesIn] = []
+    for item in raw_series:
+        if not isinstance(item, dict):
+            continue
+        try:
+            parsed.append(TimeSeriesIn.model_validate(item))
+        except ValueError:
+            continue
+    return parsed or list(body.series)
+
+
+def _temperature_actual_target(context: dict[str, object]) -> dict[str, object] | None:
+    raw = context.get("actual_window")
+    if not isinstance(raw, dict):
+        return None
+    values = _finite_float_list(raw.get("values"))
+    if not values:
+        return None
+    start_index = raw.get("start_index")
+    if not isinstance(start_index, int) or start_index < 0:
+        return None
+    timestamps_raw = raw.get("timestamps")
+    timestamps = (
+        [item for item in timestamps_raw if isinstance(item, str)]
+        if isinstance(timestamps_raw, list)
+        else []
+    )
+    if timestamps and len(timestamps) != len(values):
+        timestamps = []
+    return {
+        "start_index": start_index,
+        "values": values,
+        "timestamps": timestamps,
+    }
+
+
+def _temperature_context_length(body: UsecaseRequest) -> int:
+    context = _temperature_context_options(body)
+    sliding = context.get("sliding_forecast")
+    if isinstance(sliding, dict):
+        raw_length = sliding.get("context_length")
+        if isinstance(raw_length, int) and raw_length > 0:
+            return raw_length
+    if body.series:
+        return max(1, min(len(series.values) for series in body.series))
+    return 1
+
+
+def _model_options_without_temperature_context(body: UsecaseRequest) -> dict[str, object]:
+    model_options = dict(body.model_options)
+    model_options.pop("temperature_context", None)
+    return model_options
+
+
+def _slice_series_for_context(
+    source_series: list[TimeSeriesIn],
+    *,
+    start_index: int,
+    end_index: int,
+) -> list[TimeSeriesIn]:
+    sliced: list[TimeSeriesIn] = []
+    for series in source_series:
+        values = list(series.values)
+        if end_index > len(values) or start_index >= end_index:
+            continue
+        timestamps = (
+            series.timestamps[start_index:end_index]
+            if series.timestamps and len(series.timestamps) == len(values)
+            else None
+        )
+        sliced.append(
+            TimeSeriesIn(
+                id=series.id,
+                name=series.name,
+                values=values[start_index:end_index],
+                timestamps=timestamps,
+            )
+        )
+    return sliced
+
+
+def _forecast_for_usecase(
+    manager: ModelManager,
+    *,
+    model_id: str,
+    usecase_id: str,
+    body: UsecaseRequest,
+) -> ForecastResponse | None:
+    if usecase_id == "temperature_anomaly" and _temperature_sliding_enabled(body):
+        return _temperature_sliding_forecast(manager, model_id=model_id, body=body)
+    forecast_req = forecast_request_for_usecase(body, model_id)
+    return manager.forecast(model_id, forecast_req)
+
+
+def _temperature_sliding_forecast(
+    manager: ModelManager,
+    *,
+    model_id: str,
+    body: UsecaseRequest,
+) -> ForecastResponse:
+    context = _temperature_context_options(body)
+    actual = _temperature_actual_target(context)
+    if actual is None:
+        raise ValueError(
+            "temperature sliding forecast requires "
+            "temperature_context.actual_window with numeric values and start_index."
+        )
+    source_series = _temperature_source_series(body)
+    if not source_series:
+        raise ValueError("temperature sliding forecast requires source series.")
+
+    target_start = int(actual["start_index"])
+    values = actual["values"]
+    if not isinstance(values, list) or not values:
+        raise ValueError("temperature sliding actual_window values must be a non-empty list.")
+    if len(values) != body.horizon:
+        raise ValueError(
+            "temperature sliding actual_window values length must match horizon."
+        )
+    sliding = context.get("sliding_forecast")
+    if not isinstance(sliding, dict):
+        raise ValueError("temperature sliding forecast requires sliding_forecast options.")
+    target_end = target_start + len(values)
+    declared_start = sliding.get("target_start_index")
+    declared_end = sliding.get("target_end_index")
+    if (
+        not isinstance(declared_start, int)
+        or not isinstance(declared_end, int)
+        or declared_start != target_start
+        or declared_end != target_end
+    ):
+        raise ValueError(
+            "temperature sliding target span must match actual_window start_index and length."
+        )
+    source_lengths = [len(series.values) for series in source_series]
+    if not source_lengths or min(source_lengths) <= 0:
+        raise ValueError("temperature sliding source series must contain values.")
+    if target_start <= 0 or target_end > min(source_lengths):
+        raise ValueError("temperature sliding target range is outside the source series.")
+    target_indexes = list(range(target_start, target_start + len(values)))
+    context_length = _temperature_context_length(body)
+    original_lengths = {
+        series_id(series, index): len(series.values)
+        for index, series in enumerate(source_series)
+    }
+
+    forecasts_by_id: dict[str, ForecastSeriesOut] = {}
+    context_windows: list[dict[str, int]] = []
+    forecast_time_s = 0.0
+    first_request: ForecastRequest | None = None
+    backend_name = ""
+    for target_index in target_indexes:
+        context_end = target_index
+        context_start = max(0, context_end - context_length)
+        request_series = _slice_series_for_context(
+            source_series,
+            start_index=context_start,
+            end_index=context_end,
+        )
+        if not request_series:
+            raise ValueError("temperature sliding context window could not be built.")
+        forecast_req = ForecastRequest(
+            series=request_series,
+            horizon=1,
+            quantiles=list(body.quantiles),
+            target=body.target,
+            covariates=[],
+            model_options=_model_options_without_temperature_context(body),
+            model_id=model_id,
+            context=ForecastContext(
+                mode="range",
+                start_index=context_start,
+                end_index=context_end,
+                original_lengths=original_lengths,
+            ),
+        )
+        if first_request is None:
+            first_request = forecast_req
+        point_response = manager.forecast(model_id, forecast_req)
+        backend_name = point_response.backend or backend_name
+        forecast_time_s += point_response.forecast_time_s
+        context_windows.append(
+            {
+                "target_index": target_index,
+                "context_start_index": context_start,
+                "context_end_index": context_end,
+            }
+        )
+        for item in point_response.forecasts:
+            out = forecasts_by_id.get(item.id)
+            if out is None:
+                out = ForecastSeriesOut(
+                    id=item.id,
+                    name=item.name,
+                    point=[],
+                    quantiles={key: [] for key in item.quantiles},
+                    timestamps=[],
+                )
+                forecasts_by_id[item.id] = out
+            out.point.append(float(item.point[0]) if item.point else 0.0)
+            for key, series_values in item.quantiles.items():
+                out.quantiles.setdefault(key, []).append(
+                    float(series_values[0]) if series_values else 0.0
+                )
+
+    if first_request is None or not forecasts_by_id:
+        raise ValueError("temperature sliding forecast produced no forecast windows.")
+
+    timestamps = actual.get("timestamps")
+    if isinstance(timestamps, list) and timestamps:
+        for item in forecasts_by_id.values():
+            item.timestamps = list(timestamps)
+    else:
+        for item in forecasts_by_id.values():
+            item.timestamps = None
+
+    return ForecastResponse(
+        forecasts=list(forecasts_by_id.values()),
+        input_echo=build_input_echo(forecast_request_for_usecase(body, model_id)),
+        backend=f"{backend_name or 'forecast'}-sliding",
+        model_id=model_id,
+        prep_time_s=0.0,
+        forecast_time_s=forecast_time_s,
+        context=body.context,
+        raw={
+            "mode": "temperature_sliding_forecast",
+            "target_start_index": target_start,
+            "target_end_index": target_start + len(values),
+            "context_length": context_length,
+            "context_windows": context_windows,
+        },
+    )
 
 
 def _forecast_defaults(settings: Settings) -> dict[str, object]:
@@ -226,11 +496,13 @@ def create_app(
         try:
             forecast_result = None
             if usecase_requires_forecast(usecase_id):
-                forecast_req = forecast_request_for_usecase(body, model_id)
                 forecast_result = await anyio.to_thread.run_sync(
-                    _manager(request).forecast,
-                    model_id,
-                    forecast_req,
+                    lambda: _forecast_for_usecase(
+                        _manager(request),
+                        model_id=model_id,
+                        usecase_id=usecase_id,
+                        body=body,
+                    )
                 )
             result = run_usecase(usecase_id, body, forecast=forecast_result)
             if usecase_uses_llm_description(usecase_id):
@@ -268,8 +540,12 @@ def create_app(
                 forecast_result: ForecastResponse | None = None
                 if usecase_requires_forecast(usecase_id):
                     yield _json_stream_event("stage", message="Running forecast")
-                    forecast_req = forecast_request_for_usecase(body, model_id)
-                    forecast_result = _manager(request).forecast(model_id, forecast_req)
+                    forecast_result = _forecast_for_usecase(
+                        _manager(request),
+                        model_id=model_id,
+                        usecase_id=usecase_id,
+                        body=body,
+                    )
                     yield _json_stream_event("forecast", forecast=_model_payload(forecast_result))
 
                 yield _json_stream_event("stage", message="Calculating usecase")

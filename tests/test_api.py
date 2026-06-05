@@ -40,6 +40,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="draw-apply-btn"' in resp.text
     assert 'id="series-list-hint"' in resp.text
     assert 'id="input-context-chip"' in resp.text
+    assert 'id="input-target-chip"' in resp.text
     assert 'id="validation-msg"' in resp.text
     assert 'id="context-mode-range"' in resp.text
     assert 'id="context-start-input"' in resp.text
@@ -57,9 +58,9 @@ def test_index_serves_forecast_workbench(client):
     assert resp.text.index('id="temperature-events-control"') < resp.text.index("<h2>Forecast</h2>")
     assert "TSFM Usecase Demo" in resp.text
     assert 'id="runtime-label"' in resp.text
-    assert "app.css?v=20260605-usecase-wrap" in resp.text
-    assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
-    assert "app.js?v=20260605-power-range-default" in resp.text
+    assert "app.css?v=20260605-target-range" in resp.text
+    assert "forecast_utils.js?v=20260605-target-range" in resp.text
+    assert "app.js?v=20260605-target-range" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -113,8 +114,12 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "POWER_DEMO_CONTEXT_START = 91" in resp.text
     assert "POWER_DEMO_CONTEXT_END = 191" in resp.text
     assert "POWER_DEMO_HORIZON = 21" in resp.text
+    assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
+    assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text
     assert "contextStart: POWER_DEMO_CONTEXT_START" in resp.text
     assert "contextEnd: POWER_DEMO_CONTEXT_END" in resp.text
+    assert "targetStart: POWER_DEMO_TARGET_START" in resp.text
+    assert "targetEnd: POWER_DEMO_TARGET_END" in resp.text
     assert "year: 2025" in resp.text
     assert "month: 7" in resp.text
     assert "current_day: 10" in resp.text
@@ -146,7 +151,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text
+    assert "TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END" in resp.text
     assert "contextEnd: TEMPERATURE_DEMO_CONTEXT_END" in resp.text
+    assert "targetStart: TEMPERATURE_DEMO_TARGET_START" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
     assert "normalTemperatureBaseline" in resp.text
     assert "temperature_bed1" not in resp.text
@@ -832,6 +839,121 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert facts["representative_anomaly"]["direction"] == "drop"
     assert facts["cause_candidates"][0]["candidate"] == "거실 창문 열림 관련 공간 상태 변화"
     assert "확정 원인" in json.dumps(prompt["user"]["output_contract"], ensure_ascii=False)
+
+
+def _temperature_sliding_payload():
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+    ]
+    source_values = [21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.8, 21.5]
+    return {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": source_values[:5],
+                "timestamps": full_timestamps[:5],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": len(source_values)},
+        },
+        "model_options": {
+            "temperature_context": {
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": source_values[5:7],
+                    "timestamps": full_timestamps[5:7],
+                },
+                "source_series": [
+                    {
+                        "id": "living",
+                        "name": "temperature_living",
+                        "values": source_values,
+                        "timestamps": full_timestamps,
+                    }
+                ],
+                "sliding_forecast": {
+                    "enabled": True,
+                    "context_length": 5,
+                    "target_start_index": 5,
+                    "target_end_index": 7,
+                },
+            }
+        },
+    }
+
+
+def test_temperature_usecase_sliding_forecast_moves_context_window(client):
+    payload = _temperature_sliding_payload()
+    full_timestamps = payload["model_options"]["temperature_context"]["source_series"][0][
+        "timestamps"
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["forecast"]["backend"] == "fake-sliding"
+    assert body["forecast"]["raw"]["mode"] == "temperature_sliding_forecast"
+    assert body["forecast"]["raw"]["context_windows"] == [
+        {"target_index": 5, "context_start_index": 0, "context_end_index": 5},
+        {"target_index": 6, "context_start_index": 1, "context_end_index": 6},
+    ]
+    assert body["forecast"]["forecasts"][0]["timestamps"] == full_timestamps[5:7]
+    assert len(body["forecast"]["forecasts"][0]["point"]) == 2
+
+
+def test_temperature_sliding_rejects_horizon_mismatch(client):
+    payload = _temperature_sliding_payload()
+    payload["horizon"] = 1
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 422
+    assert "length must match horizon" in resp.json()["detail"]
+
+
+def test_temperature_sliding_rejects_missing_actual_window(client):
+    payload = _temperature_sliding_payload()
+    del payload["model_options"]["temperature_context"]["actual_window"]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 422
+    assert "actual_window" in resp.json()["detail"]
+
+
+def test_temperature_sliding_rejects_out_of_range_target(client):
+    payload = _temperature_sliding_payload()
+    temperature_context = payload["model_options"]["temperature_context"]
+    temperature_context["actual_window"]["start_index"] = 7
+    temperature_context["actual_window"]["values"] = [19.7, 19.8]
+    temperature_context["actual_window"]["timestamps"] = [
+        "2026-04-12T10:50:00",
+        "2026-04-12T11:00:00",
+    ]
+    temperature_context["sliding_forecast"]["target_start_index"] = 7
+    temperature_context["sliding_forecast"]["target_end_index"] = 9
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 422
+    assert "outside the source series" in resp.json()["detail"]
 
 
 def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
