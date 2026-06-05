@@ -28,6 +28,7 @@ const state = {
   defaultsApplied: false,
   horizonTouched: false,
   quantilesTouched: false,
+  powerChartMode: "daily",
   editingSeriesId: null,
   isEditorOpen: false,
   editorMode: "text",
@@ -2336,11 +2337,35 @@ function shortTimestampLabel(value) {
   return text || "";
 }
 
-function temperatureBandLabel(assessment) {
+function quantileNumber(value) {
+  const cleaned = String(value || "").trim().replace(/^q/i, "").replace(/^quantile_/i, "");
+  const number = Number(cleaned);
+  return Number.isFinite(number) && number > 0 && number < 1 ? number : null;
+}
+
+function formatQuantileLabel(value) {
+  const text = String(value || "?").trim();
+  return /^q/i.test(text) ? text : `q${text}`;
+}
+
+function formatIntervalPercent(value) {
+  const rounded = Math.round(value);
+  if (Math.abs(value - rounded) < 0.05) return String(rounded);
+  return value.toFixed(1).replace(/\.0$/, "");
+}
+
+function temperatureBandLabel(assessment, { includeQuantiles = false } = {}) {
   const band = assessment && assessment.band ? assessment.band : {};
   const low = band.low_key || "?";
   const high = band.high_key || "?";
-  return `q${low}~q${high}`;
+  const quantileLabel = `${formatQuantileLabel(low)}~${formatQuantileLabel(high)}`;
+  const lowNumber = quantileNumber(low);
+  const highNumber = quantileNumber(high);
+  if (lowNumber == null || highNumber == null || highNumber <= lowNumber) {
+    return `${quantileLabel} 예측구간`;
+  }
+  const label = `${formatIntervalPercent((highNumber - lowNumber) * 100)}% 예측구간`;
+  return includeQuantiles ? `${label}(${quantileLabel})` : label;
 }
 
 function temperatureChartPoint(point, chart, box) {
@@ -2402,6 +2427,7 @@ function temperatureAnomalySegments(assessment, indexToOffset) {
         observedMax: numericValue(segment.observed_max),
         maxBreachScore: numericValue(segment.max_breach_score),
         timeRange: segment.time_range || "",
+        durationText: segment.duration_text || "",
       };
     })
     .filter(Boolean);
@@ -2509,7 +2535,7 @@ function appendTemperatureSegmentRects(svg, chart, box) {
     const title = svgNode("title");
     title.textContent = compactParts([
       segment.timeRange || `step ${segment.startIndex}~${segment.endIndex}`,
-      `${segment.count}개 시점`,
+      segment.durationText || `${segment.count}개 시점`,
       statusLabel(segment.severity),
       segment.severityReason || "",
     ]);
@@ -2538,6 +2564,131 @@ function appendTemperatureAnomalyLine(svg, chart, box) {
       class: `temperature-anomaly-line ${statusClass(segment.severity)}`.trim(),
       d: temperatureChartPath(points, chart, box),
     }));
+  });
+}
+
+function parseChartTimestampMs(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(value || ""));
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match.map(Number);
+  return Date.UTC(year, month - 1, day, hour, minute);
+}
+
+function temperatureAxisIntervalMinutes(spanMinutes) {
+  if (spanMinutes <= 150) return 30;
+  if (spanMinutes <= 390) return 60;
+  if (spanMinutes <= 780) return 120;
+  if (spanMinutes <= 1440) return 180;
+  if (spanMinutes <= 2880) return 360;
+  return 720;
+}
+
+function nearestTemperaturePointByTime(points, targetMs) {
+  return points.reduce((best, point) => {
+    const pointMs = parseChartTimestampMs(point.timestamp);
+    if (pointMs == null) return best;
+    const distance = Math.abs(pointMs - targetMs);
+    if (!best || distance < best.distance) return { point, distance };
+    return best;
+  }, null)?.point || null;
+}
+
+function temperatureOffsetAxisTicks(chart, targetCount = 5) {
+  const maxOffset = Math.max(1, chart.points.length - 1);
+  const intervals = Math.max(1, Math.min(targetCount - 1, chart.points.length - 1));
+  const usedOffsets = new Set();
+  return Array.from({ length: intervals + 1 }, (_, index) => {
+    const targetOffset = Math.round((maxOffset * index) / intervals);
+    return chart.points.reduce((best, point) => {
+      const distance = Math.abs(point.offset - targetOffset);
+      if (!best || distance < best.distance) return { point, distance };
+      return best;
+    }, null)?.point || null;
+  }).filter((point) => {
+    if (!point || usedOffsets.has(point.offset)) return false;
+    usedOffsets.add(point.offset);
+    return true;
+  });
+}
+
+function temperatureAxisTicks(chart) {
+  const first = chart.points[0];
+  const last = chart.points[chart.points.length - 1];
+  const firstMs = parseChartTimestampMs(first.timestamp);
+  const lastMs = parseChartTimestampMs(last.timestamp);
+  if (firstMs == null || lastMs == null || lastMs <= firstMs) {
+    return temperatureOffsetAxisTicks(chart);
+  }
+  const spanMinutes = (lastMs - firstMs) / 60000;
+  let intervalMinutes = temperatureAxisIntervalMinutes(spanMinutes);
+  let ticks = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const targetTimes = [firstMs];
+    for (
+      let targetMs = firstMs + (intervalMinutes * 60000);
+      targetMs < lastMs;
+      targetMs += intervalMinutes * 60000
+    ) {
+      targetTimes.push(targetMs);
+    }
+    targetTimes.push(lastMs);
+    ticks = targetTimes
+      .map((targetMs) => nearestTemperaturePointByTime(chart.points, targetMs))
+      .filter(Boolean);
+    const uniqueCount = new Set(ticks.map((point) => point.offset)).size;
+    if (uniqueCount <= 6) break;
+    intervalMinutes *= 2;
+  }
+  const usedOffsets = new Set();
+  const uniqueTicks = ticks.filter((point) => {
+    if (usedOffsets.has(point.offset)) return false;
+    usedOffsets.add(point.offset);
+    return true;
+  });
+  return uniqueTicks.length >= 2 ? uniqueTicks : temperatureOffsetAxisTicks(chart);
+}
+
+function appendTemperatureAxisTicks(svg, chart, box) {
+  const ticks = temperatureAxisTicks(chart);
+  const maxOffset = Math.max(1, chart.points.length - 1);
+  const positionedTicks = ticks.map((point) => {
+    const ratio = chart.points.length <= 1 ? 0.5 : point.offset / maxOffset;
+    return {
+      point,
+      x: box.left + (Math.max(0, Math.min(1, ratio)) * box.width),
+    };
+  });
+  const lastPosition = positionedTicks[positionedTicks.length - 1]?.x;
+  const labelGap = 48;
+  const visibleTicks = [];
+  positionedTicks.forEach((tick, index) => {
+    if (index === 0 || index === positionedTicks.length - 1) {
+      visibleTicks.push(tick);
+      return;
+    }
+    const previous = visibleTicks.at(-1);
+    const previousGap = previous ? tick.x - previous.x : labelGap;
+    const nextGap = lastPosition == null ? labelGap : lastPosition - tick.x;
+    if (previousGap >= labelGap && nextGap >= labelGap) visibleTicks.push(tick);
+  });
+  visibleTicks.forEach(({ point, x }, index) => {
+    if (index > 0 && index < visibleTicks.length - 1) {
+      svg.appendChild(svgNode("line", {
+        class: "temperature-anomaly-grid temperature-anomaly-grid-x",
+        x1: x.toFixed(1),
+        x2: x.toFixed(1),
+        y1: box.top,
+        y2: box.top + box.height,
+      }));
+    }
+    const label = svgNode("text", {
+      class: "temperature-anomaly-axis-label temperature-anomaly-axis-label-x",
+      x: x.toFixed(1),
+      y: 166,
+      "text-anchor": index === 0 ? "start" : index === visibleTicks.length - 1 ? "end" : "middle",
+    });
+    label.textContent = shortTimestampLabel(point.timestamp) || `step ${point.index}`;
+    svg.appendChild(label);
   });
 }
 
@@ -2576,6 +2727,7 @@ function renderTemperatureAnomalyGraph(assessment) {
     y1: box.top + box.height,
     y2: box.top + box.height,
   }));
+  appendTemperatureAxisTicks(svg, chart, box);
   appendTemperatureSegmentRects(svg, chart, box);
   svg.appendChild(svgNode("path", {
     class: "temperature-anomaly-band",
@@ -2610,28 +2762,13 @@ function renderTemperatureAnomalyGraph(assessment) {
     y: box.top + box.height + 4,
   });
   yBottom.textContent = formatTemperatureValue(chart.min, 1);
-  const firstPoint = chart.points[0];
-  const lastPoint = chart.points[chart.points.length - 1];
-  const xStart = svgNode("text", {
-    class: "temperature-anomaly-axis-label",
-    x: box.left,
-    y: 166,
-  });
-  xStart.textContent = shortTimestampLabel(firstPoint.timestamp) || `step ${firstPoint.index}`;
-  const xEnd = svgNode("text", {
-    class: "temperature-anomaly-axis-label",
-    x: box.left + box.width,
-    y: 166,
-    "text-anchor": "end",
-  });
-  xEnd.textContent = shortTimestampLabel(lastPoint.timestamp) || `step ${lastPoint.index}`;
-  svg.append(yTop, yBottom, xStart, xEnd);
+  svg.append(yTop, yBottom);
   root.appendChild(svg);
 
   const legend = document.createElement("div");
   legend.className = "temperature-anomaly-legend";
   [
-    ["band", `${temperatureBandLabel(assessment)} band`],
+    ["band", temperatureBandLabel(assessment)],
     ["actual", "실측 온도"],
     ["median", "예측 중앙값"],
     ["range", "이상 구간"],
@@ -2653,12 +2790,28 @@ function temperatureAnomalySummary(assessment) {
   const segmentCount = Number(assessment.anomaly_segment_count) || 0;
   const pointCount = Number(assessment.anomaly_point_count) || 0;
   const coverage = assessment.coverage || {};
+  const durations = Array.isArray(assessment.segment_summaries)
+    ? assessment.segment_summaries
+      .map((segment) => String(segment.duration_text || "").trim())
+      .filter(Boolean)
+    : [];
   return compactParts([
-    `${segmentCount}개 구간`,
-    pointCount ? `${pointCount}개 시점` : "",
+    temperatureSegmentCountSummary(segmentCount, durations, pointCount),
     `${temperatureBandLabel(assessment)} 밖`,
     coverage.matched_points ? `${coverage.matched_points} point 비교` : "",
   ]);
+}
+
+function temperatureSegmentCountSummary(segmentCount, durations = [], pointCount = 0) {
+  if (!segmentCount) return "정상 온도";
+  if (durations.length === segmentCount && durations.length) {
+    if (segmentCount === 1) return `1개 구간 (${durations[0]})`;
+    const durationSummary = durations
+      .map((duration, index) => `${index + 1}구간 ${duration}`)
+      .join(", ");
+    return `${segmentCount}개 구간 (${durationSummary})`;
+  }
+  return pointCount ? `${segmentCount}개 구간 (${pointCount}개 시점)` : `${segmentCount}개 구간`;
 }
 
 function temperatureSegmentDirectionLabel(direction) {
@@ -2709,7 +2862,7 @@ function renderTemperatureSegmentList(assessment) {
     const detailRange = segment.time_range || segment.index_range;
     detail.textContent = compactParts([
       detailRange ? `탐지 ${detailRange}` : "",
-      segment.point_count ? `${segment.point_count}개 시점` : "",
+      segment.duration_text || (segment.point_count ? `${segment.point_count}개 시점` : ""),
       temperatureSegmentDirectionLabel(segment.direction),
       temperatureSegmentObservedRange(segment)
         ? `관측 ${temperatureSegmentObservedRange(segment)}`
@@ -2784,6 +2937,7 @@ function appendPowerMonthlyRow(root, {
   detail = "",
   status = "",
   statusReason = "",
+  extraNode = null,
 }) {
   const row = document.createElement("div");
   row.className = "power-month-row";
@@ -2807,7 +2961,178 @@ function appendPowerMonthlyRow(root, {
     detailNode.textContent = detail;
     row.appendChild(detailNode);
   }
+  if (extraNode) row.appendChild(extraNode);
   root.appendChild(row);
+}
+
+function powerTierTitle(tier) {
+  const parts = [tier.tier, tierRangeText(tier)];
+  const basic = tier.basic_krw == null ? "" : formatTooltipNumber(tier.basic_krw, 0);
+  const rate = tier.rate_krw_per_kwh == null ? "" : formatTooltipNumber(tier.rate_krw_per_kwh, 1);
+  if (basic) parts.push(`기본 ${basic}원`);
+  if (rate) parts.push(`${rate}원/kWh`);
+  return parts.filter(Boolean).join(" · ");
+}
+
+function powerTierVisualData(summary) {
+  const tariff = summary.tariff || {};
+  const tiers = Array.isArray(tariff.tier_schedule) ? tariff.tier_schedule : [];
+  const projectedKwh = Number(summary.forecast && summary.forecast.projected_month_kwh);
+  if (!tiers.length || !Number.isFinite(projectedKwh)) return null;
+
+  const observedKwh = Number(summary.observed && summary.observed.kwh);
+  const activeTier = tariff.active_tier || "";
+  const superuserTier = tiers.find((tier) => tier.tier === "슈퍼유저");
+  const includeSuperuser = Boolean(
+    superuserTier
+      && (
+        activeTier === superuserTier.tier
+        || projectedKwh >= superuserTier.from_kwh
+        || (Number.isFinite(observedKwh) && observedKwh >= superuserTier.from_kwh)
+      ),
+  );
+  const displayTiers = tiers.filter((tier) => includeSuperuser || tier.tier !== "슈퍼유저");
+  if (!displayTiers.length) return null;
+
+  const finiteSpans = [];
+  let scaleMax = Math.max(projectedKwh, Number.isFinite(observedKwh) ? observedKwh : 0, 1);
+  displayTiers.forEach((tier, index) => {
+    const nextTier = displayTiers[index + 1];
+    const fromKwh = Number(tier.from_kwh);
+    const toKwh = tier.to_kwh == null && nextTier ? Number(nextTier.from_kwh) : Number(tier.to_kwh);
+    if (Number.isFinite(fromKwh)) scaleMax = Math.max(scaleMax, fromKwh);
+    if (Number.isFinite(toKwh) && toKwh > fromKwh) {
+      finiteSpans.push(toKwh - fromKwh);
+      scaleMax = Math.max(scaleMax, toKwh);
+    }
+  });
+
+  const fallbackOpenSpan = Math.max(100, finiteSpans[finiteSpans.length - 1] || 100);
+  displayTiers.forEach((tier, index) => {
+    const nextTier = displayTiers[index + 1];
+    const fromKwh = Number(tier.from_kwh);
+    const explicitEnd = tier.to_kwh == null ? null : Number(tier.to_kwh);
+    if (explicitEnd == null && !nextTier && Number.isFinite(fromKwh)) {
+      scaleMax = Math.max(scaleMax, fromKwh + fallbackOpenSpan);
+    }
+  });
+  scaleMax = Math.max(scaleMax, projectedKwh * 1.06, Number.isFinite(observedKwh) ? observedKwh * 1.06 : 0, 1);
+
+  const segments = displayTiers.map((tier, index) => {
+    const nextTier = displayTiers[index + 1];
+    const fromKwh = Number(tier.from_kwh);
+    if (!Number.isFinite(fromKwh) || fromKwh >= scaleMax) return null;
+    let toKwh = tier.to_kwh == null ? null : Number(tier.to_kwh);
+    if (toKwh == null && nextTier) toKwh = Number(nextTier.from_kwh);
+    if (!Number.isFinite(toKwh) || toKwh <= fromKwh || index === displayTiers.length - 1) {
+      toKwh = scaleMax;
+    }
+    toKwh = Math.min(toKwh, scaleMax);
+    if (toKwh <= fromKwh) return null;
+    return {
+      tier,
+      from_kwh: fromKwh,
+      to_kwh: toKwh,
+      width_percent: ((toKwh - fromKwh) / scaleMax) * 100,
+      active: tier.tier === activeTier,
+    };
+  }).filter(Boolean);
+  if (!segments.length) return null;
+
+  const percent = (value) => Math.max(0, Math.min(100, (value / scaleMax) * 100));
+  return {
+    segments,
+    scale_max_kwh: scaleMax,
+    observed_kwh: Number.isFinite(observedKwh) ? observedKwh : null,
+    observed_percent: Number.isFinite(observedKwh) ? percent(observedKwh) : null,
+    projected_kwh: projectedKwh,
+    projected_percent: percent(projectedKwh),
+    active_tier: activeTier,
+  };
+}
+
+function renderPowerTierMarker(track, type, percent, label, value, status = "") {
+  if (percent == null) return;
+  const marker = document.createElement("span");
+  marker.className = [
+    "power-tier-marker",
+    `power-tier-marker-${type}`,
+    status ? `usecase-status-${status}` : "",
+  ].filter(Boolean).join(" ");
+  marker.style.left = `${percent.toFixed(2)}%`;
+  marker.title = `${label}: ${formatKwh(value)}`;
+  track.appendChild(marker);
+}
+
+function renderPowerTierPositionBar(summary, response) {
+  const visual = powerTierVisualData(summary);
+  if (!visual) return null;
+  const root = document.createElement("div");
+  root.className = "power-tier-position";
+  root.setAttribute(
+    "aria-label",
+    compactParts([
+      `누진 위치`,
+      visual.active_tier ? `적용 ${visual.active_tier}` : "",
+      visual.observed_kwh != null ? `현재 ${formatKwh(visual.observed_kwh)}` : "",
+      `월말 예측 ${formatKwh(visual.projected_kwh)}`,
+    ]),
+  );
+
+  const track = document.createElement("div");
+  track.className = "power-tier-track";
+  const segments = document.createElement("div");
+  segments.className = "power-tier-segments";
+  visual.segments.forEach((segment, index) => {
+    const node = document.createElement("div");
+    node.className = [
+      "power-tier-segment",
+      `power-tier-segment-${Math.min(index + 1, 4)}`,
+      segment.active ? "active" : "",
+    ].filter(Boolean).join(" ");
+    node.style.width = `${segment.width_percent.toFixed(2)}%`;
+    node.title = powerTierTitle(segment.tier);
+    const label = document.createElement("span");
+    label.textContent = segment.tier.tier;
+    node.appendChild(label);
+    segments.appendChild(node);
+  });
+  track.appendChild(segments);
+  renderPowerTierMarker(track, "observed", visual.observed_percent, "현재 누적", visual.observed_kwh);
+  renderPowerTierMarker(
+    track,
+    "projected",
+    visual.projected_percent,
+    "월말 예측",
+    visual.projected_kwh,
+    response.status || "",
+  );
+  root.appendChild(track);
+
+  const scale = document.createElement("div");
+  scale.className = "power-tier-scale";
+  const start = document.createElement("span");
+  start.textContent = "0";
+  const end = document.createElement("span");
+  end.textContent = formatKwh(visual.scale_max_kwh, 0);
+  scale.append(start, end);
+  root.appendChild(scale);
+
+  const legend = document.createElement("div");
+  legend.className = "power-tier-legend";
+  if (visual.observed_kwh != null) {
+    const observed = document.createElement("span");
+    observed.className = "power-tier-legend-item power-tier-legend-observed";
+    observed.textContent = `현재 ${formatKwh(visual.observed_kwh)}`;
+    legend.appendChild(observed);
+  }
+  const projected = document.createElement("span");
+  const projectedStatus = response && response.status ? response.status : "info";
+  projected.className = `power-tier-legend-item power-tier-legend-projected usecase-status-${projectedStatus}`;
+  projected.textContent = `월말 예측 ${formatKwh(visual.projected_kwh)}`;
+  legend.appendChild(projected);
+  root.appendChild(legend);
+  return root;
 }
 
 function svgNode(name, attrs = {}) {
@@ -2895,8 +3220,9 @@ function appendPowerChartSeries(svg, chart, box, series) {
   });
 }
 
-function renderPowerCumulativeGraph(summary) {
-  const chart = summary.chart;
+function renderPowerCumulativeGraph(summary, mode = state.powerChartMode) {
+  const chartMode = mode === "cumulative" ? "cumulative" : "daily";
+  const chart = summary.charts?.[chartMode] || summary.chart;
   if (!chart || !Array.isArray(chart.series) || !chart.series.length) return null;
   const root = document.createElement("div");
   root.className = "power-cumulative-graph";
@@ -2904,7 +3230,9 @@ function renderPowerCumulativeGraph(summary) {
   const svg = svgNode("svg", {
     viewBox: "0 0 360 178",
     role: "img",
-    "aria-label": "월 누적 전력 사용량 그래프",
+    "aria-label": chartMode === "cumulative"
+      ? "월 누적 전력 사용량 그래프"
+      : "월 일별 전력 사용량 그래프",
   });
   const box = { left: 36, top: 14, width: 314, height: 126 };
   const maxKwh = Math.max(1, Number(chart.max_kwh) || 1);
@@ -3001,6 +3329,37 @@ function renderPowerCumulativeGraph(summary) {
   return root;
 }
 
+function renderPowerChartModeControl() {
+  const control = document.createElement("div");
+  control.className = "power-chart-mode-segmented";
+  control.setAttribute("role", "radiogroup");
+  control.setAttribute("aria-label", "전력 그래프 표시 방식");
+  [
+    ["daily", "일별"],
+    ["cumulative", "누적"],
+  ].forEach(([value, label]) => {
+    const id = `power-chart-mode-${value}`;
+    const input = document.createElement("input");
+    input.className = "power-chart-mode-input";
+    input.id = id;
+    input.type = "radio";
+    input.name = "power-chart-mode";
+    input.value = value;
+    input.checked = state.powerChartMode === value;
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      state.powerChartMode = value;
+      renderUsecaseResult();
+    });
+    const chip = document.createElement("label");
+    chip.className = "power-chart-mode-chip";
+    chip.htmlFor = id;
+    chip.textContent = label;
+    control.append(input, chip);
+  });
+  return control;
+}
+
 function renderPowerMonthlyPanel(response) {
   const summary = forecastUtils.buildPowerMonthlySummary(response, state.series);
   if (!summary) return null;
@@ -3012,7 +3371,11 @@ function renderPowerMonthlyPanel(response) {
   const title = document.createElement("span");
   title.className = "power-month-title";
   title.textContent = "월 누적 계산";
-  head.append(title, renderStatusBadge("event-severity", response.status, responseStatusReason(response)));
+  head.append(
+    title,
+    renderPowerChartModeControl(),
+    renderStatusBadge("event-severity", response.status, responseStatusReason(response)),
+  );
   panel.appendChild(head);
 
   const meta = document.createElement("div");
@@ -3044,6 +3407,7 @@ function renderPowerMonthlyPanel(response) {
     ]),
     status: response.status,
     statusReason: responseStatusReason(response),
+    extraNode: renderPowerTierPositionBar(summary, response),
   });
   if (summary.ground_truth) {
     appendPowerMonthlyRow(rows, {
@@ -3182,18 +3546,19 @@ function displayUsecaseScore(response) {
     ]);
   }
   if (response.usecase_id === "temperature_anomaly") {
+    const assessment = response.raw?.forecast_anomaly || response.raw || {};
     const segmentCount = Number(
-      response.raw?.forecast_anomaly?.anomaly_segment_count
-      ?? response.raw?.anomaly_segment_count,
+      assessment.anomaly_segment_count,
     ) || 0;
     const pointCount = Number(
-      response.raw?.forecast_anomaly?.anomaly_point_count
-      ?? response.raw?.anomaly_point_count,
+      assessment.anomaly_point_count,
     ) || 0;
-    return compactParts([
-      segmentCount ? `${segmentCount}개 구간` : "정상 온도",
-      pointCount ? `${pointCount}개 시점` : "",
-    ]);
+    const durations = Array.isArray(assessment.segment_summaries)
+      ? assessment.segment_summaries
+        .map((segment) => String(segment.duration_text || "").trim())
+        .filter(Boolean)
+      : [];
+    return temperatureSegmentCountSummary(segmentCount, durations, pointCount);
   }
   const confidenceValue = numericValue(response.confidence);
   return confidenceValue == null

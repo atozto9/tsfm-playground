@@ -268,7 +268,8 @@ textarea {
 .theme-segmented,
 .context-segmented,
 .editor-mode-segmented,
-.draw-scope-segmented {
+.draw-scope-segmented,
+.power-chart-mode-segmented {
   position: relative;
   display: inline-grid;
   gap: 3px;
@@ -295,10 +296,15 @@ textarea {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.power-chart-mode-segmented {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .theme-input,
 .context-mode-input,
 .editor-mode-input,
-.draw-scope-input {
+.draw-scope-input,
+.power-chart-mode-input {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -308,7 +314,8 @@ textarea {
 .theme-chip,
 .context-chip,
 .editor-mode-chip,
-.draw-scope-chip {
+.draw-scope-chip,
+.power-chart-mode-chip {
   min-width: 64px;
   padding: 5px 8px;
   border-radius: 6px;
@@ -322,7 +329,8 @@ textarea {
 .theme-input:checked + .theme-chip,
 .context-mode-input:checked + .context-chip,
 .editor-mode-input:checked + .editor-mode-chip,
-.draw-scope-input:checked + .draw-scope-chip {
+.draw-scope-input:checked + .draw-scope-chip,
+.power-chart-mode-input:checked + .power-chart-mode-chip {
   color: #ffffff;
   background: var(--accent-strong);
 }
@@ -654,6 +662,14 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.power-month-head {
+  flex-wrap: wrap;
+}
+
+.power-month-head .power-chart-mode-segmented {
+  margin-left: auto;
 }
 
 .metric-label,
@@ -995,6 +1011,149 @@ textarea {
   border-bottom: 0;
 }
 
+.power-tier-position {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 6px;
+}
+
+.power-tier-track {
+  position: relative;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-alt);
+}
+
+.power-tier-segments {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.power-tier-segment {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  overflow: hidden;
+  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.power-tier-segment:last-child {
+  border-right: 0;
+}
+
+.power-tier-segment span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.power-tier-segment-1 {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 18%, var(--panel-bg));
+}
+
+.power-tier-segment-2 {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 20%, var(--panel-bg));
+}
+
+.power-tier-segment-3,
+.power-tier-segment-4 {
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 18%, var(--panel-bg));
+}
+
+.power-tier-segment.active {
+  background: color-mix(in srgb, currentColor 26%, var(--panel-bg));
+  box-shadow: inset 0 0 0 1px currentColor, inset 0 -3px 0 currentColor;
+}
+
+.power-tier-marker {
+  position: absolute;
+  z-index: 2;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  border-radius: 999px;
+  transform: translateX(-1px);
+}
+
+.power-tier-marker::after {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--panel-bg);
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+  transform: translateX(-50%);
+}
+
+.power-tier-marker-observed {
+  color: var(--chart-line);
+  background: currentColor;
+}
+
+.power-tier-marker-projected {
+  width: 3px;
+  background: currentColor;
+  transform: translateX(-1.5px);
+}
+
+.power-tier-scale,
+.power-tier-legend {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.power-tier-scale {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+}
+
+.power-tier-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+
+.power-tier-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--mono);
+}
+
+.power-tier-legend-item::before {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.power-tier-legend-observed {
+  color: var(--chart-line);
+}
+
 .power-month-breakdown {
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -1327,6 +1486,10 @@ input {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-alt);
+}
+
+.temperature-events-control.input-section {
+  margin-top: 0;
 }
 
 .temperature-events-top,

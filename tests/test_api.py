@@ -52,6 +52,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="cancel-edit-btn"' in resp.text
     assert 'id="temperature-events-control"' in resp.text
     assert 'id="temperature-events-enabled"' in resp.text
+    assert resp.text.index('id="series-list"') < resp.text.index('id="temperature-events-control"')
+    assert resp.text.index('id="temperature-events-control"') < resp.text.index('id="input-chart"')
+    assert resp.text.index('id="temperature-events-control"') < resp.text.index("<h2>Forecast</h2>")
     assert "TSFM Usecase Demo" in resp.text
     assert 'id="runtime-label"' in resp.text
     assert "app.css?v=20260605-usecase-wrap" in resp.text
@@ -102,6 +105,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "12.75" in resp.text
     assert "power_real" in resp.text
     assert "progressiveTierTooltip" in resp.text
+    assert "renderPowerTierPositionBar" in resp.text
+    assert "power-tier-position" in resp.text
     assert 'metric.label === "누진 구간"' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
@@ -350,6 +355,7 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert "예측 구간 사용량" not in metric_labels
     assert body["raw"]["usage"]["forecast_window_kwh"] == 27
     assert body["raw"]["usage"]["projected_month_kwh"] == 77
+    assert "2026년 6월 5일 현재" in body["text_description"]
     assert body["raw"]["bill"]["active_tier"] == "1단계"
     assert body["raw"]["bill"]["power_industry_fund_krw"] == 300
     assert body["raw"]["bill"]["rates"]["power_industry_fund_rate"] == 0.027
@@ -362,11 +368,14 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     facts = prompt["user"]["facts"]
     assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
     assert facts["exact_output_values"]["billing_month"] == "2026년 6월"
+    assert facts["exact_output_values"]["billing_current_date"] == "2026년 6월 5일 현재"
     assert facts["exact_output_values"]["current_cumulative"] == "50.0 kWh"
     assert facts["exact_output_values"]["projected_month_total"] == "77.0 kWh"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
+    assert "billing_current_date" in facts["copy_verbatim_contract"]["fields"]
     assert "estimated_bill" in facts["copy_verbatim_contract"]["fields"]
     assert "risk_message" in facts["copy_verbatim_contract"]["fields"]
+    assert facts["billing_month"]["current_date"] == "2026년 6월 5일 현재"
     assert facts["monthly_usage_kwh"]["current_cumulative"] == 50.0
     assert facts["monthly_usage_kwh"]["forecast_added_until_month_end"] == 27.0
     assert facts["monthly_usage_kwh"]["projected_month_total"] == 77.0
@@ -526,6 +535,7 @@ def test_power_tax_usecase_can_replace_description_with_configured_llm():
     assert body["raw"]["llm"]["status"] == "generated"
     assert body["raw"]["llm"]["provider"] == "fake"
     assert body["raw"]["llm"]["model_id"] == "fake-qwen"
+    assert "2026년 6월 5일 현재" in body["text_description"]
 
 
 def test_power_tax_usecase_streams_llm_description():
@@ -571,6 +581,7 @@ def test_power_tax_usecase_streams_llm_description():
     done = events[-1]["response"]
     assert done["raw"]["llm"]["status"] == "generated"
     assert "월말 예측 사용량" in done["text_description"]
+    assert "2026년 6월 5일 현재" in done["text_description"]
 
 
 def test_temperature_usecase_reports_anomaly_event(client):
@@ -676,9 +687,9 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert body["status"] == "critical"
     assert body["confidence"] is None
     assert body["label"] == "1 anomaly"
-    assert "q0.01~q0.99 band" in body["text_description"]
+    assert "98% 예측구간(q0.01~q0.99)" in body["text_description"]
     assert "10:30~11:20 실측" in body["text_description"]
-    assert "1개 연속 구간(3개 시점)" in body["text_description"]
+    assert "1개 구간 (30분간)" in body["text_description"]
     assert "거실 창문" in body["text_description"]
     metric_labels = [metric["label"] for metric in body["metrics"]]
     assert metric_labels[0] == "주요 입력 이벤트"
@@ -686,15 +697,15 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert "판정 기준" in metric_labels
     assert "탐지 수행 구간" in metric_labels
     assert "관측 온도 범위" in metric_labels
-    assert "예측 band 범위" in metric_labels
+    assert "예측구간 범위" in metric_labels
     assert "최대 이탈 배율" in metric_labels
     event_metric = next(metric for metric in body["metrics"] if metric["label"] == "어노멀리 구간")
-    assert event_metric["value"] == "1개 연속 구간(3개 시점)"
+    assert event_metric["value"] == "1개 구간 (30분간)"
     assert "연속된 이상 시점" in event_metric["status_reason"]
     breach_metric = next(
         metric for metric in body["metrics"] if metric["label"] == "최대 이탈 배율"
     )
-    assert "band 폭" in breach_metric["status_reason"]
+    assert "예측구간 폭" in breach_metric["status_reason"]
     context_metric = body["metrics"][0]
     assert context_metric["status"] == "info"
     assert "사용자가 입력한 context 이벤트" in context_metric["status_reason"]
@@ -704,8 +715,8 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert anomaly_events[0]["value"] == 19.7
     assert "가장 높은 판정" in anomaly_events[0]["severity_reason"]
     assert "연속 이탈 구간 10:30~10:50" in anomaly_events[0]["description"]
-    assert "3개 시점" in anomaly_events[0]["description"]
-    assert "forecast band q0.01~q0.99" in anomaly_events[0]["description"]
+    assert "30분간" in anomaly_events[0]["description"]
+    assert "98% 예측구간(q0.01~q0.99)" in anomaly_events[0]["description"]
     assert anomaly_events[0]["timestamp"] == "2026-04-12T10:30:00"
     assert anomaly_events[0]["time_range"] == "10:30~10:50"
     assert anomaly_events[0]["source"] == "detected"
@@ -765,13 +776,14 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert "confidence" not in facts["detection"]
     assert facts["detection"]["breach_score_name"] == "band_breach_ratio"
     assert facts["detection"]["breach_score_semantics"].startswith(
-        "실측값이 forecast quantile band 밖으로 벗어난 거리"
+        "실측값이 forecast quantile 예측구간 밖으로 벗어난 거리"
     )
     assert facts["exact_output_values"]["anomaly_count"] == "1개"
     assert facts["exact_output_values"]["anomaly_point_count"] == "3개 시점"
+    assert facts["exact_output_values"]["anomaly_duration_summary"] == "1개 구간 (30분간)"
     assert (
         facts["exact_output_values"]["segment_summary"]
-        == "1구간 10:30~10:50 3개 시점 하락 대표 19.7 °C"
+        == "1구간 10:30~10:50 30분간 하락 대표 19.7 °C"
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]
@@ -779,11 +791,12 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     )
     assert facts["exact_output_values"]["observed_temperature"] == "19.7 °C"
     assert facts["exact_output_values"]["direction"] == "하락"
-    assert facts["exact_output_values"]["detection_basis"] == "q0.01~q0.99 밖"
+    assert facts["exact_output_values"]["detection_basis"] == "98% 예측구간(q0.01~q0.99) 밖"
     assert facts["exact_output_values"]["cause_candidate"] == "거실 창문 열림 관련 공간 상태 변화"
     assert facts["exact_output_values"]["cause_certainty"] == "context 기반 후보"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
+    assert "anomaly_duration_summary" in facts["copy_verbatim_contract"]["fields"]
     assert "segment_summary" in facts["copy_verbatim_contract"]["fields"]
     assert "segment_evidence_summary" in facts["copy_verbatim_contract"]["fields"]
     assert "cause_candidate" in facts["copy_verbatim_contract"]["fields"]
@@ -880,7 +893,7 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
     assert body["status"] == "critical"
     assert body["label"] == "2 anomaly"
     assert body["confidence"] is None
-    assert "2개 구간(4개 시점)" in body["text_description"]
+    assert "2개 구간 (1구간 20분간, 2구간 20분간)" in body["text_description"]
     raw = body["raw"]["forecast_anomaly"]
     assert raw["anomaly_segment_count"] == 2
     assert raw["anomaly_point_count"] == 4
@@ -906,9 +919,13 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
     assert facts["anomaly_segments"][0]["direction_label"] == "하락"
     assert facts["anomaly_segments"][1]["direction_label"] == "상승"
     assert (
+        facts["exact_output_values"]["anomaly_duration_summary"]
+        == "2개 구간 (1구간 20분간, 2구간 20분간)"
+    )
+    assert (
         facts["exact_output_values"]["segment_summary"]
-        == "1구간 10:30~10:40 2개 시점 하락 대표 19.7 °C; "
-        "2구간 11:00~11:10 2개 시점 상승 대표 23.8 °C"
+        == "1구간 10:30~10:40 20분간 하락 대표 19.7 °C; "
+        "2구간 11:00~11:10 20분간 상승 대표 23.8 °C"
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]

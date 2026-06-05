@@ -13,7 +13,7 @@ _COPY_VERBATIM_FIELDS = [
     "forecast_band",
     "direction",
     "anomaly_count",
-    "anomaly_point_count",
+    "anomaly_duration_summary",
     "segment_summary",
     "segment_evidence_summary",
     "detection_basis",
@@ -113,7 +113,7 @@ def build_temperature_llm_prompt(
         "source": _source(context),
         "small_llm_guidance": _small_llm_guidance(exact_values),
         "reasoning_guardrails": [
-            "forecast band 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
+            "예측구간 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
             (
                 "여러 이상 구간이 있으면 anomaly_segments와 segment_summary를 사용해 "
                 "각 구간을 빠뜨리지 않는다."
@@ -137,7 +137,7 @@ def build_temperature_llm_prompt(
             "instruction": (
                 "이상온도 탐지 결과를 2~3문장으로 설명하라. "
                 "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
-                "두 번째 문장은 이상 구간 수와 구간별 요약, forecast band 이탈 방향, "
+                "두 번째 문장은 이상 구간 수와 구간별 요약, 예측구간 이탈 방향, "
                 "비교 채널 상태를 설명하라. "
                 "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
                 "context 기반 후보로만 제시하라. "
@@ -152,7 +152,7 @@ def build_temperature_llm_prompt(
                     "대표 이상 시점, 관측 온도, 예측 범위를 설명한다.",
                     (
                         "여러 구간이면 segment_summary와 segment_evidence_summary로 "
-                        "구간별 관측 범위와 band 이탈을 설명한다."
+                        "구간별 관측 범위와 예측구간 이탈을 설명한다."
                     ),
                     "이탈 방향, 탐지 기준, 비교 채널 상태를 설명한다.",
                     "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
@@ -160,7 +160,7 @@ def build_temperature_llm_prompt(
                 "must_include": [
                     "대표 이상 시점",
                     "관측 온도",
-                    "forecast band 또는 예측 범위",
+                    "예측구간 또는 예측 범위",
                     "이탈 방향",
                     "primary_context 또는 주요 context 이벤트",
                     "원인 후보는 단정이 아니라 후보라는 표현",
@@ -204,6 +204,7 @@ def _exact_output_values(
         "label": label,
         "anomaly_count": f"{anomaly_count}개",
         "anomaly_point_count": f"{anomaly_point_count}개 시점",
+        "anomaly_duration_summary": _segment_duration_summary_text(anomaly_segments),
         "segment_summary": _segment_summary_text(anomaly_segments),
         "segment_evidence_summary": _segment_evidence_summary_text(anomaly_segments),
         "representative_time": time,
@@ -400,14 +401,14 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
                 "sentence": 2,
                 "use_exact_fields": [
                     "anomaly_count",
-                    "anomaly_point_count",
+                    "anomaly_duration_summary",
                     "segment_summary",
                     "segment_evidence_summary",
                     "detection_basis",
                     "comparison_channel",
                     "breach_score",
                 ],
-                "purpose": "탐지 구간 수, 실제 point 수, 비교 채널이 있으면 함께 설명",
+                "purpose": "탐지 구간 수, 지속 시간, 비교 채널이 있으면 함께 설명",
             },
             {
                 "sentence": 3,
@@ -420,8 +421,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             f"{exact_values['observed_temperature']}가 "
             f"{exact_values['forecast_band']} 밖으로 벗어난 "
             f"{exact_values['direction']} 이상온도입니다. "
-            f"{exact_values['anomaly_count']} 구간"
-            f"({exact_values['anomaly_point_count']}) "
+            f"{exact_values['anomaly_duration_summary']} "
             f"{exact_values['detection_basis']} 기준으로 탐지되었고, "
             f"구간별로는 {exact_values['segment_summary']}입니다. "
             f"{exact_values['segment_evidence_summary']}이며, "
@@ -464,15 +464,18 @@ def _forecast_detection_fields(
 ) -> dict[str, Any]:
     if assessment:
         band = assessment.get("band", {})
-        low_label = _quantile_label(band.get("low_key"))
-        high_label = _quantile_label(band.get("high_key"))
+        interval_label = _prediction_interval_label(
+            band.get("low_key"),
+            band.get("high_key"),
+            include_quantiles=True,
+        )
         return {
             "method": assessment.get("method", "forecast_quantile_band"),
-            "basis": f"{low_label}~{high_label} 밖",
+            "basis": f"{interval_label} 밖",
             "max_breach_score": round(float(assessment.get("max_breach_score") or 0.0), 4),
             "breach_score_name": "band_breach_ratio",
             "breach_score_semantics": (
-                "실측값이 forecast quantile band 밖으로 벗어난 거리 / band 폭. "
+                "실측값이 forecast quantile 예측구간 밖으로 벗어난 거리 / 예측구간 폭. "
                 "모델 신뢰도가 아니라 이탈 강도 배율이다."
             ),
             "coverage": assessment.get("coverage", {}),
@@ -614,6 +617,7 @@ def _compact_anomaly_segments(
             "time_range": "",
             "point_count": 1,
             "point_count_text": "1개 시점",
+            "duration_text": "",
             "direction": "outlier",
             "direction_label": "이탈",
             "observed_temperature": _format_celsius(event.value),
@@ -640,6 +644,7 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "time_range": item.get("time_range") or "",
         "point_count": item.get("point_count"),
         "point_count_text": f"{int(item.get('point_count') or 0)}개 시점",
+        "duration_text": str(item.get("duration_text") or ""),
         "direction": direction,
         "direction_label": _direction_label(direction),
         "observed_temperature": _format_celsius(item.get("representative_actual")),
@@ -666,13 +671,37 @@ def _segment_summary_text(segments: list[dict[str, Any]]) -> str:
     for segment in segments[:4]:
         ordinal = segment.get("ordinal") or len(pieces) + 1
         range_text = segment.get("time_range") or segment.get("index_range") or "구간"
+        duration = segment.get("duration_text") or segment.get("point_count_text")
         pieces.append(
-            f"{ordinal}구간 {range_text} {segment.get('point_count_text')} "
+            f"{ordinal}구간 {range_text} {duration} "
             f"{segment.get('direction_label')} 대표 {segment.get('observed_temperature')}"
         )
     if len(segments) > 4:
         pieces.append(f"외 {len(segments) - 4}개 구간")
     return "; ".join(pieces)
+
+
+def _segment_duration_summary_text(segments: list[dict[str, Any]]) -> str:
+    if not segments:
+        return "0개 구간"
+    durations = [
+        str(segment.get("duration_text") or "").strip()
+        for segment in segments
+        if str(segment.get("duration_text") or "").strip()
+    ]
+    if durations and len(durations) == len(segments):
+        if len(segments) == 1:
+            return f"1개 구간 ({durations[0]})"
+        duration_summary = ", ".join(
+            f"{index}구간 {duration}"
+            for index, duration in enumerate(durations, start=1)
+        )
+        return f"{len(segments)}개 구간 ({duration_summary})"
+    point_count = sum(
+        int(segment.get("point_count") or 0)
+        for segment in segments
+    )
+    return f"{len(segments)}개 구간 ({point_count}개 시점)"
 
 
 def _segment_evidence_summary_text(segments: list[dict[str, Any]]) -> str:
@@ -759,7 +788,7 @@ def _cause_candidates(
             {
                 "candidate": "국소 환경 변화 또는 센서 주변 조건 변화",
                 "evidence": [
-                    "forecast band 밖 온도 이탈",
+                    "예측구간 밖 온도 이탈",
                     "확정 원인을 판단할 추가 context는 없음",
                 ],
                 "certainty": "candidate_not_confirmed",
@@ -902,6 +931,40 @@ def _quantile_label(value: Any) -> str:
     if not text:
         return "quantile"
     return text if text.lower().startswith("q") else f"q{text}"
+
+
+def _quantile_number(value: Any) -> float | None:
+    text = str(value or "").strip().lower()
+    for prefix in ("q", "quantile_"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return number if 0 < number < 1 else None
+
+
+def _prediction_interval_label(
+    low_value: Any,
+    high_value: Any,
+    *,
+    include_quantiles: bool = False,
+) -> str:
+    quantile_label = f"{_quantile_label(low_value)}~{_quantile_label(high_value)}"
+    low = _quantile_number(low_value)
+    high = _quantile_number(high_value)
+    if low is None or high is None or high <= low:
+        return f"{quantile_label} 예측구간"
+    percent = (high - low) * 100
+    rounded = round(percent)
+    percent_text = (
+        str(rounded)
+        if abs(percent - rounded) < 0.05
+        else f"{percent:.1f}".rstrip("0").rstrip(".")
+    )
+    label = f"{percent_text}% 예측구간"
+    return f"{label}({quantile_label})" if include_quantiles else label
 
 
 def _round_float(value: Any, *, digits: int = 2) -> float | None:

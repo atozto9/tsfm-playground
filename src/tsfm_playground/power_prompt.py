@@ -17,6 +17,7 @@ _CHARGE_LABEL_WHITELIST = [
 ]
 _COPY_VERBATIM_FIELDS = [
     "billing_month",
+    "billing_current_date",
     "contract",
     "season",
     "current_cumulative",
@@ -36,6 +37,17 @@ _MUST_NOT_INCLUDE = [
 ]
 
 
+def format_billing_current_date(period: dict[str, Any]) -> str:
+    year = period.get("year")
+    month = period.get("month")
+    current_day = period.get("current_day")
+    if isinstance(year, int) and isinstance(month, int) and isinstance(current_day, int):
+        return f"{year}년 {month}월 {current_day}일 현재"
+    if isinstance(year, int) and isinstance(month, int):
+        return f"{year}년 {month}월 현재"
+    return "현재"
+
+
 def build_power_llm_prompt(
     *,
     usage: dict[str, Any],
@@ -53,6 +65,7 @@ def build_power_llm_prompt(
     billing_window = period.get("billing_window", {})
     billing_month = {
         "label": f"{period['year']}년 {period['month']}월",
+        "current_date": format_billing_current_date(period),
         "contract": bill["contract"]["label"],
         "season": bill["season"]["label"],
         "observed_days": billing_window.get("observed_days"),
@@ -64,6 +77,7 @@ def build_power_llm_prompt(
         billing_month["observation_end"] = billing_window["end_timestamp"]
     exact_values = {
         "billing_month": billing_month["label"],
+        "billing_current_date": billing_month["current_date"],
         "contract": billing_month["contract"],
         "season": billing_month["season"],
         "observed_days": f"{billing_month['observed_days']}일",
@@ -88,7 +102,10 @@ def build_power_llm_prompt(
         "copy_verbatim_contract": {
             "source": "facts.exact_output_values",
             "fields": _COPY_VERBATIM_FIELDS,
-            "rule": "kWh, 원, 월, 계약/계절/구간/리스크 문구는 이 필드의 문자열을 그대로 복사한다.",
+            "rule": (
+                "kWh, 원, 월/날짜, 계약/계절/구간/리스크 문구는 "
+                "이 필드의 문자열을 그대로 복사한다."
+            ),
         },
         "billing_month": billing_month,
         "monthly_usage_kwh": {
@@ -155,7 +172,7 @@ def build_power_llm_prompt(
                 "월 단위 전기요금 예측 결과를 2~3문장으로 설명하라. "
                 "1문장은 현재 누적과 월말 예측, 1문장은 누진 구간과 예상 요금, "
                 "마지막에는 사용자가 바로 이해할 수 있는 절감 포인트 1개를 포함하라. "
-                "숫자, 원/kWh, 월, 구간, 리스크 문구는 exact_output_values에 있는 "
+                "숫자, 원/kWh, 날짜, 월, 구간, 리스크 문구는 exact_output_values에 있는 "
                 "문자열을 그대로 복사하라."
             ),
             "facts": facts,
@@ -169,6 +186,7 @@ def build_power_llm_prompt(
                     "리스크 메시지 또는 절감 포인트를 설명한다.",
                 ],
                 "must_include": [
+                    "기준 날짜",
                     "현재 누적 kWh",
                     "월말 예측 kWh",
                     "적용 누진 구간",
@@ -205,6 +223,7 @@ def _evidence_summary(
         {
             "type": "billing_window",
             "summary": (
+                f"{exact_values['billing_current_date']} · "
                 f"{exact_values['billing_month']} {exact_values['contract']} "
                 f"{exact_values['season']}, 관측 {exact_values['observed_days']} "
                 f"+ 잔여 {exact_values['remaining_days']}"
@@ -310,7 +329,11 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
         "write_order": [
             {
                 "sentence": 1,
-                "use_exact_fields": ["current_cumulative", "projected_month_total"],
+                "use_exact_fields": [
+                    "billing_current_date",
+                    "current_cumulative",
+                    "projected_month_total",
+                ],
                 "purpose": "현재 누적과 월말 예측 사용량 설명",
             },
             {
@@ -325,7 +348,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             },
         ],
         "response_template": (
-            f"{exact_values['billing_month']} 기준 현재 누적 사용량은 "
+            f"{exact_values['billing_current_date']} 누적 사용량은 "
             f"{exact_values['current_cumulative']}이고 월말 예측 사용량은 "
             f"{exact_values['projected_month_total']}입니다. 적용 누진 구간은 "
             f"{exact_values['active_tier']}이며 예상 전기요금은 "

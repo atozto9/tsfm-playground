@@ -172,11 +172,11 @@ def _temperature_breach_reason(breach_score: float) -> str:
     rounded = f"{breach_score:.2f}x"
     if breach_score >= _TEMPERATURE_CRITICAL_BREACH_SCORE:
         return (
-            f"forecast band 밖 이탈 배율이 {rounded}로 "
+            f"예측구간 밖 이탈 배율이 {rounded}로 "
             f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 이상이라 위험으로 표시합니다."
         )
     return (
-        f"forecast band 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
+        f"예측구간 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
         f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 미만이라 주의로 표시합니다."
     )
 
@@ -192,29 +192,28 @@ def _temperature_metric_status_reason(
     segment_count: int = 0,
 ) -> str:
     if label == "판정 기준":
-        return f"실측 온도가 forecast band {band_label} 밖이면 이상온도로 표시합니다."
+        return f"실측 온도가 {band_label} 밖이면 이상온도로 표시합니다."
     if label == "탐지 수행 구간":
-        return f"실측 held-out 구간 {range_label}과 forecast band를 비교한 범위입니다."
+        return f"실측 held-out 구간 {range_label}과 예측구간을 비교한 범위입니다."
     if label.startswith("관측 온도"):
         if point_count:
             return (
-                f"{point_count}개 시점이 forecast band 밖으로 벗어나 "
+                f"{point_count}개 시점이 예측구간 밖으로 벗어나 "
                 f"{_status_reason_label(status)}로 표시합니다."
             )
-        return "탐지 수행 구간의 실측 온도가 forecast band 안에 있어 정상으로 표시합니다."
+        return "탐지 수행 구간의 실측 온도가 예측구간 안에 있어 정상으로 표시합니다."
     if label.startswith("예측"):
-        return "선택한 하위/상위 quantile로 만든 forecast band의 범위입니다."
+        return "선택한 하위/상위 quantile로 만든 예측구간 범위입니다."
     if label == "최대 이탈 배율":
         if max_breach_score is None:
-            return "forecast band 밖 이탈량을 band 폭으로 나눈 최대값입니다."
+            return "예측구간 밖 이탈량을 예측구간 폭으로 나눈 최대값입니다."
         return (
-            f"forecast band 밖 이탈량을 band 폭으로 나눈 최대값입니다. "
+            f"예측구간 밖 이탈량을 예측구간 폭으로 나눈 최대값입니다. "
             f"현재 최대값은 {max_breach_score:.2f}x입니다."
         )
     if label == "어노멀리 구간":
         return (
-            f"연속된 이상 시점을 하나로 묶어 {segment_count}개 구간, "
-            f"{point_count}개 시점으로 계산했습니다."
+            f"연속된 이상 시점을 하나로 묶어 {segment_count}개 구간으로 표시합니다."
         )
     return {
         "critical": "위험 기준을 만족해 즉시 확인 대상으로 표시합니다.",
@@ -656,6 +655,7 @@ def _temperature_forecast_segment_summaries(
         end_index = int(end["index"])
         start_time = str(start.get("timestamp") or "")
         end_time = str(end.get("timestamp") or "")
+        duration_text = _temperature_segment_duration_text(group, comparisons)
         summaries.append(
             {
                 "segment_id": f"segment_{offset}",
@@ -670,6 +670,7 @@ def _temperature_forecast_segment_summaries(
                 "start_timestamp": start_time or None,
                 "end_timestamp": end_time or None,
                 "time_range": _temperature_segment_time_range(start_time, end_time),
+                "duration_text": duration_text,
                 "point_count": len(group),
                 "direction": direction,
                 "severity": _temperature_breach_status(max_breach_score),
@@ -686,6 +687,96 @@ def _temperature_forecast_segment_summaries(
             }
         )
     return summaries
+
+
+def _temperature_segment_duration_text(
+    group: list[dict[str, Any]],
+    comparisons: list[dict[str, Any]],
+) -> str:
+    duration = _temperature_segment_duration_seconds(group, comparisons)
+    if duration is None:
+        return ""
+    minutes = max(1, round(duration / 60))
+    hours, remaining_minutes = divmod(minutes, 60)
+    if hours and remaining_minutes:
+        return f"{hours}시간 {remaining_minutes}분간"
+    if hours:
+        return f"{hours}시간 동안"
+    return f"{remaining_minutes}분간"
+
+
+def _temperature_segment_duration_seconds(
+    group: list[dict[str, Any]],
+    comparisons: list[dict[str, Any]],
+) -> float | None:
+    parsed = [
+        parsed
+        for parsed in (
+            _parse_iso_naive(str(item.get("timestamp") or ""))
+            for item in group
+        )
+        if parsed is not None
+    ]
+    if not parsed:
+        return None
+    parsed.sort()
+    step_seconds = _temperature_sample_step_seconds(group, comparisons)
+    if len(parsed) == 1:
+        return step_seconds
+    span_seconds = (parsed[-1] - parsed[0]).total_seconds()
+    if span_seconds < 0:
+        return None
+    return span_seconds + (step_seconds or 0)
+
+
+def _temperature_sample_step_seconds(
+    group: list[dict[str, Any]],
+    comparisons: list[dict[str, Any]],
+) -> float | None:
+    group_parsed = [
+        parsed
+        for parsed in (
+            _parse_iso_naive(str(item.get("timestamp") or ""))
+            for item in group
+        )
+        if parsed is not None
+    ]
+    group_parsed.sort()
+    group_intervals = [
+        (right - left).total_seconds()
+        for left, right in zip(group_parsed, group_parsed[1:], strict=False)
+        if (right - left).total_seconds() > 0
+    ]
+    if group_intervals:
+        return min(group_intervals)
+
+    all_parsed = [
+        (_coerce_int_or_none(item.get("index")), _parse_iso_naive(str(item.get("timestamp") or "")))
+        for item in comparisons
+    ]
+    all_parsed = [
+        (index, parsed)
+        for index, parsed in all_parsed
+        if index is not None and parsed is not None
+    ]
+    all_parsed.sort(key=lambda item: item[0])
+    group_indexes = {
+        index
+        for index in (_coerce_int_or_none(item.get("index")) for item in group)
+        if index is not None
+    }
+    for position, (index, parsed) in enumerate(all_parsed):
+        if index not in group_indexes:
+            continue
+        neighbors = []
+        if position + 1 < len(all_parsed):
+            neighbors.append((all_parsed[position + 1][1] - parsed).total_seconds())
+        if position > 0:
+            neighbors.append((parsed - all_parsed[position - 1][1]).total_seconds())
+        positive = [value for value in neighbors if value > 0]
+        if positive:
+            return min(positive)
+    return None
 
 
 def _temperature_segment_time_range(start_time: str, end_time: str) -> str:
@@ -709,6 +800,8 @@ def _temperature_segment_event(group: list[UsecaseEvent]) -> UsecaseEvent:
         group[-1].timestamp or "",
     )
     segment_label = time_range or f"step {start}~{end}"
+    duration = _temperature_event_group_duration_text(group)
+    duration_label = f"{duration} " if duration else f"{len(group)}개 시점 "
     return UsecaseEvent(
         index=start,
         label="temperature_outlier",
@@ -718,14 +811,23 @@ def _temperature_segment_event(group: list[UsecaseEvent]) -> UsecaseEvent:
         time_range=time_range or None,
         source="detected",
         description=(
-            f"연속 이탈 구간 {segment_label}에서 {len(group)}개 시점이 "
+            f"연속 이탈 구간 {segment_label}에서 {duration_label}"
             f"탐지 기준 밖으로 벗어났습니다. 대표 시점: {representative.description}"
         ),
         severity_reason=(
-            f"연속 구간 안의 {len(group)}개 이상 시점 중 가장 높은 판정이 "
+            "연속 구간 안에서 가장 높은 판정이 "
             f"{_status_reason_label(severity)}이라 구간도 같은 상태로 표시합니다."
         ),
     )
+
+
+def _temperature_event_group_duration_text(group: list[UsecaseEvent]) -> str:
+    pseudo_comparisons = [
+        {"index": event.index, "timestamp": event.timestamp}
+        for event in group
+    ]
+    pseudo_group = list(pseudo_comparisons)
+    return _temperature_segment_duration_text(pseudo_group, pseudo_comparisons)
 
 
 def _representative_segment_event(group: list[UsecaseEvent]) -> UsecaseEvent:
@@ -858,6 +960,35 @@ def _quantile_label(key: str) -> str:
     return text if text.lower().startswith("q") else f"q{text}"
 
 
+def _prediction_interval_percent(low_key: str, high_key: str) -> float | None:
+    low = _quantile_number(low_key)
+    high = _quantile_number(high_key)
+    if low is None or high is None or high <= low:
+        return None
+    return (high - low) * 100
+
+
+def _format_interval_percent(value: float) -> str:
+    rounded = round(value)
+    if math.isclose(value, rounded, abs_tol=0.05):
+        return str(rounded)
+    return f"{value:.1f}".rstrip("0").rstrip(".")
+
+
+def _prediction_interval_label(
+    low_key: str,
+    high_key: str,
+    *,
+    include_quantiles: bool = False,
+) -> str:
+    quantile_label = f"{_quantile_label(low_key)}~{_quantile_label(high_key)}"
+    percent = _prediction_interval_percent(low_key, high_key)
+    if percent is None:
+        return f"{quantile_label} 예측구간"
+    label = f"{_format_interval_percent(percent)}% 예측구간"
+    return f"{label}({quantile_label})" if include_quantiles else label
+
+
 def _temperature_forecast_event_description(
     comparison: dict[str, Any],
     low_key: str,
@@ -866,9 +997,13 @@ def _temperature_forecast_event_description(
     timestamp = str(comparison.get("timestamp") or "")
     prefix = f"{timestamp} " if timestamp else f"step {comparison['index']} "
     direction = "하락" if comparison["direction"] == "drop" else "상승"
+    interval_label = _prediction_interval_label(
+        low_key,
+        high_key,
+        include_quantiles=True,
+    )
     return (
-        f"{prefix}실측 {comparison['actual']:.1f}°C가 forecast band "
-        f"{_quantile_label(low_key)}~{_quantile_label(high_key)} "
+        f"{prefix}실측 {comparison['actual']:.1f}°C가 {interval_label} "
         f"({comparison['low']:.1f}~{comparison['high']:.1f}°C) "
         f"밖으로 벗어난 {direction} 이상온도입니다."
     )
@@ -891,9 +1026,14 @@ def _temperature_forecast_description(
     pieces = []
     if source:
         pieces.append(f"합성 코퍼스 `{source}` 기준")
+    interval_label = _prediction_interval_label(
+        band["low_key"],
+        band["high_key"],
+        include_quantiles=True,
+    )
     pieces.append(
         f"이전 정상 context로 예측한 "
-        f"{_quantile_label(band['low_key'])}~{_quantile_label(band['high_key'])} band와 "
+        f"{interval_label}와 "
         f"{start_label}~{end_label} 실측을 비교했습니다"
     )
     if event_summary:
@@ -901,7 +1041,11 @@ def _temperature_forecast_description(
     if events:
         first = events[0]
         point_count = int(assessment.get("anomaly_point_count") or len(events))
-        count_text = _temperature_segment_count_text(len(events), point_count)
+        count_text = _temperature_segment_count_text(
+            len(events),
+            point_count,
+            assessment.get("segment_summaries", []),
+        )
         description = (
             f"{', '.join(pieces)}. {_series_label(series, 'temperature')}의 "
             f"{count_text}이 예측 구간 밖으로 벗어났고, 대표 시점은 "
@@ -917,7 +1061,7 @@ def _temperature_forecast_description(
             description += " 입력 이벤트와 온도 이탈의 시간 관계를 원인 후보로 제시합니다."
         return description
     return (
-        f"{', '.join(pieces)}. {_series_label(series, 'temperature')} 실측은 forecast band "
+        f"{', '.join(pieces)}. {_series_label(series, 'temperature')} 실측은 예측구간 "
         "안에 있어 현재 이상온도 후보는 없습니다."
     )
 
@@ -958,8 +1102,13 @@ def _temperature_forecast_metrics(
     point_count = int(assessment.get("anomaly_point_count") or 0)
     segment_count = int(assessment.get("anomaly_segment_count") or 0)
     observed_label = "관측 온도" if point_count == 1 else "관측 온도 범위"
-    forecast_label = "예측 범위" if point_count == 1 else "예측 band 범위"
-    band_label = f"{_quantile_label(band['low_key'])}~{_quantile_label(band['high_key'])}"
+    forecast_label = "예측 범위" if point_count == 1 else "예측구간 범위"
+    band_label = _prediction_interval_label(band["low_key"], band["high_key"])
+    band_reason_label = _prediction_interval_label(
+        band["low_key"],
+        band["high_key"],
+        include_quantiles=True,
+    )
     max_breach_score = float(assessment.get("max_breach_score") or 0.0)
     return [
         _metric(
@@ -967,7 +1116,7 @@ def _temperature_forecast_metrics(
             f"{band_label} 밖",
             status_reason=_temperature_metric_status_reason(
                 "판정 기준",
-                band_label=band_label,
+                band_label=band_reason_label,
             ),
         ),
         _metric(
@@ -1006,7 +1155,11 @@ def _temperature_forecast_metrics(
         ),
         _metric(
             "어노멀리 구간",
-            _temperature_segment_count_text(segment_count, point_count),
+            _temperature_segment_count_text(
+                segment_count,
+                point_count,
+                assessment.get("segment_summaries", []),
+            ),
             status=status,
             status_reason=_temperature_metric_status_reason(
                 "어노멀리 구간",
@@ -1060,12 +1213,29 @@ def _temperature_forecast_raw(assessment: dict[str, Any] | None) -> dict[str, An
     }
 
 
-def _temperature_segment_count_text(segment_count: int, point_count: int) -> str:
+def _temperature_segment_count_text(
+    segment_count: int,
+    point_count: int,
+    segment_summaries: list[dict[str, Any]] | None = None,
+) -> str:
+    duration_texts = [
+        str(item.get("duration_text") or "").strip()
+        for item in (segment_summaries or [])[:segment_count]
+        if str(item.get("duration_text") or "").strip()
+    ]
+    if duration_texts and len(duration_texts) == segment_count:
+        if segment_count == 1:
+            return f"1개 구간 ({duration_texts[0]})"
+        durations = ", ".join(
+            f"{index}구간 {duration}"
+            for index, duration in enumerate(duration_texts, start=1)
+        )
+        return f"{segment_count}개 구간 ({durations})"
     if segment_count == point_count:
         return f"{segment_count}개 구간"
     if segment_count == 1:
-        return f"1개 연속 구간({point_count}개 시점)"
-    return f"{segment_count}개 구간({point_count}개 시점)"
+        return f"1개 구간 ({point_count}개 시점)"
+    return f"{segment_count}개 구간 ({point_count}개 시점)"
 
 
 def _temperature_celsius_range_text(values: list[float]) -> str:

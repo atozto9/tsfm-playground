@@ -373,6 +373,11 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
         season: { label: "기타" },
         active_tier: "1단계",
         next_tier: { tier: "2단계", remaining_kwh: 109 },
+        tier_schedule: [
+          { tier: "1단계", from_kwh: 0, to_kwh: 200, basic_krw: 910, rate_krw_per_kwh: 120 },
+          { tier: "2단계", from_kwh: 200, to_kwh: 400, basic_krw: 1600, rate_krw_per_kwh: 214.6 },
+          { tier: "3단계", from_kwh: 400, to_kwh: null, basic_krw: 7300, rate_krw_per_kwh: 307.3 },
+        ],
       },
     },
     forecast: {
@@ -419,6 +424,15 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
   assert.equal(summary.observed.kwh, 60);
   assert.equal(summary.forecast.projected_month_kwh, 91);
   assert.equal(summary.tariff.next_tier_remaining_kwh, 109);
+  assert.deepEqual(summary.tariff.tier_schedule.map((tier) => [
+    tier.tier,
+    tier.from_kwh,
+    tier.to_kwh,
+  ]), [
+    ["1단계", 0, 200],
+    ["2단계", 200, 400],
+    ["3단계", 400, null],
+  ]);
   assert.deepEqual(summary.ground_truth, {
     kwh: 91,
     days: 7,
@@ -454,6 +468,34 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
   assert.deepEqual(
     summary.chart.series[2].points.map((point) => [point.day, point.kwh]),
     [[1, 10], [2, 21], [3, 33], [4, 46], [5, 60], [6, 75], [7, 91]],
+  );
+  assert.equal(summary.charts.cumulative, summary.chart);
+  assert.equal(summary.charts.daily.max_day, 7);
+  assert.equal(summary.charts.daily.max_kwh, 18);
+  assert.deepEqual(
+    summary.charts.daily.interval.low_points.map((point) => [point.day, point.kwh]),
+    [[6, 14], [7, 15]],
+  );
+  assert.deepEqual(
+    summary.charts.daily.interval.high_points.map((point) => [point.day, point.kwh]),
+    [[6, 16], [7, 18]],
+  );
+  assert.deepEqual(summary.charts.daily.series.map((series) => series.label), [
+    "관측 일별",
+    "예측 일별",
+    "실제 일별(GT)",
+  ]);
+  assert.deepEqual(
+    summary.charts.daily.series[0].points.map((point) => [point.day, point.kwh]),
+    [[1, 10], [2, 11], [3, 12], [4, 13], [5, 14]],
+  );
+  assert.deepEqual(
+    summary.charts.daily.series[1].points.map((point) => [point.day, point.kwh]),
+    [[6, 15], [7, 16]],
+  );
+  assert.deepEqual(
+    summary.charts.daily.series[2].points.map((point) => [point.day, point.kwh]),
+    [[1, 10], [2, 11], [3, 12], [4, 13], [5, 14], [6, 15], [7, 16]],
   );
 });
 

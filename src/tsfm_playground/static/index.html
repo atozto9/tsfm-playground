@@ -237,6 +237,30 @@
         <div id="series-list" class="series-list"></div>
       </div>
 
+      <div id="temperature-events-control" class="temperature-events-control input-section" hidden>
+        <div class="temperature-events-top">
+          <label class="temperature-events-toggle">
+            <input id="temperature-events-enabled" type="checkbox" />
+            <span>입력 이벤트</span>
+          </label>
+          <span id="temperature-events-summary" class="context-summary">off</span>
+        </div>
+        <div id="temperature-events-list" class="temperature-events-list"></div>
+        <div id="temperature-events-actions" class="temperature-events-actions">
+          <button type="button" id="add-temperature-event-btn">Add Event</button>
+          <button type="button" id="clear-temperature-events-btn">Clear</button>
+        </div>
+      </div>
+      <datalist id="temperature-event-type-options">
+        <option value="window_open"></option>
+        <option value="window_closed"></option>
+        <option value="door_open"></option>
+        <option value="door_closed"></option>
+        <option value="hvac_on"></option>
+        <option value="hvac_off"></option>
+        <option value="context_event"></option>
+      </datalist>
+
       <div class="input-section preview-panel">
         <div class="subsection-head preview-head">
           <h3>Preview</h3>
@@ -311,29 +335,6 @@
           <button type="button" id="clear-context-btn">Clear</button>
         </div>
       </div>
-      <div id="temperature-events-control" class="temperature-events-control" hidden>
-        <div class="temperature-events-top">
-          <label class="temperature-events-toggle">
-            <input id="temperature-events-enabled" type="checkbox" />
-            <span>입력 이벤트</span>
-          </label>
-          <span id="temperature-events-summary" class="context-summary">off</span>
-        </div>
-        <div id="temperature-events-list" class="temperature-events-list"></div>
-        <div id="temperature-events-actions" class="temperature-events-actions">
-          <button type="button" id="add-temperature-event-btn">Add Event</button>
-          <button type="button" id="clear-temperature-events-btn">Clear</button>
-        </div>
-      </div>
-      <datalist id="temperature-event-type-options">
-        <option value="window_open"></option>
-        <option value="window_closed"></option>
-        <option value="door_open"></option>
-        <option value="door_closed"></option>
-        <option value="hvac_on"></option>
-        <option value="hvac_off"></option>
-        <option value="context_event"></option>
-      </datalist>
       <details class="advanced">
         <summary>Backend options JSON</summary>
         <label>Target column

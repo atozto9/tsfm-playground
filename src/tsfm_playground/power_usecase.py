@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .power_prompt import build_power_llm_prompt
+from .power_prompt import build_power_llm_prompt, format_billing_current_date
 from .power_tariff import (
     TARIFF_SOURCE_VERSION,
     billing_series_for_tariff,
@@ -47,8 +47,9 @@ def run_power_tax(
     risk_text = _power_risk_text(tier, bill.get("next_tier"))
     status_reason = _power_status_reason(tier, bill.get("next_tier"))
 
+    billing_current_date = format_billing_current_date(period)
     description = (
-        f"현재 누적 사용량은 {usage['observed_kwh']:.1f}kWh이고, 월말 예측치는 "
+        f"{billing_current_date} 누적 사용량은 {usage['observed_kwh']:.1f}kWh이고, 월말 예측치는 "
         f"{usage['projected_month_kwh']:.1f}kWh입니다. 적용 구간은 {tier}이며 "
         f"예상 전기요금은 약 {format_krw(bill['estimated_bill_krw'])}원입니다. {risk_text}"
     )

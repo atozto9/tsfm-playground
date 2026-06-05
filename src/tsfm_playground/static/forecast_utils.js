@@ -550,6 +550,28 @@
     return Number.isInteger(number) ? number : null;
   }
 
+  function normalizePowerTierSchedule(schedule) {
+    if (!Array.isArray(schedule)) return [];
+    return schedule
+      .map((tier) => {
+        const label = String((tier && (tier.tier || tier.name)) || "").trim();
+        const fromKwh = numberOrNull(tier && tier.from_kwh);
+        const toKwh = tier && tier.to_kwh == null ? null : numberOrNull(tier && tier.to_kwh);
+        if (!label || fromKwh == null || (tier && tier.to_kwh != null && toKwh == null)) {
+          return null;
+        }
+        return {
+          tier: label,
+          from_kwh: fromKwh,
+          to_kwh: toKwh,
+          basic_krw: numberOrNull(tier.basic_krw),
+          rate_krw_per_kwh: numberOrNull(tier.rate_krw_per_kwh),
+        };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.from_kwh - right.from_kwh);
+  }
+
   function utcDayMillis(year, month, day) {
     if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
       return null;
@@ -616,28 +638,59 @@
     });
   }
 
-  function buildPowerObservedCumulativeSeries(response, period, billingWindow) {
+  function dailyPointsFromDailyValues(values, options = {}) {
+    const timestamps = Array.isArray(options.timestamps) && options.timestamps.length === values.length
+      ? options.timestamps
+      : null;
+    return values.map((value, index) => {
+      const timestamp = timestamps ? timestamps[index] : null;
+      const timestampDay = timestamp ? dayOfMonthFromTimestamp(timestamp) : null;
+      return {
+        day: timestampDay || Number(options.startDay || 1) + index,
+        timestamp,
+        kwh: positiveFiniteValue(value),
+      };
+    });
+  }
+
+  function observedDailyValues(response, period, billingWindow) {
     const echo = (response.input_echo || [])[0] || {};
     const values = Array.isArray(echo.values) ? echo.values : [];
-    if (!values.length) return [];
+    if (!values.length) return { values: [], timestamps: null };
     const observedDays = integerOrNull(billingWindow.observed_days)
       || integerOrNull(period.current_day)
       || values.length;
     const start = integerOrNull(billingWindow.start_index)
       ?? Math.max(0, values.length - observedDays);
     const end = integerOrNull(billingWindow.end_index) ?? values.length;
-    const observedValues = values.slice(start, end);
     const timestamps = echo.timestamps && echo.timestamps.length === values.length
       ? echo.timestamps.slice(start, end)
       : null;
-    const alignedTimestamps = timestampsWithinPeriod(timestamps, period) ? timestamps : null;
-    return cumulativePointsFromDailyValues(observedValues, {
-      timestamps: alignedTimestamps,
+    return {
+      values: values.slice(start, end),
+      timestamps: timestampsWithinPeriod(timestamps, period) ? timestamps : null,
+    };
+  }
+
+  function buildPowerObservedCumulativeSeries(response, period, billingWindow) {
+    const { values, timestamps } = observedDailyValues(response, period, billingWindow);
+    if (!values.length) return [];
+    return cumulativePointsFromDailyValues(values, {
+      timestamps,
       startDay: 1,
     });
   }
 
-  function buildPowerForecastCumulativeSeries(response, summary) {
+  function buildPowerObservedDailySeries(response, period, billingWindow) {
+    const { values, timestamps } = observedDailyValues(response, period, billingWindow);
+    if (!values.length) return [];
+    return dailyPointsFromDailyValues(values, {
+      timestamps,
+      startDay: 1,
+    });
+  }
+
+  function powerForecastDailyValues(response, summary) {
     const forecastResponse = response && response.forecast ? response.forecast : null;
     const forecast = forecastResponse && forecastResponse.forecasts
       ? forecastResponse.forecasts[0]
@@ -647,11 +700,16 @@
       ? point.length
       : Math.max(0, Math.min(point.length, summary.forecast.covered_days));
     const extrapolatedDays = Math.max(0, summary.forecast.extrapolated_days || 0);
-    const startDay = summary.observed.days || summary.period.current_day || 0;
     const values = point.slice(0, coveredDays);
     for (let index = 0; index < extrapolatedDays; index += 1) {
       values.push(summary.forecast.extrapolated_daily_kwh || 0);
     }
+    return values;
+  }
+
+  function buildPowerForecastCumulativeSeries(response, summary) {
+    const startDay = summary.observed.days || summary.period.current_day || 0;
+    const values = powerForecastDailyValues(response, summary);
     const future = cumulativePointsFromDailyValues(values, {
       initialKwh: summary.observed.kwh,
       startDay: startDay + 1,
@@ -661,6 +719,13 @@
       timestamp: summary.observed.end_timestamp,
       kwh: summary.observed.kwh,
     }].concat(future);
+  }
+
+  function buildPowerForecastDailySeries(response, summary) {
+    const startDay = summary.observed.days || summary.period.current_day || 0;
+    return dailyPointsFromDailyValues(powerForecastDailyValues(response, summary), {
+      startDay: startDay + 1,
+    });
   }
 
   function powerForecastCoveredDays(summary, pointLength) {
@@ -700,6 +765,38 @@
       label: `예측 구간 q${bandKeys.low}-q${bandKeys.high}`,
       low_points: lowPoints,
       high_points: highPoints,
+      quantiles: { low: bandKeys.low, high: bandKeys.high },
+    };
+  }
+
+  function buildPowerForecastDailyInterval(response, summary) {
+    const forecastResponse = response && response.forecast ? response.forecast : null;
+    const forecast = forecastResponse && forecastResponse.forecasts
+      ? forecastResponse.forecasts[0]
+      : null;
+    const quantiles = forecast && forecast.quantiles ? forecast.quantiles : null;
+    const bandKeys = intervalKeys(quantiles);
+    if (!bandKeys) return null;
+    const low = Array.isArray(quantiles[bandKeys.low]) ? quantiles[bandKeys.low] : [];
+    const high = Array.isArray(quantiles[bandKeys.high]) ? quantiles[bandKeys.high] : [];
+    const pointLength = Array.isArray(forecast.point) ? forecast.point.length : 0;
+    const usableDays = Math.min(powerForecastCoveredDays(summary, pointLength), low.length, high.length);
+    if (usableDays <= 0) return null;
+
+    const startDay = summary.observed.days || summary.period.current_day || 0;
+    return {
+      id: "forecast_interval",
+      label: `예측 구간 q${bandKeys.low}-q${bandKeys.high}`,
+      low_points: low.slice(0, usableDays).map((value, index) => ({
+        day: startDay + index + 1,
+        timestamp: null,
+        kwh: positiveFiniteValue(value),
+      })),
+      high_points: high.slice(0, usableDays).map((value, index) => ({
+        day: startDay + index + 1,
+        timestamp: null,
+        kwh: positiveFiniteValue(value),
+      })),
       quantiles: { low: bandKeys.low, high: bandKeys.high },
     };
   }
@@ -769,6 +866,61 @@
     };
   }
 
+  function buildPowerGroundTruthDailySeries(response, originalSeries, period, billingWindow) {
+    const forecastResponse = response && response.forecast ? response.forecast : null;
+    const context = forecastResponse && forecastResponse.context ? forecastResponse.context : null;
+    if (!context || context.mode !== "range") return null;
+
+    const forecast = (forecastResponse.forecasts || [])[0];
+    const original = forecast
+      ? originalSeriesById(originalSeries).get(String(forecast.id))
+      : null;
+    const values = original && Array.isArray(original.values) ? original.values : [];
+    const timestamps = original && original.timestamps && original.timestamps.length === values.length
+      ? original.timestamps
+      : null;
+    if (!values.length || !timestamps) return null;
+
+    const year = integerOrNull(period.year);
+    const month = integerOrNull(period.month);
+    const daysInMonth = integerOrNull(period.days_in_month);
+    const monthStart = utcDayMillis(year, month, 1);
+    const monthEnd = utcDayMillis(year, month, daysInMonth);
+    const observedStart = timestampDayMillis(billingWindow.start_timestamp) || monthStart;
+    const observedEnd = timestampDayMillis(billingWindow.end_timestamp);
+    if (monthStart == null || monthEnd == null || observedStart == null || observedEnd == null) {
+      return null;
+    }
+    if (observedEnd < monthStart || observedEnd > monthEnd) return null;
+
+    const entries = timestamps.map((timestamp, index) => ({
+      millis: timestampDayMillis(timestamp),
+      value: positiveFiniteValue(values[index]),
+    })).filter((entry) => entry.millis != null);
+
+    const futureEntries = entries.filter((entry) => (
+      entry.millis > observedEnd && entry.millis >= monthStart && entry.millis <= monthEnd
+    ));
+    if (!futureEntries.length) return null;
+
+    const gtEnd = Math.max(...futureEntries.map((entry) => entry.millis));
+    const included = entries.filter((entry) => (
+      entry.millis >= observedStart
+      && entry.millis >= monthStart
+      && entry.millis <= gtEnd
+      && entry.millis <= monthEnd
+    ));
+    if (!included.length) return null;
+
+    return {
+      points: included.map((entry) => ({
+        day: new Date(entry.millis).getUTCDate(),
+        timestamp: dateOnlyFromMillis(entry.millis),
+        kwh: entry.value,
+      })),
+    };
+  }
+
   function buildPowerGroundTruthSummary(response, originalSeries, period, billingWindow) {
     const series = buildPowerGroundTruthCumulativeSeries(
       response,
@@ -815,7 +967,38 @@
     const maxKwh = Math.max(1, ...allPoints.map((point) => point.kwh));
     const maxDay = summary.period.days_in_month
       || Math.max(1, ...allPoints.map((point) => point.day));
-    return { series, interval, max_day: maxDay, max_kwh: maxKwh };
+    return { mode: "cumulative", series, interval, max_day: maxDay, max_kwh: maxKwh };
+  }
+
+  function buildPowerDailyChart(response, originalSeries, summary) {
+    const observed = buildPowerObservedDailySeries(
+      response,
+      summary.period,
+      summary.period.billing_window || {},
+    );
+    const forecast = buildPowerForecastDailySeries(response, summary);
+    const interval = buildPowerForecastDailyInterval(response, summary);
+    const gt = buildPowerGroundTruthDailySeries(
+      response,
+      originalSeries,
+      summary.period,
+      summary.period.billing_window || {},
+    );
+    const series = [
+      { id: "observed", label: "관측 일별", points: observed },
+      { id: "forecast", label: "예측 일별", points: forecast },
+    ];
+    if (gt && gt.points.length) {
+      series.push({ id: "ground_truth", label: "실제 일별(GT)", points: gt.points });
+    }
+    const intervalPoints = interval
+      ? interval.low_points.concat(interval.high_points)
+      : [];
+    const allPoints = series.flatMap((item) => item.points).concat(intervalPoints);
+    const maxKwh = Math.max(1, ...allPoints.map((point) => point.kwh));
+    const maxDay = summary.period.days_in_month
+      || Math.max(1, ...allPoints.map((point) => point.day));
+    return { mode: "daily", series, interval, max_day: maxDay, max_kwh: maxKwh };
   }
 
   function buildPowerMonthlySummary(response, originalSeries = []) {
@@ -864,6 +1047,7 @@
         active_tier: bill.active_tier || response.label || "",
         next_tier: nextTier ? nextTier.tier || "" : "",
         next_tier_remaining_kwh: nextTier ? numberOrNull(nextTier.remaining_kwh) : null,
+        tier_schedule: normalizePowerTierSchedule(bill.tier_schedule),
       },
     };
     summary.ground_truth = buildPowerGroundTruthSummary(
@@ -872,7 +1056,11 @@
       period,
       billingWindow,
     );
-    summary.chart = buildPowerCumulativeChart(response, originalSeries, summary);
+    summary.charts = {
+      daily: buildPowerDailyChart(response, originalSeries, summary),
+      cumulative: buildPowerCumulativeChart(response, originalSeries, summary),
+    };
+    summary.chart = summary.charts.cumulative;
     return summary;
   }
 

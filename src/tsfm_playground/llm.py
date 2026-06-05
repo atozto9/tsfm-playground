@@ -149,13 +149,19 @@ class FakeTextGenerator:
 
     def _generate_power_bill(self, facts: dict[str, Any]) -> str:
         exact = facts.get("exact_output_values", {})
+        current_date = exact.get("billing_current_date", "")
         current = exact.get("current_cumulative", "현재 누적 사용량")
         projected = exact.get("projected_month_total", "월말 예측 사용량")
         tier = exact.get("active_tier", "누진 구간")
         estimated = exact.get("estimated_bill", "예상 전기요금")
         risk_message = exact.get("risk_message", "")
+        usage_subject = (
+            f"{current_date} 누적 사용량"
+            if current_date
+            else "현재 누적 사용량"
+        )
         return (
-            f"현재 누적 사용량은 {current}이고 월말 예측 사용량은 {projected}입니다. "
+            f"{usage_subject}은 {current}이고 월말 예측 사용량은 {projected}입니다. "
             f"적용 누진 구간은 {tier}이며 예상 전기요금은 {estimated}입니다. "
             f"{risk_message}"
         ).strip()
@@ -169,8 +175,9 @@ class FakeTextGenerator:
         comparison = exact.get("comparison_channel", "비교 채널 없음")
         count = exact.get("anomaly_count", "0개")
         point_count = exact.get("anomaly_point_count", "")
-        count_text = f"총 {count} 구간"
-        if point_count:
+        duration_summary = exact.get("anomaly_duration_summary", "")
+        count_text = duration_summary or f"총 {count} 구간"
+        if point_count and not duration_summary:
             count_text = f"{count_text}({point_count})"
         basis = exact.get("detection_basis", "forecast band 밖")
         score = exact.get("breach_score", "없음")
@@ -626,6 +633,13 @@ def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmRe
         or not result.text
     ):
         return result
+    result = _validated_power_bill_result(response, result)
+    if result.status != "generated" or not result.text:
+        return result
+    return _validated_power_current_date_result(response, result)
+
+
+def _validated_power_bill_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
     expected_bill = _expected_power_bill_krw(response)
     if expected_bill is None:
         return result
@@ -644,6 +658,28 @@ def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmRe
     )
 
 
+def _validated_power_current_date_result(
+    response: UsecaseResponse,
+    result: LlmResult,
+) -> LlmResult:
+    expected_date = _expected_power_current_date(response)
+    if not expected_date:
+        return result
+    text, validation = _enforce_power_current_date_text(result.text, expected_date)
+    if validation["status"] == "ok":
+        return result
+    extra = dict(result.extra or {})
+    extra["date_validation"] = validation
+    return LlmResult(
+        status="generated",
+        provider=result.provider,
+        model_id=result.model_id,
+        text=text,
+        error=None,
+        extra=extra,
+    )
+
+
 def _expected_power_bill_krw(response: UsecaseResponse) -> int | None:
     bill = response.raw.get("bill")
     if isinstance(bill, dict):
@@ -658,6 +694,20 @@ def _expected_power_bill_krw(response: UsecaseResponse) -> int | None:
         if isinstance(value, int | float):
             return int(value)
     return None
+
+
+def _expected_power_current_date(response: UsecaseResponse) -> str | None:
+    prompt = response.raw.get("llm_prompt")
+    if not isinstance(prompt, dict):
+        return None
+    facts = prompt.get("user", {}).get("facts", {})
+    if not isinstance(facts, dict):
+        return None
+    exact = facts.get("exact_output_values", {})
+    if not isinstance(exact, dict):
+        return None
+    value = exact.get("billing_current_date")
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _enforce_expected_bill_text(text: str, expected_bill: int) -> tuple[str | None, dict[str, Any]]:
@@ -691,6 +741,35 @@ def _enforce_expected_bill_text(text: str, expected_bill: int) -> tuple[str | No
         "status": "rejected_missing_expected_bill",
         "expected_bill_krw": expected_bill,
         "found_krw_amounts": [match.group("amount") for match in amounts],
+    }
+
+
+def _enforce_power_current_date_text(text: str, expected_date: str) -> tuple[str, dict[str, Any]]:
+    compact_expected = re.sub(r"\s+", "", expected_date)
+    compact_text = re.sub(r"\s+", "", text)
+    if compact_expected in compact_text:
+        return text, {"status": "ok", "expected_current_date": expected_date}
+
+    match = re.fullmatch(
+        r"(?P<year>\d{4})년\s*(?P<month>\d{1,2})월\s*(?P<day>\d{1,2})일\s*현재",
+        expected_date,
+    )
+    if match:
+        year = re.escape(match.group("year"))
+        month = re.escape(match.group("month"))
+        month_level_current = re.compile(
+            rf"{year}\s*년\s*{month}\s*월(?:\s*\d{{1,2}}\s*일)?\s*현재"
+        )
+        corrected, count = month_level_current.subn(expected_date, text, count=1)
+        if count:
+            return corrected, {
+                "status": "corrected_current_date",
+                "expected_current_date": expected_date,
+            }
+
+    return f"{expected_date} {text}", {
+        "status": "prefixed_current_date",
+        "expected_current_date": expected_date,
     }
 
 

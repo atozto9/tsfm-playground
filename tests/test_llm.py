@@ -88,6 +88,26 @@ def _power_response_with_bill() -> UsecaseResponse:
     )
 
 
+def _power_response_with_bill_and_current_date() -> UsecaseResponse:
+    response = _power_response_with_bill()
+    return response.model_copy(
+        update={
+            "raw": {
+                **response.raw,
+                "llm_prompt": {
+                    "user": {
+                        "facts": {
+                            "exact_output_values": {
+                                "billing_current_date": "2026년 6월 5일 현재",
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    )
+
+
 def test_apply_llm_description_keeps_deterministic_text_for_contract_echo():
     response = apply_llm_description(
         _power_response(),
@@ -152,6 +172,22 @@ def test_apply_llm_description_rejects_untrusted_multi_amount_bill_text():
     assert (
         response.raw["llm"]["extra"]["validation"]["status"]
         == "rejected_missing_expected_bill"
+    )
+
+
+def test_apply_llm_description_corrects_month_only_current_date():
+    response = apply_llm_description(
+        _power_response_with_bill_and_current_date(),
+        StaticLlmManager(
+            "2026 년 6 월 현재 누적 사용량은 120kWh이고 예상 전기요금은 24,200원입니다."
+        ),
+    )
+
+    assert "2026년 6월 5일 현재" in response.text_description
+    assert "2026 년 6 월 현재" not in response.text_description
+    assert (
+        response.raw["llm"]["extra"]["date_validation"]["status"]
+        == "corrected_current_date"
     )
 
 
