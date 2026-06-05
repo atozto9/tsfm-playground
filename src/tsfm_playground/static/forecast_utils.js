@@ -507,12 +507,12 @@
     const label = forecast.name || original.name || forecast.id;
     return {
       type: "scatter",
-      mode: "lines+markers",
+      mode: "lines",
       name: `${label} GT`,
       x,
       y: values.slice(start, end),
-      line: { dash: "dot", width: 2 },
-      marker: { size: 5, symbol: "circle-open" },
+      line: { dash: "dash", width: 1.45 },
+      opacity: 0.72,
       meta: { role: "ground-truth", seriesId: forecast.id, startIndex: start },
     };
   }
@@ -571,6 +571,21 @@
     return new Date(millis).toISOString().slice(0, 10);
   }
 
+  function timestampsWithinPeriod(timestamps, period) {
+    if (!timestamps || !timestamps.length) return false;
+    const year = integerOrNull(period && period.year);
+    const month = integerOrNull(period && period.month);
+    const daysInMonth = integerOrNull(period && period.days_in_month);
+    if (year == null || month == null || daysInMonth == null) return true;
+    const monthStart = utcDayMillis(year, month, 1);
+    const monthEnd = utcDayMillis(year, month, daysInMonth);
+    if (monthStart == null || monthEnd == null) return false;
+    return timestamps.every((timestamp) => {
+      const millis = timestampDayMillis(timestamp);
+      return millis != null && millis >= monthStart && millis <= monthEnd;
+    });
+  }
+
   function positiveFiniteValue(value) {
     const number = Number(value);
     return Number.isFinite(number) && number > 0 ? number : 0;
@@ -615,7 +630,11 @@
     const timestamps = echo.timestamps && echo.timestamps.length === values.length
       ? echo.timestamps.slice(start, end)
       : null;
-    return cumulativePointsFromDailyValues(observedValues, { timestamps, startDay: 1 });
+    const alignedTimestamps = timestampsWithinPeriod(timestamps, period) ? timestamps : null;
+    return cumulativePointsFromDailyValues(observedValues, {
+      timestamps: alignedTimestamps,
+      startDay: 1,
+    });
   }
 
   function buildPowerForecastCumulativeSeries(response, summary) {
@@ -710,6 +729,7 @@
     if (monthStart == null || monthEnd == null || observedStart == null || observedEnd == null) {
       return null;
     }
+    if (observedEnd < monthStart || observedEnd > monthEnd) return null;
 
     const entries = timestamps.map((timestamp, index) => ({
       millis: timestampDayMillis(timestamp),
@@ -723,7 +743,10 @@
 
     const gtEnd = Math.max(...futureEntries.map((entry) => entry.millis));
     const included = entries.filter((entry) => (
-      entry.millis >= observedStart && entry.millis <= gtEnd
+      entry.millis >= observedStart
+      && entry.millis >= monthStart
+      && entry.millis <= gtEnd
+      && entry.millis <= monthEnd
     ));
     if (!included.length) return null;
 

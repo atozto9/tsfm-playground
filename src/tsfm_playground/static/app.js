@@ -534,6 +534,8 @@ const REAL_POWER_DEMO_ROWS = `
 `;
 const TEMPERATURE_DEMO_CONTEXT_LENGTH = 512;
 const TEMPERATURE_DEMO_HORIZON = 16;
+const TEMPERATURE_DEMO_CONTEXT_START = 280;
+const TEMPERATURE_DEMO_CONTEXT_END = 473;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
@@ -565,11 +567,20 @@ function timestampRange(startTimestamp, length, stepMinutes) {
   ));
 }
 
+function normalTemperatureBaseline(sourceIndex, roomOffset = 0) {
+  const dayStep = sourceIndex % 144;
+  const day = Math.floor(sourceIndex / 144);
+  const dailyCycle = Math.sin(((dayStep - 48) / 144) * Math.PI * 2) * 0.28;
+  const activityRipple = Math.sin((sourceIndex / 36) * Math.PI * 2) * 0.045;
+  const slowDrift = Math.sin((day / 7) * Math.PI * 2) * 0.06;
+  return Number((21.38 + roomOffset + dailyCycle + activityRipple + slowDrift).toFixed(2));
+}
+
 function syntheticLivingTemperature(sourceIndex) {
   if (Object.prototype.hasOwnProperty.call(TEMPERATURE_DEMO_LIVING_OVERRIDES, sourceIndex)) {
     return TEMPERATURE_DEMO_LIVING_OVERRIDES[sourceIndex];
   }
-  return 21.5;
+  return normalTemperatureBaseline(sourceIndex, 0.04);
 }
 
 function buildSyntheticTemperatureDemo() {
@@ -582,7 +593,6 @@ function buildSyntheticTemperatureDemo() {
     living: Array.from({ length }, (_item, index) => (
       syntheticLivingTemperature(TEMPERATURE_DEMO_SOURCE_START_INDEX + index)
     )),
-    bed1: Array.from({ length }, () => 21.4),
     context: {
       source: {
         dataset: "synthetic_corpus",
@@ -594,7 +604,6 @@ function buildSyntheticTemperatureDemo() {
         start_timestamp: TEMPERATURE_DEMO_START_TIMESTAMP,
         end_timestamp: TEMPERATURE_DEMO_END_TIMESTAMP,
       },
-      scenario_tag: "ventilation",
       room: "living",
       context_points: TEMPERATURE_DEMO_CONTEXT_LENGTH,
       holdout_points: TEMPERATURE_DEMO_HORIZON,
@@ -605,20 +614,15 @@ function buildSyntheticTemperatureDemo() {
         anomaly_score: 1.0,
       },
       expected_range: {
-        low: 21.41,
-        median: 21.465,
-        high: 21.57,
-      },
-      comparison: {
-        series: "temperature_bed1",
-        temperature_bed1_at_anchor: 21.4,
+        low: 21.28,
+        median: 21.55,
+        high: 21.74,
       },
       events: [
         {
           type: "window_open",
           label: "거실 창문 열림",
           timestamp: "2026-04-19T11:00:00",
-          relation: "leading",
           sensor_id: "contact_window_living",
           description: "환기 시작 이벤트",
         },
@@ -626,7 +630,6 @@ function buildSyntheticTemperatureDemo() {
           type: "window_closed",
           label: "거실 창문 닫힘",
           timestamp: "2026-04-19T11:20:00",
-          relation: "lagging",
           sensor_id: "contact_window_living",
           description: "환기 종료 이벤트",
         },
@@ -724,6 +727,21 @@ function styleTrace(trace, index) {
   let color = index % 2 === 0 ? getCssVar("--chart-line", "#2866cc") : "#4fb286";
   if (role === "input-full" || role === "input-context") color = seriesColor(seriesIndex);
   if (role === "ground-truth") color = getCssVar("--gt-line", "#a46513");
+  if (role === "ground-truth") {
+    const styled = {
+      ...trace,
+      mode: "lines",
+      line: {
+        color,
+        ...(trace.line || {}),
+        dash: "dash",
+        width: 1.45,
+      },
+      opacity: 0.72,
+    };
+    delete styled.marker;
+    return styled;
+  }
   return {
     ...trace,
     line: {
@@ -2223,7 +2241,7 @@ function renderEventItem(event) {
   head.className = "event-head";
   const label = document.createElement("span");
   label.className = "event-label";
-  label.textContent = `${event.label} · step ${event.index}`;
+  label.textContent = eventTitleText(event);
   const severity = document.createElement("span");
   severity.className = `event-severity ${statusClass(event.severity)}`.trim();
   severity.textContent = event.severity;
@@ -2233,6 +2251,461 @@ function renderEventItem(event) {
   description.textContent = event.description;
   item.append(head, description);
   return item;
+}
+
+function eventTitleText(event) {
+  const position = eventPositionLabel(event);
+  const label = event.display_label || event.label;
+  if (event.source === "input_context") {
+    return compactParts(["입력 이벤트", position, label]);
+  }
+  return compactParts([label, position]);
+}
+
+function eventPositionLabel(event) {
+  if (event.time_range) return event.time_range;
+  const timestamp = shortTimestampLabel(event.timestamp);
+  if (timestamp) return timestamp;
+  return Number.isFinite(Number(event.index)) ? `step ${event.index}` : "";
+}
+
+function numericValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function formatTemperatureValue(value, maximumFractionDigits = 1) {
+  const number = numericValue(value);
+  if (number == null) return "";
+  return `${formatTooltipNumber(number, maximumFractionDigits)} °C`;
+}
+
+function formatPercentValue(value, maximumFractionDigits = 1) {
+  const number = numericValue(value);
+  if (number == null) return "";
+  return `${(number * 100).toFixed(maximumFractionDigits)}%`;
+}
+
+function shortTimestampLabel(value) {
+  const text = String(value || "");
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(text);
+  if (match) return `${match[4]}:${match[5]}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text.slice(5);
+  return text || "";
+}
+
+function temperatureBandLabel(assessment) {
+  const band = assessment && assessment.band ? assessment.band : {};
+  const low = band.low_key || "?";
+  const high = band.high_key || "?";
+  return `q${low}~q${high}`;
+}
+
+function temperatureChartPoint(point, chart, box) {
+  const maxOffset = Math.max(1, chart.points.length - 1);
+  const ySpan = Math.max(0.001, chart.max - chart.min);
+  const xRatio = chart.points.length <= 1 ? 0.5 : point.offset / maxOffset;
+  const yRatio = (Number(point.value) - chart.min) / ySpan;
+  return {
+    x: box.left + (Math.max(0, Math.min(1, xRatio)) * box.width),
+    y: box.top + ((1 - Math.max(0, Math.min(1, yRatio))) * box.height),
+  };
+}
+
+function temperatureChartPath(points, chart, box) {
+  return points.map((point, index) => {
+    const coord = temperatureChartPoint(point, chart, box);
+    return `${index ? "L" : "M"} ${coord.x.toFixed(1)} ${coord.y.toFixed(1)}`;
+  }).join(" ");
+}
+
+function temperatureBandPath(chart, box) {
+  const high = chart.points.map((point) => (
+    temperatureChartPoint({ offset: point.offset, value: point.high }, chart, box)
+  ));
+  const low = chart.points.slice().reverse().map((point) => (
+    temperatureChartPoint({ offset: point.offset, value: point.low }, chart, box)
+  ));
+  return high.concat(low).map((coord, index) => (
+    `${index ? "L" : "M"} ${coord.x.toFixed(1)} ${coord.y.toFixed(1)}`
+  )).join(" ") + " Z";
+}
+
+function temperatureAnomalySegments(assessment, indexToOffset) {
+  const summaries = Array.isArray(assessment.segment_summaries)
+    ? assessment.segment_summaries
+    : [];
+  const fromSummaries = summaries
+    .map((segment) => {
+      const startIndex = Number(segment.start_index);
+      const endIndex = Number(segment.end_index);
+      if (
+        !Number.isInteger(startIndex)
+        || !Number.isInteger(endIndex)
+        || !indexToOffset.has(startIndex)
+        || !indexToOffset.has(endIndex)
+      ) {
+        return null;
+      }
+      return {
+        startIndex,
+        endIndex,
+        startOffset: indexToOffset.get(startIndex),
+        endOffset: indexToOffset.get(endIndex),
+        count: Number(segment.point_count) || 1,
+        severity: segment.severity || "warning",
+        value: numericValue(segment.representative_actual),
+        observedMin: numericValue(segment.observed_min),
+        observedMax: numericValue(segment.observed_max),
+        maxBreachScore: numericValue(segment.max_breach_score),
+        timeRange: segment.time_range || "",
+      };
+    })
+    .filter(Boolean);
+  if (fromSummaries.length) return fromSummaries;
+
+  const pointEvents = Array.isArray(assessment.point_events) ? assessment.point_events : [];
+  const ordered = pointEvents
+    .map((event) => ({
+      index: Number(event.index),
+      severity: event.severity || "warning",
+      value: numericValue(event.value),
+    }))
+    .filter((event) => Number.isInteger(event.index) && indexToOffset.has(event.index))
+    .sort((left, right) => left.index - right.index);
+  if (!ordered.length) return [];
+  const groups = [];
+  ordered.forEach((event) => {
+    const lastGroup = groups[groups.length - 1];
+    if (!lastGroup || event.index !== lastGroup[lastGroup.length - 1].index + 1) {
+      groups.push([event]);
+    } else {
+      lastGroup.push(event);
+    }
+  });
+  return groups.map((group) => ({
+    startIndex: group[0].index,
+    endIndex: group[group.length - 1].index,
+    startOffset: indexToOffset.get(group[0].index),
+    endOffset: indexToOffset.get(group[group.length - 1].index),
+    count: group.length,
+    severity: group.some((event) => event.severity === "critical") ? "critical" : "warning",
+    value: group.find((event) => event.value != null)?.value,
+    observedMin: null,
+    observedMax: null,
+    maxBreachScore: null,
+    timeRange: "",
+  }));
+}
+
+function buildTemperatureAnomalyChart(assessment) {
+  if (!assessment || !Array.isArray(assessment.comparisons)) return null;
+  const points = assessment.comparisons
+    .map((item, offset) => ({
+      offset,
+      index: Number(item.index),
+      timestamp: item.timestamp || "",
+      actual: numericValue(item.actual),
+      median: numericValue(item.forecast_median),
+      low: numericValue(item.low),
+      high: numericValue(item.high),
+      direction: item.direction || "normal",
+    }))
+    .filter((point) => (
+      Number.isInteger(point.index)
+      && point.actual != null
+      && point.low != null
+      && point.high != null
+    ));
+  if (!points.length) return null;
+  const values = points.flatMap((point) => [
+    point.actual,
+    point.low,
+    point.high,
+    point.median,
+  ]).filter((value) => value != null);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const padding = Math.max(0.08, (max - min) * 0.18);
+  const indexToOffset = new Map(points.map((point) => [point.index, point.offset]));
+  return {
+    points,
+    min: min - padding,
+    max: max + padding,
+    segments: temperatureAnomalySegments(assessment, indexToOffset),
+  };
+}
+
+function appendTemperatureSegmentRects(svg, chart, box) {
+  if (!chart.segments.length) return;
+  const maxOffset = Math.max(1, chart.points.length - 1);
+  const cellWidth = chart.points.length <= 1 ? box.width : box.width / maxOffset;
+  chart.segments.forEach((segment) => {
+    const left = temperatureChartPoint(
+      { offset: segment.startOffset, value: chart.min },
+      chart,
+      box,
+    ).x - (cellWidth * 0.45);
+    const right = temperatureChartPoint(
+      { offset: segment.endOffset, value: chart.min },
+      chart,
+      box,
+    ).x + (cellWidth * 0.45);
+    const rect = svgNode("rect", {
+      class: `temperature-anomaly-range ${statusClass(segment.severity)}`.trim(),
+      x: Math.max(box.left, left).toFixed(1),
+      y: box.top,
+      width: Math.max(2, Math.min(box.left + box.width, right) - Math.max(box.left, left)).toFixed(1),
+      height: box.height,
+      rx: 4,
+    });
+    const title = svgNode("title");
+    title.textContent = compactParts([
+      `step ${segment.startIndex}~${segment.endIndex}`,
+      `${segment.count}개 시점`,
+      segment.severity || "",
+    ]);
+    rect.appendChild(title);
+    svg.appendChild(rect);
+  });
+}
+
+function appendTemperatureAnomalyLine(svg, chart, box) {
+  chart.segments.forEach((segment) => {
+    const points = chart.points
+      .filter((point) => point.index >= segment.startIndex && point.index <= segment.endIndex)
+      .map((point) => ({ offset: point.offset, value: point.actual }));
+    if (!points.length) return;
+    if (points.length === 1) {
+      const coord = temperatureChartPoint(points[0], chart, box);
+      svg.appendChild(svgNode("circle", {
+        class: `temperature-anomaly-dot ${statusClass(segment.severity)}`.trim(),
+        cx: coord.x.toFixed(1),
+        cy: coord.y.toFixed(1),
+        r: 3.5,
+      }));
+      return;
+    }
+    svg.appendChild(svgNode("path", {
+      class: `temperature-anomaly-line ${statusClass(segment.severity)}`.trim(),
+      d: temperatureChartPath(points, chart, box),
+    }));
+  });
+}
+
+function renderTemperatureAnomalyGraph(assessment) {
+  const chart = buildTemperatureAnomalyChart(assessment);
+  if (!chart) return null;
+  const root = document.createElement("div");
+  root.className = "temperature-anomaly-graph";
+  const svg = svgNode("svg", {
+    viewBox: "0 0 360 178",
+    role: "img",
+    "aria-label": "이상온도 탐지 구간 그래프",
+  });
+  const box = { left: 36, top: 14, width: 314, height: 126 };
+  [0, 0.5, 1].forEach((ratio) => {
+    const y = box.top + ((1 - ratio) * box.height);
+    svg.appendChild(svgNode("line", {
+      class: "temperature-anomaly-grid",
+      x1: box.left,
+      x2: box.left + box.width,
+      y1: y.toFixed(1),
+      y2: y.toFixed(1),
+    }));
+  });
+  svg.appendChild(svgNode("line", {
+    class: "temperature-anomaly-axis",
+    x1: box.left,
+    x2: box.left,
+    y1: box.top,
+    y2: box.top + box.height,
+  }));
+  svg.appendChild(svgNode("line", {
+    class: "temperature-anomaly-axis",
+    x1: box.left,
+    x2: box.left + box.width,
+    y1: box.top + box.height,
+    y2: box.top + box.height,
+  }));
+  appendTemperatureSegmentRects(svg, chart, box);
+  svg.appendChild(svgNode("path", {
+    class: "temperature-anomaly-band",
+    d: temperatureBandPath(chart, box),
+  }));
+  const medianPoints = chart.points
+    .filter((point) => point.median != null)
+    .map((point) => ({ offset: point.offset, value: point.median }));
+  if (medianPoints.length > 1) {
+    svg.appendChild(svgNode("path", {
+      class: "temperature-anomaly-median",
+      d: temperatureChartPath(medianPoints, chart, box),
+    }));
+  }
+  svg.appendChild(svgNode("path", {
+    class: "temperature-anomaly-actual",
+    d: temperatureChartPath(chart.points.map((point) => ({
+      offset: point.offset,
+      value: point.actual,
+    })), chart, box),
+  }));
+  appendTemperatureAnomalyLine(svg, chart, box);
+  const yTop = svgNode("text", {
+    class: "temperature-anomaly-axis-label",
+    x: 4,
+    y: box.top + 4,
+  });
+  yTop.textContent = formatTemperatureValue(chart.max, 1);
+  const yBottom = svgNode("text", {
+    class: "temperature-anomaly-axis-label",
+    x: 4,
+    y: box.top + box.height + 4,
+  });
+  yBottom.textContent = formatTemperatureValue(chart.min, 1);
+  const firstPoint = chart.points[0];
+  const lastPoint = chart.points[chart.points.length - 1];
+  const xStart = svgNode("text", {
+    class: "temperature-anomaly-axis-label",
+    x: box.left,
+    y: 166,
+  });
+  xStart.textContent = shortTimestampLabel(firstPoint.timestamp) || `step ${firstPoint.index}`;
+  const xEnd = svgNode("text", {
+    class: "temperature-anomaly-axis-label",
+    x: box.left + box.width,
+    y: 166,
+    "text-anchor": "end",
+  });
+  xEnd.textContent = shortTimestampLabel(lastPoint.timestamp) || `step ${lastPoint.index}`;
+  svg.append(yTop, yBottom, xStart, xEnd);
+  root.appendChild(svg);
+
+  const legend = document.createElement("div");
+  legend.className = "temperature-anomaly-legend";
+  [
+    ["band", `${temperatureBandLabel(assessment)} band`],
+    ["actual", "실측 온도"],
+    ["median", "예측 중앙값"],
+    ["range", "이상 구간"],
+  ].forEach(([id, text]) => {
+    const item = document.createElement("span");
+    item.className = "temperature-anomaly-legend-item";
+    const swatch = document.createElement("span");
+    swatch.className = `temperature-anomaly-swatch temperature-anomaly-${id}`;
+    const label = document.createElement("span");
+    label.textContent = text;
+    item.append(swatch, label);
+    legend.appendChild(item);
+  });
+  root.appendChild(legend);
+  return root;
+}
+
+function temperatureAnomalySummary(assessment) {
+  const segmentCount = Number(assessment.anomaly_segment_count) || 0;
+  const pointCount = Number(assessment.anomaly_point_count) || 0;
+  const coverage = assessment.coverage || {};
+  return compactParts([
+    `${segmentCount}개 구간`,
+    pointCount ? `${pointCount}개 시점` : "",
+    `${temperatureBandLabel(assessment)} 밖`,
+    coverage.matched_points ? `${coverage.matched_points} point 비교` : "",
+  ]);
+}
+
+function temperatureSegmentDirectionLabel(direction) {
+  if (direction === "drop") return "하락";
+  if (direction === "rise") return "상승";
+  if (direction === "mixed") return "혼합";
+  return "이탈";
+}
+
+function temperatureSegmentObservedRange(segment) {
+  const low = numericValue(segment.observed_min);
+  const high = numericValue(segment.observed_max);
+  if (low != null && high != null) {
+    if (Math.abs(low - high) < 1e-9) return formatTemperatureValue(low);
+    return `${formatTemperatureValue(low)}~${formatTemperatureValue(high)}`;
+  }
+  const representative = numericValue(segment.representative_actual);
+  return representative != null ? formatTemperatureValue(representative) : "";
+}
+
+function renderTemperatureSegmentList(assessment) {
+  const summaries = Array.isArray(assessment.segment_summaries)
+    ? assessment.segment_summaries
+    : [];
+  if (!summaries.length) return null;
+  const list = document.createElement("div");
+  list.className = "temperature-segment-list";
+  summaries.slice(0, 5).forEach((segment, index) => {
+    const row = document.createElement("div");
+    row.className = "temperature-segment-row";
+    const head = document.createElement("div");
+    head.className = "temperature-segment-head";
+    const title = document.createElement("span");
+    title.className = "temperature-segment-title";
+    const rangeLabel = segment.time_range || segment.index_range || `구간 ${index + 1}`;
+    title.textContent = `${segment.ordinal || index + 1}구간 · ${rangeLabel}`;
+    const severity = document.createElement("span");
+    severity.className = `event-severity ${statusClass(segment.severity || "warning")}`.trim();
+    severity.textContent = segment.severity || "info";
+    head.append(title, severity);
+
+    const detail = document.createElement("div");
+    detail.className = "temperature-segment-detail";
+    const detailRange = segment.time_range || segment.index_range;
+    detail.textContent = compactParts([
+      detailRange ? `탐지 ${detailRange}` : "",
+      segment.point_count ? `${segment.point_count}개 시점` : "",
+      temperatureSegmentDirectionLabel(segment.direction),
+      temperatureSegmentObservedRange(segment)
+        ? `관측 ${temperatureSegmentObservedRange(segment)}`
+        : "",
+      numericValue(segment.max_breach_score) != null
+        ? `이탈 배율 ${formatTooltipNumber(segment.max_breach_score, 2)}x`
+        : "",
+    ]);
+    row.append(head, detail);
+    list.appendChild(row);
+  });
+  if (summaries.length > 5) {
+    const more = document.createElement("div");
+    more.className = "temperature-segment-detail";
+    more.textContent = `외 ${summaries.length - 5}개 구간`;
+    list.appendChild(more);
+  }
+  return list;
+}
+
+function renderTemperatureAnomalyPanel(response) {
+  const assessment = response && response.raw ? response.raw.forecast_anomaly : null;
+  if (!assessment || !Array.isArray(assessment.comparisons) || !assessment.comparisons.length) {
+    return null;
+  }
+  const panel = document.createElement("div");
+  panel.className = "temperature-anomaly-panel";
+  const head = document.createElement("div");
+  head.className = "temperature-anomaly-head";
+  const title = document.createElement("span");
+  title.className = "temperature-anomaly-title";
+  title.textContent = "이상온도 구간";
+  const status = document.createElement("span");
+  status.className = `event-severity ${statusClass(response.status)}`.trim();
+  status.textContent = response.status;
+  head.append(title, status);
+  panel.appendChild(head);
+
+  const meta = document.createElement("div");
+  meta.className = "temperature-anomaly-meta";
+  meta.textContent = temperatureAnomalySummary(assessment);
+  panel.appendChild(meta);
+
+  const graph = renderTemperatureAnomalyGraph(assessment);
+  if (graph) panel.appendChild(graph);
+  const segmentList = renderTemperatureSegmentList(assessment);
+  if (segmentList) panel.appendChild(segmentList);
+  return panel;
 }
 
 function formatKwh(value, maximumFractionDigits = 1) {
@@ -2628,7 +3101,46 @@ function displayUsecaseLabel(response) {
   if (response.usecase_id === "power_tax_forecast") {
     return "월말 전기요금 예측";
   }
+  if (response.usecase_id === "temperature_anomaly") {
+    const segmentCount = Number(
+      response.raw?.forecast_anomaly?.anomaly_segment_count
+      ?? response.raw?.anomaly_segment_count,
+    ) || 0;
+    return segmentCount > 0 ? `${segmentCount}개 이상온도 구간` : "정상 온도";
+  }
   return response.label;
+}
+
+function displayUsecaseScore(response) {
+  if (!response) return "confidence --";
+  if (response.usecase_id === "power_tax_forecast") {
+    const usage = response.raw?.usage || {};
+    const bill = response.raw?.bill || {};
+    return compactParts([
+      numericValue(usage.projected_month_kwh) != null
+        ? `월말 ${formatKwh(usage.projected_month_kwh)}`
+        : "",
+      bill.active_tier || response.label || "",
+    ]);
+  }
+  if (response.usecase_id === "temperature_anomaly") {
+    const segmentCount = Number(
+      response.raw?.forecast_anomaly?.anomaly_segment_count
+      ?? response.raw?.anomaly_segment_count,
+    ) || 0;
+    const pointCount = Number(
+      response.raw?.forecast_anomaly?.anomaly_point_count
+      ?? response.raw?.anomaly_point_count,
+    ) || 0;
+    return compactParts([
+      segmentCount ? `${segmentCount}개 구간` : "정상 온도",
+      pointCount ? `${pointCount}개 시점` : "",
+    ]);
+  }
+  const confidenceValue = numericValue(response.confidence);
+  return confidenceValue == null
+    ? "confidence --"
+    : `confidence ${(confidenceValue * 100).toFixed(1)}%`;
 }
 
 function renderUsecaseResult() {
@@ -2648,9 +3160,12 @@ function renderUsecaseResult() {
     kind.textContent = usecase ? usecase.kind : "idle";
     kind.className = "usecase-kind";
     description.className = "usecase-description";
+    let emptyScore = "confidence --";
+    if (usecase?.id === "temperature_anomaly") emptyScore = "이상 구간 --";
+    if (usecase?.id === "power_tax_forecast") emptyScore = "월말 계산 --";
     confidence.textContent = state.isRunningUsecase && state.usecaseLiveStage
       ? state.usecaseLiveStage
-      : "confidence --";
+      : emptyScore;
     label.textContent = state.isRunningUsecase ? "Running usecase" : (
       usecase ? usecase.title : "No usecase run yet."
     );
@@ -2679,7 +3194,7 @@ function renderUsecaseResult() {
   kind.className = `usecase-kind ${statusClass(response.status)}`.trim();
   confidence.textContent = state.isRunningUsecase && state.usecaseLiveStage
     ? state.usecaseLiveStage
-    : `confidence ${(response.confidence * 100).toFixed(1)}%`;
+    : displayUsecaseScore(response);
   label.textContent = displayUsecaseLabel(response);
   renderUsecaseDescription(description, state.usecaseLiveDescription || response.text_description);
   description.className = `usecase-description ${
@@ -2689,11 +3204,17 @@ function renderUsecaseResult() {
   const powerMonthlyPanel = response.usecase_id === "power_tax_forecast"
     ? renderPowerMonthlyPanel(response)
     : null;
+  const temperatureAnomalyPanel = response.usecase_id === "temperature_anomaly"
+    ? renderTemperatureAnomalyPanel(response)
+    : null;
   if (powerMonthlyPanel) {
     events.appendChild(powerMonthlyPanel);
-  } else if (response.events.length) {
-    response.events.forEach((event) => events.appendChild(renderEventItem(event)));
   } else {
+    if (temperatureAnomalyPanel) events.appendChild(temperatureAnomalyPanel);
+  }
+  if (!powerMonthlyPanel && response.events.length) {
+    response.events.forEach((event) => events.appendChild(renderEventItem(event)));
+  } else if (!powerMonthlyPanel && !temperatureAnomalyPanel) {
     const empty = document.createElement("div");
     empty.className = "empty-series";
     empty.textContent = "No events";
@@ -2850,6 +3371,7 @@ function render() {
   renderInfo();
   renderRawJson();
   updateContextControls();
+  updateTemperatureEventControls();
   updateSeriesFormControls();
   updateEditorModeControls();
   updateForecastButton();
@@ -2933,6 +3455,9 @@ function disableBusyControls(disabled) {
     "context-start-input",
     "context-end-input",
     "clear-context-btn",
+    "temperature-events-enabled",
+    "add-temperature-event-btn",
+    "clear-temperature-events-btn",
     "model-options-input",
   ].forEach((id) => {
     const node = $(id);
@@ -3135,6 +3660,276 @@ function withTemperatureActualWindow(usecaseId, body) {
   };
 }
 
+function temperatureEventsVisible() {
+  return activeUsecase()?.id === "temperature_anomaly";
+}
+
+function updateTemperatureEventControls() {
+  const panel = $("temperature-events-control");
+  if (!panel) return;
+  const visible = temperatureEventsVisible();
+  panel.hidden = !visible;
+  if (!visible) return;
+  const enabled = $("temperature-events-enabled").checked;
+  $("temperature-events-list").hidden = !enabled;
+  $("temperature-events-actions").hidden = !enabled;
+  panel.querySelectorAll("input, button").forEach((node) => {
+    node.disabled = isBusy();
+  });
+  updateTemperatureEventSummary();
+}
+
+function updateTemperatureEventSummary() {
+  const summary = $("temperature-events-summary");
+  if (!summary) return;
+  if (!$("temperature-events-enabled").checked) {
+    summary.textContent = "off";
+    return;
+  }
+  const count = readTemperatureEventRows().length;
+  summary.textContent = count ? `${count} event(s)` : "0 event";
+}
+
+function syncTemperatureEventControlsFromModelOptions(options = {}) {
+  if (!temperatureEventsVisible()) {
+    updateTemperatureEventControls();
+    return;
+  }
+  const parsed = parseModelOptionsText();
+  if (!parsed.ok) {
+    if (!options.preserveOnInvalid) {
+      $("temperature-events-enabled").checked = false;
+      renderTemperatureEventRows([]);
+    }
+    updateTemperatureEventControls();
+    return;
+  }
+  const context = parsed.value.temperature_context;
+  const events = context && typeof context === "object" && !Array.isArray(context)
+    && Array.isArray(context.events)
+    ? context.events
+    : [];
+  $("temperature-events-enabled").checked = events.length > 0;
+  renderTemperatureEventRows(events);
+  updateTemperatureEventControls();
+}
+
+function parseModelOptionsText() {
+  const text = $("model-options-input").value.trim();
+  if (!text) return { ok: true, value: {} };
+  try {
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { ok: false, value: {} };
+    }
+    return { ok: true, value };
+  } catch (_err) {
+    return { ok: false, value: {} };
+  }
+}
+
+function syncModelOptionsFromTemperatureEvents() {
+  if (!temperatureEventsVisible()) return;
+  const parsed = parseModelOptionsText();
+  const modelOptions = parsed.ok ? parsed.value : {};
+  const existingContext = modelOptions.temperature_context;
+  const temperatureContext = existingContext
+    && typeof existingContext === "object"
+    && !Array.isArray(existingContext)
+    ? { ...existingContext }
+    : {};
+  if ($("temperature-events-enabled").checked) {
+    const events = readTemperatureEventRows();
+    if (events.length) {
+      temperatureContext.events = events;
+    } else {
+      delete temperatureContext.events;
+    }
+  } else {
+    delete temperatureContext.events;
+  }
+  modelOptions.temperature_context = temperatureContext;
+  $("model-options-input").value = JSON.stringify(modelOptions, null, 2);
+  updateTemperatureEventControls();
+  refreshAfterControlChange();
+}
+
+function renderTemperatureEventRows(events) {
+  const list = $("temperature-events-list");
+  if (!list) return;
+  list.innerHTML = "";
+  events.forEach((event) => {
+    list.appendChild(createTemperatureEventRow(event));
+  });
+}
+
+function createTemperatureEventRow(event = {}) {
+  const row = document.createElement("div");
+  row.className = "temperature-event-row";
+  row.append(
+    temperatureEventField("Type", "type", event.type || "context_event", {
+      list: "temperature-event-type-options",
+    }),
+    temperatureEventField("Label", "label", event.label || ""),
+    temperatureEventField("Time", "timestamp", datetimeLocalValue(event.timestamp), {
+      type: "datetime-local",
+      step: "60",
+    }),
+    temperatureEventField("Description", "description", event.description || "", {
+      className: "temperature-event-description",
+    }),
+  );
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "temperature-event-remove";
+  remove.textContent = "Remove";
+  remove.addEventListener("click", () => {
+    row.remove();
+    syncModelOptionsFromTemperatureEvents();
+  });
+  row.appendChild(remove);
+  return row;
+}
+
+function temperatureEventField(labelText, field, value, options = {}) {
+  const label = document.createElement("label");
+  if (options.className) label.className = options.className;
+  label.textContent = labelText;
+  const input = document.createElement("input");
+  input.dataset.field = field;
+  input.value = value || "";
+  input.type = options.type || "text";
+  if (options.list) input.setAttribute("list", options.list);
+  if (options.step) input.step = options.step;
+  input.addEventListener("input", syncModelOptionsFromTemperatureEvents);
+  label.appendChild(input);
+  return label;
+}
+
+function readTemperatureEventRows() {
+  return Array.from(document.querySelectorAll(".temperature-event-row"))
+    .map((row) => {
+      const type = temperatureEventRowValue(row, "type");
+      const label = temperatureEventRowValue(row, "label");
+      const timestamp = normalizeEventTimestamp(temperatureEventRowValue(row, "timestamp"));
+      const description = temperatureEventRowValue(row, "description");
+      if (!type && !label && !timestamp && !description) return null;
+      return {
+        type: type || "context_event",
+        ...(label ? { label } : {}),
+        ...(timestamp ? { timestamp } : {}),
+        ...(description ? { description } : {}),
+      };
+    })
+    .filter(Boolean);
+}
+
+function temperatureEventRowValue(row, field) {
+  const input = row.querySelector(`[data-field="${field}"]`);
+  return input ? input.value.trim() : "";
+}
+
+function normalizeEventTimestamp(value) {
+  const text = String(value || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text)) return `${text}:00`;
+  return text;
+}
+
+function datetimeLocalValue(value) {
+  const text = String(value || "");
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/.exec(text);
+  return match ? match[1] : "";
+}
+
+function addTemperatureEventRow(event = null) {
+  const nextEvent = event || {
+    type: "context_event",
+    timestamp: defaultTemperatureEventTimestamp(),
+  };
+  $("temperature-events-list").appendChild(createTemperatureEventRow(nextEvent));
+  $("temperature-events-enabled").checked = true;
+  syncModelOptionsFromTemperatureEvents();
+}
+
+function defaultTemperatureInputEvent() {
+  return {
+    type: "window_open",
+    label: "거실 창문 열림",
+    timestamp: defaultTemperatureEventTimestamp(),
+    description: "환기 시작 이벤트",
+  };
+}
+
+function defaultTemperatureEventTimestamp() {
+  const target = selectedTemperatureTargetSeries();
+  if (!target || !Array.isArray(target.timestamps)) return "";
+  const context = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
+  if (!context.ok || context.context.mode !== "range") return "";
+  const index = Number(context.context.endIndex);
+  if (!Number.isInteger(index) || index < 0 || index >= target.timestamps.length) return "";
+  return target.timestamps[index];
+}
+
+function selectedPowerTargetSeries() {
+  const selected = selectedSeries();
+  return selected.find((series) => /daily_kwh|kwh|power|energy/i.test(`${series.name || ""} ${series.id || ""}`))
+    || selected[0]
+    || null;
+}
+
+function datePartsFromTimestamp(timestamp) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(timestamp || ""));
+  if (!match) return null;
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+  };
+}
+
+function daysInCalendarMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function withPowerRangeTariffPeriod(usecaseId, body) {
+  if (usecaseId !== "power_tax_forecast") return body;
+  const context = body.context || {};
+  if (context.mode !== "range" || context.end_index == null) return body;
+  const target = selectedPowerTargetSeries();
+  if (
+    !target
+    || !Array.isArray(target.timestamps)
+    || target.timestamps.length !== target.values.length
+  ) {
+    return body;
+  }
+  const endIndex = Number(context.end_index);
+  if (!Number.isInteger(endIndex) || endIndex <= 0 || endIndex > target.timestamps.length) {
+    return body;
+  }
+  const parts = datePartsFromTimestamp(target.timestamps[endIndex - 1]);
+  if (!parts) return body;
+  const modelOptions = { ...(body.model_options || {}) };
+  const existingTariff = modelOptions.tariff
+    && typeof modelOptions.tariff === "object"
+    && !Array.isArray(modelOptions.tariff)
+    ? modelOptions.tariff
+    : {};
+  return {
+    ...body,
+    model_options: {
+      ...modelOptions,
+      tariff: {
+        ...existingTariff,
+        year: parts.year,
+        month: parts.month,
+        current_day: parts.day,
+        days_in_month: daysInCalendarMonth(parts.year, parts.month),
+      },
+    },
+  };
+}
+
 async function runSelectedUsecase() {
   const usecase = activeUsecase();
   if (!usecase) {
@@ -3150,9 +3945,10 @@ async function runSelectedUsecase() {
   updateForecastButton();
   renderUsecaseControls();
   try {
+    const baseBody = forecastUtils.buildForecastRequest(state.series, readForecastOptions());
     const body = withTemperatureActualWindow(
       usecase.id,
-      forecastUtils.buildForecastRequest(state.series, readForecastOptions()),
+      withPowerRangeTariffPeriod(usecase.id, baseBody),
     );
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
@@ -3281,6 +4077,7 @@ function activateUsecase(usecaseId, options = {}) {
     loadUsecaseDemo();
     return;
   }
+  syncTemperatureEventControlsFromModelOptions();
   render();
 }
 
@@ -3331,11 +4128,6 @@ function temperatureDemoDefinitions() {
       values: SYNTHETIC_TEMPERATURE_DEMO.living,
       timestamps: SYNTHETIC_TEMPERATURE_DEMO.timestamps,
     },
-    {
-      name: "temperature_bed1",
-      values: SYNTHETIC_TEMPERATURE_DEMO.bed1,
-      timestamps: SYNTHETIC_TEMPERATURE_DEMO.timestamps,
-    },
   ];
 }
 
@@ -3370,11 +4162,11 @@ function usecaseDemoConfig(usecaseId) {
   }
   if (usecaseId === "temperature_anomaly") {
     return {
-      horizon: SYNTHETIC_TEMPERATURE_DEMO.horizon,
+      horizon: SYNTHETIC_TEMPERATURE_DEMO.living.length - TEMPERATURE_DEMO_CONTEXT_END,
       quantiles: [0.01, 0.5, 0.99],
       contextMode: "range",
-      contextStart: 0,
-      contextEnd: SYNTHETIC_TEMPERATURE_DEMO.contextLength,
+      contextStart: TEMPERATURE_DEMO_CONTEXT_START,
+      contextEnd: TEMPERATURE_DEMO_CONTEXT_END,
       modelOptions: temperatureDemoModelOptions(),
       series: temperatureDemoDefinitions(),
     };
@@ -3408,6 +4200,7 @@ function loadUsecaseDemo() {
   $("model-options-input").value = demo.modelOptions
     ? JSON.stringify(demo.modelOptions, null, 2)
     : "";
+  syncTemperatureEventControlsFromModelOptions();
   $("target-input").value = "value";
   $("context-tail-input").value = demo.contextTail == null ? "" : String(demo.contextTail);
   $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
@@ -3534,9 +4327,24 @@ function wireContextControls() {
     "context-end-input",
     "quantiles-input",
     "target-input",
-    "model-options-input",
   ].forEach((id) => {
     $(id).addEventListener("input", refreshAfterControlChange);
+  });
+  $("model-options-input").addEventListener("input", () => {
+    syncTemperatureEventControlsFromModelOptions({ preserveOnInvalid: true });
+    refreshAfterControlChange();
+  });
+  $("temperature-events-enabled").addEventListener("change", () => {
+    if ($("temperature-events-enabled").checked && !readTemperatureEventRows().length) {
+      renderTemperatureEventRows([defaultTemperatureInputEvent()]);
+    }
+    syncModelOptionsFromTemperatureEvents();
+  });
+  $("add-temperature-event-btn").addEventListener("click", () => addTemperatureEventRow());
+  $("clear-temperature-events-btn").addEventListener("click", () => {
+    $("temperature-events-enabled").checked = false;
+    renderTemperatureEventRows([]);
+    syncModelOptionsFromTemperatureEvents();
   });
   $("horizon-input").addEventListener("input", () => {
     state.horizonTouched = true;

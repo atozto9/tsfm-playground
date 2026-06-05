@@ -6,6 +6,35 @@ from typing import Any
 
 from .power_tariff import format_krw, format_kwh_label, round_kwh
 
+_SCHEMA_VERSION = "power_tax_llm_prompt.v3"
+_CHARGE_LABEL_WHITELIST = [
+    "기본요금",
+    "전력량요금",
+    "기후환경요금",
+    "연료비조정요금",
+    "부가가치세",
+    "전력산업기반기금",
+]
+_COPY_VERBATIM_FIELDS = [
+    "billing_month",
+    "contract",
+    "season",
+    "current_cumulative",
+    "forecast_added_until_month_end",
+    "projected_month_total",
+    "active_tier",
+    "estimated_bill",
+    "risk_message",
+]
+_MUST_NOT_INCLUDE = [
+    "계산되지 않은 할인",
+    "법적/공식 청구액 단정",
+    "JSON에 없는 요금 단가",
+    "JSON에 없는 요금 항목",
+    "component_label_whitelist에 없는 요금 구성명",
+    "마크다운",
+]
+
 
 def build_power_llm_prompt(
     *,
@@ -34,15 +63,33 @@ def build_power_llm_prompt(
     if billing_window.get("end_timestamp"):
         billing_month["observation_end"] = billing_window["end_timestamp"]
     exact_values = {
+        "billing_month": billing_month["label"],
+        "contract": billing_month["contract"],
+        "season": billing_month["season"],
+        "observed_days": f"{billing_month['observed_days']}일",
+        "remaining_days": f"{billing_month['remaining_days']}일",
         "current_cumulative": f"{observed_kwh} kWh",
         "forecast_added_until_month_end": f"{forecast_to_month_end_kwh} kWh",
         "projected_month_total": f"{projected_month_kwh} kWh",
         "active_tier": bill["active_tier"],
         "estimated_bill": f"{format_krw(bill['estimated_bill_krw'])} 원",
+        "risk_message": risk_text,
     }
+    components = _bill_components(bill)
     facts = {
         "scenario": "monthly_power_bill_forecast",
+        "response_mode": {
+            "language": "ko",
+            "audience": "demo_operator",
+            "format": "plain_text",
+            "length": "2~3 sentences",
+        },
         "exact_output_values": exact_values,
+        "copy_verbatim_contract": {
+            "source": "facts.exact_output_values",
+            "fields": _COPY_VERBATIM_FIELDS,
+            "rule": "kWh, 원, 월, 계약/계절/구간/리스크 문구는 이 필드의 문자열을 그대로 복사한다.",
+        },
         "billing_month": billing_month,
         "monthly_usage_kwh": {
             "current_cumulative": observed_kwh,
@@ -61,14 +108,9 @@ def build_power_llm_prompt(
         },
         "estimated_bill_krw": {
             "total": bill["estimated_bill_krw"],
-            "components": [
-                {"label": "기본요금", "amount_krw": bill["basic_charge_krw"]},
-                {"label": "전력량요금", "amount_krw": bill["energy_charge_krw"]},
-                {"label": "기후환경요금", "amount_krw": bill["climate_charge_krw"]},
-                {"label": "연료비조정요금", "amount_krw": bill["fuel_adjustment_charge_krw"]},
-                {"label": "부가가치세", "amount_krw": bill["vat_krw"]},
-                {"label": "전력산업기반기금", "amount_krw": bill["power_industry_fund_krw"]},
-            ],
+            "components": components,
+            "component_label_whitelist": _CHARGE_LABEL_WHITELIST,
+            "component_label_rule": "요금 구성명을 언급할 때는 whitelist label만 그대로 사용한다.",
             "note": "데모용 예측 계산값이며 실제 청구액으로 단정하지 않는다.",
         },
         "risk": {
@@ -76,49 +118,224 @@ def build_power_llm_prompt(
             "flags": risk_flags,
             "message_hint": risk_text,
         },
+        "evidence_summary": _evidence_summary(
+            exact_values=exact_values,
+            billing_month=billing_month,
+            projected_month_kwh=projected_month_kwh,
+            bill=bill,
+            components=components,
+        ),
+        "decision_boundary": _decision_boundary(),
+        "operator_next_steps": _operator_next_steps(bill, risk_text),
+        "small_llm_guidance": _small_llm_guidance(exact_values),
+        "reasoning_guardrails": [
+            (
+                "전기요금 숫자는 estimated_bill_krw.total과 "
+                "exact_output_values.estimated_bill만 사용한다."
+            ),
+            "요금 항목명은 component_label_whitelist에 있는 표현만 쓴다.",
+            "할인, 실청구액, 공식 고지, payload에 없는 단가/세부 항목을 만들지 않는다.",
+            (
+                "forecast_added_until_month_end는 예측 구간 합계이고, "
+                "실제 요금은 projected_month_total 기준 계산값이다."
+            ),
+        ],
     }
     return {
-        "schema_version": "power_tax_llm_prompt.v2",
+        "schema_version": _SCHEMA_VERSION,
         "system": (
             "You write concise Korean energy-bill explanations. Use only the facts in the "
             "JSON payload. Do not recalculate tariff rates, invent discounts, or mention "
             "fields that are not in the payload. Copy exact_output_values verbatim when "
-            "writing numbers."
+            "writing numbers, dates, tariff tiers, bill totals, and risk messages. Do not "
+            "rename bill components."
         ),
         "user": {
             "instruction": (
                 "월 단위 전기요금 예측 결과를 2~3문장으로 설명하라. "
                 "1문장은 현재 누적과 월말 예측, 1문장은 누진 구간과 예상 요금, "
                 "마지막에는 사용자가 바로 이해할 수 있는 절감 포인트 1개를 포함하라. "
-                "숫자와 원/kWh 값은 exact_output_values에 있는 문자열을 그대로 복사하라."
+                "숫자, 원/kWh, 월, 구간, 리스크 문구는 exact_output_values에 있는 "
+                "문자열을 그대로 복사하라."
             ),
             "facts": facts,
             "output_contract": {
                 "language": "ko",
                 "tone": "demo_operator_brief",
+                "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
+                "sentence_plan": [
+                    "현재 누적과 월말 예측 사용량을 설명한다.",
+                    "적용 누진 구간과 예상 전기요금을 설명한다.",
+                    "리스크 메시지 또는 절감 포인트를 설명한다.",
+                ],
                 "must_include": [
                     "현재 누적 kWh",
                     "월말 예측 kWh",
                     "적용 누진 구간",
                     "예상 전기요금",
                 ],
-                "charge_label_whitelist": [
-                    "기본요금",
-                    "전력량요금",
-                    "기후환경요금",
-                    "연료비조정요금",
-                    "부가가치세",
-                    "전력산업기반기금",
-                ],
+                "charge_label_whitelist": _CHARGE_LABEL_WHITELIST,
                 "charge_label_rule": "요금 구성명을 언급할 때는 위 목록의 표현만 그대로 사용한다.",
-                "must_not_include": [
-                    "계산되지 않은 할인",
-                    "법적/공식 청구액 단정",
-                    "JSON에 없는 요금 단가",
-                    "마크다운",
-                ],
+                "must_not_include": _MUST_NOT_INCLUDE,
             },
         },
+    }
+
+
+def _bill_components(bill: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"label": "기본요금", "amount_krw": bill["basic_charge_krw"]},
+        {"label": "전력량요금", "amount_krw": bill["energy_charge_krw"]},
+        {"label": "기후환경요금", "amount_krw": bill["climate_charge_krw"]},
+        {"label": "연료비조정요금", "amount_krw": bill["fuel_adjustment_charge_krw"]},
+        {"label": "부가가치세", "amount_krw": bill["vat_krw"]},
+        {"label": "전력산업기반기금", "amount_krw": bill["power_industry_fund_krw"]},
+    ]
+
+
+def _evidence_summary(
+    *,
+    exact_values: dict[str, str],
+    billing_month: dict[str, Any],
+    projected_month_kwh: float,
+    bill: dict[str, Any],
+    components: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "billing_window",
+            "summary": (
+                f"{exact_values['billing_month']} {exact_values['contract']} "
+                f"{exact_values['season']}, 관측 {exact_values['observed_days']} "
+                f"+ 잔여 {exact_values['remaining_days']}"
+            ),
+            "allowed_use": "월 단위 계산 범위 설명",
+            "source_fields": ["billing_month", "exact_output_values"],
+        },
+        {
+            "type": "usage_projection",
+            "summary": (
+                f"{exact_values['current_cumulative']} + "
+                f"{exact_values['forecast_added_until_month_end']} = "
+                f"{exact_values['projected_month_total']}"
+            ),
+            "allowed_use": "사용량 예측 근거 설명",
+            "source_fields": ["monthly_usage_kwh", "exact_output_values"],
+        },
+        {
+            "type": "tariff_application",
+            "summary": (
+                f"월말 예측 {projected_month_kwh} kWh 기준 "
+                f"{exact_values['active_tier']} 적용"
+            ),
+            "allowed_use": "누진 구간 설명",
+            "source_fields": ["progressive_tariff", "exact_output_values"],
+        },
+        {
+            "type": "bill_total",
+            "summary": f"예상 전기요금 {exact_values['estimated_bill']}",
+            "allowed_use": "계산된 예상 요금 설명",
+            "source_fields": ["estimated_bill_krw.total", "exact_output_values"],
+        },
+        {
+            "type": "bill_components",
+            "summary": ", ".join(
+                f"{component['label']} {format_krw(component['amount_krw'])}원"
+                for component in components
+            ),
+            "allowed_use": "요금 구성 설명이 필요할 때만 사용",
+            "source_fields": ["estimated_bill_krw.components"],
+        },
+        {
+            "type": "risk",
+            "summary": exact_values["risk_message"],
+            "allowed_use": "절감 포인트 또는 누진 리스크 설명",
+            "source_fields": ["risk.message_hint", "exact_output_values"],
+        },
+    ]
+
+
+def _decision_boundary() -> dict[str, Any]:
+    return {
+        "observed_facts": [
+            "billing_month.observed_days와 current_cumulative는 입력 전력 시계열의 월 누적값이다.",
+        ],
+        "model_inference": [
+            "forecast_added_until_month_end와 projected_month_total은 forecast 기반 예측값이다.",
+        ],
+        "deterministic_calculation": [
+            (
+                "active_tier와 estimated_bill은 tariff calculator가 "
+                "projected_month_total에 적용한 결과다."
+            ),
+            "estimated_bill_krw.components는 계산된 요금 구성값이며 항목명은 whitelist만 허용된다.",
+        ],
+        "not_allowed_claims": [
+            "실제 청구액 또는 공식 고지액 단정",
+            "계산되지 않은 할인/복지/계약 변경",
+            "payload에 없는 요금 단가 또는 요금 항목명",
+            "component_label_whitelist에 없는 요금 구성명",
+        ],
+    }
+
+
+def _operator_next_steps(bill: dict[str, Any], risk_text: str) -> list[dict[str, str]]:
+    next_tier = bill.get("next_tier")
+    steps = [{"label": "월말 예측 확인", "description": risk_text}]
+    if next_tier:
+        steps.append(
+            {
+                "label": "다음 구간 여유 확인",
+                "description": (
+                    f"{next_tier['tier']}까지 {round_kwh(next_tier['remaining_kwh'])} kWh 남음"
+                ),
+            }
+        )
+    steps.append(
+        {
+            "label": "피크 사용 조정",
+            "description": (
+                "월말까지 고사용 시간대 부하를 줄이면 "
+                "다음 누진 구간 진입 리스크를 낮출 수 있다."
+            ),
+        }
+    )
+    return steps[:3]
+
+
+def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
+    return {
+        "copy_verbatim_from": "facts.exact_output_values",
+        "copy_verbatim_fields": _COPY_VERBATIM_FIELDS,
+        "write_order": [
+            {
+                "sentence": 1,
+                "use_exact_fields": ["current_cumulative", "projected_month_total"],
+                "purpose": "현재 누적과 월말 예측 사용량 설명",
+            },
+            {
+                "sentence": 2,
+                "use_exact_fields": ["active_tier", "estimated_bill"],
+                "purpose": "누진 구간과 예상 요금 설명",
+            },
+            {
+                "sentence": 3,
+                "use_exact_fields": ["risk_message"],
+                "purpose": "절감 포인트 또는 리스크 설명",
+            },
+        ],
+        "response_template": (
+            f"{exact_values['billing_month']} 기준 현재 누적 사용량은 "
+            f"{exact_values['current_cumulative']}이고 월말 예측 사용량은 "
+            f"{exact_values['projected_month_total']}입니다. 적용 누진 구간은 "
+            f"{exact_values['active_tier']}이며 예상 전기요금은 "
+            f"{exact_values['estimated_bill']}입니다. {exact_values['risk_message']}"
+        ),
+        "validation_checklist": [
+            "kWh와 원 금액은 exact_output_values 문자열과 일치해야 한다.",
+            "요금 항목명은 charge_label_whitelist에 있는 표현만 써야 한다.",
+            "실제 청구액, 할인, payload에 없는 단가를 언급하지 않아야 한다.",
+        ],
     }
 
 

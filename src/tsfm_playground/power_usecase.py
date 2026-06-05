@@ -66,7 +66,7 @@ def run_power_tax(
         kind="forecasting",
         status=status,
         label=tier,
-        confidence=0.82,
+        confidence=None,
         text_description=description,
         metrics=[
             _metric("현재 누적 사용량", f"{usage['observed_kwh']:.1f}", unit="kWh"),

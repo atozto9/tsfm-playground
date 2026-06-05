@@ -193,8 +193,12 @@ class UsecaseMetric(BaseModel):
 class UsecaseEvent(BaseModel):
     index: int
     label: str
+    display_label: str | None = None
     severity: Literal["info", "ok", "warning", "critical"] = "info"
     value: float | None = None
+    timestamp: str | None = None
+    time_range: str | None = None
+    source: str | None = None
     description: str
 
 
@@ -204,7 +208,7 @@ class UsecaseResponse(BaseModel):
     kind: Literal["classification", "forecasting", "anomaly"]
     status: Literal["ok", "warning", "critical"]
     label: str
-    confidence: float = Field(ge=0, le=1)
+    confidence: float | None = Field(default=None, ge=0, le=1)
     text_description: str
     metrics: list[UsecaseMetric] = Field(default_factory=list)
     events: list[UsecaseEvent] = Field(default_factory=list)

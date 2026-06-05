@@ -261,6 +261,11 @@ test("buildForecastTraces overlays future ground truth for held-out range contex
   const gt = traces.find((trace) => trace.meta && trace.meta.role === "ground-truth");
   assert.ok(gt);
   assert.equal(gt.name, "A GT");
+  assert.equal(gt.mode, "lines");
+  assert.equal(gt.line.dash, "dash");
+  assert.equal(gt.line.width, 1.45);
+  assert.equal(gt.opacity, 0.72);
+  assert.equal(gt.marker, undefined);
   assert.deepEqual(gt.x, [3, 4, 5]);
   assert.deepEqual(gt.y, [4, 5, 6]);
   assert.equal(utils.countGroundTruthPoints(response, originalSeries), 3);
@@ -492,6 +497,64 @@ test("buildPowerMonthlySummary hides ground truth without timestamped future mon
       values: [10, 11, 12, 13, 14, 15, 16],
     }]).ground_truth,
     null,
+  );
+});
+
+test("buildPowerMonthlySummary avoids cross-month ground truth when period and range differ", () => {
+  const observedTimestamps = [
+    "2025-11-25",
+    "2025-11-26",
+    "2025-11-27",
+    "2025-11-28",
+    "2025-11-29",
+    "2025-11-30",
+    "2025-12-01",
+    "2025-12-02",
+  ];
+  const response = {
+    usecase_id: "power_tax_forecast",
+    label: "2단계",
+    raw: {
+      period: { year: 2026, month: 4, days_in_month: 30, current_day: 8 },
+      billing_window: {
+        observed_days: 8,
+        start_timestamp: "2025-11-25",
+        end_timestamp: "2025-12-02",
+      },
+      usage: { observed_kwh: 80, projected_month_kwh: 220 },
+      bill: { active_tier: "2단계" },
+    },
+    forecast: {
+      context: { mode: "range", start_index: 0, end_index: 8, original_lengths: { daily: 12 } },
+      forecasts: [{ id: "daily", point: [10, 10, 10, 10] }],
+    },
+    input_echo: [{
+      id: "daily",
+      values: [10, 10, 10, 10, 10, 10, 10, 10],
+      timestamps: observedTimestamps,
+    }],
+  };
+  const originalSeries = [{
+    id: "daily",
+    values: Array.from({ length: 12 }, () => 10),
+    timestamps: observedTimestamps.concat([
+      "2026-04-01",
+      "2026-04-02",
+      "2026-04-03",
+      "2026-04-04",
+    ]),
+  }];
+
+  const summary = utils.buildPowerMonthlySummary(response, originalSeries);
+
+  assert.equal(summary.ground_truth, null);
+  assert.deepEqual(
+    summary.chart.series[0].points.map((point) => point.day),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  assert.deepEqual(
+    summary.chart.series.map((series) => series.id),
+    ["observed", "forecast"],
   );
 });
 

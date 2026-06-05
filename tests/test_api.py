@@ -49,8 +49,11 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
-    assert "forecast_utils.js?v=20260604-temperature-range" in resp.text
-    assert "app.js?v=20260604-temperature-range" in resp.text
+    assert 'id="temperature-events-control"' in resp.text
+    assert 'id="temperature-events-enabled"' in resp.text
+    assert "app.css?v=20260605-event-editor" in resp.text
+    assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
+    assert "app.js?v=20260605-event-input" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -83,6 +86,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power_real" in resp.text
     assert "progressiveTierTooltip" in resp.text
     assert 'metric.label === "누진 구간"' in resp.text
+    assert "withPowerRangeTariffPeriod" in resp.text
+    assert "daysInCalendarMonth" in resp.text
 
 
 def test_app_js_embeds_synthetic_temperature_demo(client):
@@ -96,10 +101,33 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "2026-04-19T13:30:00" in resp.text
     assert "contextMode: \"range\"" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
-    assert "contextEnd: SYNTHETIC_TEMPERATURE_DEMO.contextLength" in resp.text
+    assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
+    assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text
+    assert "contextEnd: TEMPERATURE_DEMO_CONTEXT_END" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
+    assert "normalTemperatureBaseline" in resp.text
+    assert "temperature_bed1" not in resp.text
+    assert "syntheticBedTemperature" not in resp.text
     assert "actual_window" in resp.text
     assert "forecast_quantile_band" in resp.text
+    assert "이상 구간 --" in resp.text
+    assert "월말 계산 --" in resp.text
+    assert "월말 ${formatKwh(usage.projected_month_kwh)}" in resp.text
+    assert "temperatureSegmentObservedRange" in resp.text
+    assert "eventTitleText" in resp.text
+    assert "입력 이벤트" in resp.text
+    assert "syncModelOptionsFromTemperatureEvents" in resp.text
+    assert "defaultTemperatureInputEvent" in resp.text
+    assert "clearDemoVentilationScenarioTag" not in resp.text
+    assert "temperatureEventsSuggestVentilation" not in resp.text
+    assert "scenario_tag" not in resp.text
+    assert "Relation" not in resp.text
+    assert "relation:" not in resp.text
+    assert '"relation"' not in resp.text
+    assert "전체 탐지 점수" not in resp.text
+    assert "detectionScoreTooltip" not in resp.text
+    assert "탐지 점수 계산" not in resp.text
+    assert "temperature-segment-list" in resp.text
     assert "activateUsecase(event.target.value, { loadDemo: true })" in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
@@ -228,7 +256,7 @@ def test_usecases_lists_demo_scenarios(client):
     assert capabilities["power_tax_forecast"]["requires_forecast"] is True
     assert capabilities["power_tax_forecast"]["llm_description"] is True
     assert capabilities["temperature_anomaly"]["requires_forecast"] is True
-    assert capabilities["temperature_anomaly"]["llm_description"] is False
+    assert capabilities["temperature_anomaly"]["llm_description"] is True
 
 
 def test_occupancy_usecase_returns_classification_description(client):
@@ -277,6 +305,7 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["kind"] == "forecasting"
+    assert body["confidence"] is None
     assert body["forecast"]["backend"] == "fake"
     assert len(body["forecast"]["forecasts"][0]["point"]) == 2
     metric_labels = [metric["label"] for metric in body["metrics"]]
@@ -292,9 +321,15 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["raw"]["bill"]["tier_schedule"][1]["tier"] == "2단계"
     assert body["raw"]["bill"]["tier_schedule"][2]["tier"] == "3단계"
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "power_tax_llm_prompt.v2"
+    assert prompt["schema_version"] == "power_tax_llm_prompt.v3"
     facts = prompt["user"]["facts"]
     assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
+    assert facts["exact_output_values"]["billing_month"] == "2026년 6월"
+    assert facts["exact_output_values"]["current_cumulative"] == "50.0 kWh"
+    assert facts["exact_output_values"]["projected_month_total"] == "77.0 kWh"
+    assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
+    assert "estimated_bill" in facts["copy_verbatim_contract"]["fields"]
+    assert "risk_message" in facts["copy_verbatim_contract"]["fields"]
     assert facts["monthly_usage_kwh"]["current_cumulative"] == 50.0
     assert facts["monthly_usage_kwh"]["forecast_added_until_month_end"] == 27.0
     assert facts["monthly_usage_kwh"]["projected_month_total"] == 77.0
@@ -311,6 +346,23 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
         "부가가치세",
         "전력산업기반기금",
     ]
+    assert facts["estimated_bill_krw"]["component_label_whitelist"] == component_labels
+    evidence_types = {item["type"] for item in facts["evidence_summary"]}
+    assert {
+        "billing_window",
+        "usage_projection",
+        "tariff_application",
+        "bill_total",
+        "bill_components",
+        "risk",
+    } == evidence_types
+    assert "공식 고지액" in facts["decision_boundary"]["not_allowed_claims"][0]
+    assert facts["operator_next_steps"][0]["label"] == "월말 예측 확인"
+    assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
+    assert facts["small_llm_guidance"]["response_template"].endswith(
+        "현재 예측 범위에서는 낮은 누진 구간을 유지할 가능성이 큽니다."
+    )
+    assert "must_copy_exact_values" in prompt["user"]["output_contract"]
     prompt_json = json.dumps(prompt, ensure_ascii=False)
     assert "forecast_window_kwh" not in prompt_json
     assert "화석료" not in prompt_json
@@ -426,7 +478,14 @@ def test_power_tax_usecase_can_replace_description_with_configured_llm():
 
     assert resp.status_code == 200
     body = resp.json()
+    exact = body["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
     assert "월말 예측 사용량" in body["text_description"]
+    assert exact["current_cumulative"] in body["text_description"]
+    assert exact["projected_month_total"] in body["text_description"]
+    assert exact["active_tier"] in body["text_description"]
+    assert exact["estimated_bill"] in body["text_description"]
+    assert "화석료" not in body["text_description"]
+    assert "전력산업금" not in body["text_description"]
     assert body["raw"]["llm"]["status"] == "generated"
     assert body["raw"]["llm"]["provider"] == "fake"
     assert body["raw"]["llm"]["model_id"] == "fake-qwen"
@@ -560,13 +619,11 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
                         "type": "window_open",
                         "label": "거실 창문 열림",
                         "timestamp": "2026-04-12T10:30:00",
-                        "relation": "leading",
                     },
                     {
                         "type": "window_closed",
                         "label": "거실 창문 닫힘",
                         "timestamp": "2026-04-12T10:55:00",
-                        "relation": "lagging",
                     },
                 ],
             }
@@ -580,23 +637,51 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert body["forecast"]["backend"] == "fake"
     assert body["raw"]["detector"] == "forecast-quantile-band"
     assert body["status"] == "critical"
-    assert body["label"] == "3 anomaly"
+    assert body["confidence"] is None
+    assert body["label"] == "1 anomaly"
     assert "q0.01~q0.99 band" in body["text_description"]
     assert "10:30~11:20 실측" in body["text_description"]
+    assert "1개 연속 구간(3개 시점)" in body["text_description"]
     assert "거실 창문" in body["text_description"]
     metric_labels = [metric["label"] for metric in body["metrics"]]
-    assert metric_labels[:2] == ["원인 컨텍스트", "TSFM score"]
+    assert metric_labels[0] == "원인 컨텍스트"
+    assert "TSFM score" not in metric_labels
     assert "판정 기준" in metric_labels
-    assert "비교 구간" in metric_labels
-    assert "예측 범위" in metric_labels
+    assert "탐지 수행 구간" in metric_labels
+    assert "관측 온도 범위" in metric_labels
+    assert "예측 band 범위" in metric_labels
+    assert "최대 이탈 배율" in metric_labels
+    event_metric = next(metric for metric in body["metrics"] if metric["label"] == "어노멀리 구간")
+    assert event_metric["value"] == "1개 연속 구간(3개 시점)"
     anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
-    assert [event["index"] for event in anomaly_events] == [5, 6, 7]
+    assert len(anomaly_events) == 1
+    assert anomaly_events[0]["index"] == 5
+    assert anomaly_events[0]["value"] == 19.7
+    assert "연속 이탈 구간 10:30~10:50" in anomaly_events[0]["description"]
+    assert "3개 시점" in anomaly_events[0]["description"]
     assert "forecast band q0.01~q0.99" in anomaly_events[0]["description"]
+    assert anomaly_events[0]["timestamp"] == "2026-04-12T10:30:00"
+    assert anomaly_events[0]["time_range"] == "10:30~10:50"
+    assert anomaly_events[0]["source"] == "detected"
     context_events = [
         event for event in body["events"] if event["label"] in {"window_open", "window_closed"}
     ]
     assert [event["index"] for event in context_events] == [5, 7]
+    assert [event["timestamp"] for event in context_events] == [
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:55:00",
+    ]
+    assert [event["display_label"] for event in context_events] == [
+        "거실 창문 열림",
+        "거실 창문 닫힘",
+    ]
+    assert {event["source"] for event in context_events} == {"input_context"}
     raw = body["raw"]["forecast_anomaly"]
+    assert body["raw"]["anomaly_segment_count"] == 1
+    assert body["raw"]["anomaly_point_count"] == 3
+    assert "confidence_basis" not in body["raw"]
+    assert [event["index"] for event in body["raw"]["anomaly_segments"]] == [5]
+    assert [event["index"] for event in body["raw"]["anomaly_point_events"]] == [5, 6, 7]
     assert raw["band"] == {"low_key": "0.01", "high_key": "0.99"}
     assert raw["coverage"] == {
         "matched_points": 6,
@@ -609,6 +694,421 @@ def test_temperature_usecase_compares_range_holdout_to_forecast_band(client):
     assert raw["actual_window"]["start_index"] == 5
     assert raw["comparisons"][0]["direction"] == "drop"
     assert raw["comparisons"][-1]["direction"] == "normal"
+    assert raw["anomaly_segment_count"] == 1
+    assert raw["anomaly_point_count"] == 3
+    assert raw["segment_summaries"][0]["index_range"] == "step 5~7"
+    assert raw["segment_summaries"][0]["time_range"] == "10:30~10:50"
+    assert raw["segment_summaries"][0]["point_count"] == 3
+    assert raw["segment_summaries"][0]["observed_min"] == 19.7
+    assert raw["segment_summaries"][0]["observed_max"] == 19.7
+    assert raw["segment_summaries"][0]["max_breach_score"] == 1.635738
+    assert [event["index"] for event in raw["segments"]] == [5]
+    assert [event["index"] for event in raw["point_events"]] == [5, 6, 7]
+    prompt = body["raw"]["llm_prompt"]
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v4"
+    facts = prompt["user"]["facts"]
+    assert facts["scenario"] == "temperature_forecast_anomaly"
+    assert "detection_score" not in facts["detection"]
+    assert "confidence" not in facts["detection"]
+    assert facts["detection"]["breach_score_name"] == "band_breach_ratio"
+    assert facts["detection"]["breach_score_semantics"].startswith(
+        "실측값이 forecast quantile band 밖으로 벗어난 거리"
+    )
+    assert facts["exact_output_values"]["anomaly_count"] == "1개"
+    assert facts["exact_output_values"]["anomaly_point_count"] == "3개 시점"
+    assert (
+        facts["exact_output_values"]["segment_summary"]
+        == "1구간 10:30~10:50 3개 시점 하락 대표 19.7 °C"
+    )
+    assert (
+        facts["exact_output_values"]["segment_evidence_summary"]
+        == "1구간 10:30~10:50 관측 19.7 °C, 예측 범위 21.1~21.9 °C, band 이탈 배율 1.64x"
+    )
+    assert facts["exact_output_values"]["observed_temperature"] == "19.7 °C"
+    assert facts["exact_output_values"]["direction"] == "하락"
+    assert facts["exact_output_values"]["detection_basis"] == "q0.01~q0.99 밖"
+    assert facts["exact_output_values"]["cause_candidate"] == "환기 또는 외기 유입"
+    assert facts["exact_output_values"]["cause_certainty"] == "context 기반 후보"
+    assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
+    assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
+    assert "segment_summary" in facts["copy_verbatim_contract"]["fields"]
+    assert "segment_evidence_summary" in facts["copy_verbatim_contract"]["fields"]
+    assert "cause_candidate" in facts["copy_verbatim_contract"]["fields"]
+    evidence_types = {item["type"] for item in facts["evidence_summary"]}
+    assert {
+        "model_detection",
+        "anomaly_segments",
+        "context_event",
+        "comparison_channel",
+        "coverage",
+    } <= evidence_types
+    assert facts["anomaly_segments"][0]["index_range"] == "step 5~7"
+    assert facts["anomaly_segments"][0]["time_range"] == "10:30~10:50"
+    assert facts["anomaly_segments"][0]["observed_temperature_range"] == "19.7 °C"
+    assert facts["context_events"][0]["source"] == "provided_input_context"
+    assert "relation" not in facts["context_events"][0]
+    assert (
+        "화재, 고장, 위험 확정 표현"
+        not in prompt["user"]["output_contract"]["must_not_include"]
+    )
+    assert facts["decision_boundary"]["candidate_causes"][0]["candidate"] == "환기 또는 외기 유입"
+    assert "확정 원인" in facts["decision_boundary"]["not_allowed_claims"]
+    assert facts["data_quality"]["status"] == "usable_for_demo"
+    assert facts["data_quality"]["detection_basis_source"] == "forecast band breach score"
+    assert facts["data_quality"]["length_mismatch"] is False
+    assert facts["operator_next_steps"][0]["label"] == "환기 이벤트 확인"
+    assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
+    assert "response_template" in facts["small_llm_guidance"]
+    assert "must_copy_exact_values" in prompt["user"]["output_contract"]
+    assert facts["representative_anomaly"]["direction"] == "drop"
+    assert facts["cause_candidates"][0]["candidate"] == "환기 또는 외기 유입"
+    assert "확정 원인" in json.dumps(prompt["user"]["output_contract"], ensure_ascii=False)
+
+
+def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+        "2026-04-12T11:00:00",
+        "2026-04-12T11:10:00",
+        "2026-04-12T11:20:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:5],
+            }
+        ],
+        "horizon": 6,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 11},
+        },
+        "model_options": {
+            "temperature_context": {
+                "scenario_tag": "ventilation",
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 19.7, 21.5, 23.8, 23.8, 21.5],
+                    "timestamps": full_timestamps[5:],
+                },
+                "events": [
+                    {
+                        "type": "window_open",
+                        "label": "거실 창문 열림",
+                        "timestamp": "2026-04-12T10:30:00",
+                    }
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "critical"
+    assert body["label"] == "2 anomaly"
+    assert body["confidence"] is None
+    assert "2개 구간(4개 시점)" in body["text_description"]
+    raw = body["raw"]["forecast_anomaly"]
+    assert raw["anomaly_segment_count"] == 2
+    assert raw["anomaly_point_count"] == 4
+    assert [event["index"] for event in raw["segments"]] == [5, 8]
+    assert [event["index"] for event in raw["point_events"]] == [5, 6, 8, 9]
+    assert [
+        (
+            item["index_range"],
+            item["time_range"],
+            item["direction"],
+            item["observed_min"],
+            item["observed_max"],
+            item["max_breach_score"],
+        )
+        for item in raw["segment_summaries"]
+    ] == [
+        ("step 5~6", "10:30~10:40", "drop", 19.7, 19.7, 1.635738),
+        ("step 8~9", "11:00~11:10", "rise", 23.8, 23.8, 0.864499),
+    ]
+    assert "confidence_basis" not in body["raw"]
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert len(facts["anomaly_segments"]) == 2
+    assert facts["anomaly_segments"][0]["direction_label"] == "하락"
+    assert facts["anomaly_segments"][1]["direction_label"] == "상승"
+    assert (
+        facts["exact_output_values"]["segment_summary"]
+        == "1구간 10:30~10:40 2개 시점 하락 대표 19.7 °C; "
+        "2구간 11:00~11:10 2개 시점 상승 대표 23.8 °C"
+    )
+    assert (
+        facts["exact_output_values"]["segment_evidence_summary"]
+        == "1구간 10:30~10:40 관측 19.7 °C, 예측 범위 21.1~21.9 °C, band 이탈 배율 1.64x; "
+        "2구간 11:00~11:10 관측 23.8 °C, 예측 범위 20.7~22.3 °C, band 이탈 배율 0.86x"
+    )
+
+
+def test_temperature_forecast_assessment_requires_matching_actual_series(client):
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:4],
+            }
+        ],
+        "horizon": 4,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 4,
+            "original_lengths": {"living": 8},
+        },
+        "model_options": {
+            "temperature_context": {
+                "actual_window": {
+                    "series_id": "other-room",
+                    "series_name": "temperature_other_room",
+                    "start_index": 4,
+                    "values": [19.7, 19.7, 19.7, 19.7],
+                    "timestamps": full_timestamps[4:],
+                }
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["detector"] == "demo-robust-zscore-delta"
+    assert body["raw"]["forecast_anomaly"] is None
+    assert body["status"] == "ok"
+    assert [event["label"] for event in body["events"]] == []
+
+
+def test_temperature_anomaly_events_are_not_hidden_by_many_input_events(client):
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+        "2026-04-12T11:00:00",
+        "2026-04-12T11:10:00",
+        "2026-04-12T11:20:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:5],
+            }
+        ],
+        "horizon": 6,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 11},
+        },
+        "model_options": {
+            "temperature_context": {
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 19.7, 19.7, 21.5, 21.5, 21.5],
+                    "timestamps": full_timestamps[5:],
+                },
+                "events": [
+                    {
+                        "type": f"context_event_{index}",
+                        "label": f"입력 이벤트 {index}",
+                        "timestamp": full_timestamps[min(index, len(full_timestamps) - 1)],
+                    }
+                    for index in range(10)
+                ],
+            }
+        },
+    }
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["events"]) == 8
+    assert body["events"][0]["label"] == "temperature_outlier"
+    assert body["events"][0]["source"] == "detected"
+    assert body["events"][0]["time_range"] == "10:30~10:50"
+    assert [event["source"] for event in body["events"][1:]] == ["input_context"] * 7
+
+
+def test_temperature_usecase_can_replace_description_with_configured_llm():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    full_timestamps = [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:10:00",
+        "2026-04-12T10:20:00",
+        "2026-04-12T10:30:00",
+        "2026-04-12T10:40:00",
+        "2026-04-12T10:50:00",
+    ]
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+                "timestamps": full_timestamps[:5],
+            },
+            {
+                "id": "bed1",
+                "name": "temperature_bed1",
+                "values": [21.4, 21.4, 21.4, 21.4, 21.4],
+                "timestamps": full_timestamps[:5],
+            },
+        ],
+        "horizon": 3,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 8, "bed1": 8},
+        },
+        "model_options": {
+            "temperature_context": {
+                "scenario_tag": "ventilation",
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 19.7, 21.5],
+                    "timestamps": full_timestamps[5:],
+                },
+                "comparison": {"series": "temperature_bed1", "temperature_bed1_at_anchor": 21.4},
+                "events": [
+                    {
+                        "type": "window_open",
+                        "label": "거실 창문 열림",
+                        "timestamp": "2026-04-12T10:30:00",
+                    }
+                ],
+            }
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["llm"]["status"] == "generated"
+    assert body["raw"]["llm"]["provider"] == "fake"
+    exact = body["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
+    assert "이상온도" in body["text_description"]
+    assert "확정 원인으로 단정하지 않습니다" in body["text_description"]
+    assert exact["observed_temperature"] in body["text_description"]
+    assert exact["forecast_band"] in body["text_description"]
+    assert exact["comparison_channel"] in body["text_description"]
+    assert exact["cause_candidate"] in body["text_description"]
+    assert exact["cause_certainty"] in body["text_description"]
+    assert "kWh" not in body["text_description"]
+    assert "```" not in body["text_description"]
+    assert "{" not in body["text_description"]
+
+
+def test_temperature_usecase_streams_llm_description():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [21.5, 21.5, 21.5, 21.5, 21.5],
+            }
+        ],
+        "horizon": 2,
+        "quantiles": [0.01, 0.5, 0.99],
+        "context": {
+            "mode": "range",
+            "start_index": 0,
+            "end_index": 5,
+            "original_lengths": {"living": 7},
+        },
+        "model_options": {
+            "temperature_context": {
+                "actual_window": {
+                    "series_id": "living",
+                    "series_name": "temperature_living",
+                    "start_index": 5,
+                    "values": [19.7, 21.5],
+                }
+            }
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/temperature_anomaly/run/stream", json=payload)
+
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    event_names = [event["event"] for event in events]
+    assert "llm_start" in event_names
+    assert "llm_delta" in event_names
+    assert event_names[-1] == "done"
+    done = events[-1]["response"]
+    assert done["raw"]["llm"]["status"] == "generated"
+    assert "이상온도" in done["text_description"]
+    exact = done["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
+    assert exact["comparison_channel"] == "없음"
+    assert "없음로" not in done["text_description"]
+    assert "temperature_bed1" not in done["text_description"]
+    assert "침실" not in done["text_description"]
 
 
 def test_temperature_usecase_uses_synthetic_context(client):
@@ -667,13 +1167,11 @@ def test_temperature_usecase_uses_synthetic_context(client):
                         "type": "window_open",
                         "label": "거실 창문 열림",
                         "timestamp": "2026-04-12T10:30:00",
-                        "relation": "leading",
                     },
                     {
                         "type": "window_closed",
                         "label": "거실 창문 닫힘",
                         "timestamp": "2026-04-12T10:55:00",
-                        "relation": "lagging",
                     },
                 ],
             }
@@ -685,13 +1183,13 @@ def test_temperature_usecase_uses_synthetic_context(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "critical"
-    assert body["confidence"] == 0.99
+    assert body["confidence"] is None
     assert "거실 창문" in body["text_description"]
     assert "예측 범위 21.4~21.6°C" in body["text_description"]
     assert "침실 온도는 21.4°C" in body["text_description"]
     assert body["label"] == "1 anomaly"
     labels = [event["label"] for event in body["events"]]
-    assert labels == ["window_open", "window_closed", "temperature_outlier"]
+    assert labels == ["temperature_outlier", "window_open", "window_closed"]
     anomaly_events = [event for event in body["events"] if event["label"] == "temperature_outlier"]
     assert len(anomaly_events) == 1
     assert anomaly_events[0]["index"] == 6
@@ -700,9 +1198,19 @@ def test_temperature_usecase_uses_synthetic_context(client):
     metric_labels = [metric["label"] for metric in body["metrics"]]
     assert "관측 온도" in metric_labels
     assert "예측 범위" in metric_labels
+    assert "TSFM score" not in metric_labels
     event_metric = next(metric for metric in body["metrics"] if metric["label"] == "탐지 이벤트")
     assert event_metric["value"] == "1"
     assert body["raw"]["temperature_context"]["source"]["dataset"] == "synthetic_corpus"
+    assert "confidence_basis" not in body["raw"]
+    prompt_facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert prompt_facts["exact_output_values"]["forecast_band"] == "21.4~21.6 °C"
+    assert prompt_facts["exact_output_values"]["primary_context"].startswith(
+        "2026-04-12T10:30:00 거실 창문 열림"
+    )
+    assert prompt_facts["small_llm_guidance"]["response_template"].endswith(
+        "확정 원인으로 단정하지 않습니다."
+    )
 
 
 def test_temperature_context_describes_rise_without_ventilation(client):
@@ -739,7 +1247,6 @@ def test_temperature_context_describes_rise_without_ventilation(client):
                         "type": "hvac_boost",
                         "label": "난방 출력 상승",
                         "timestamp": "2026-04-13T10:25:00",
-                        "relation": "leading",
                     }
                 ],
             }

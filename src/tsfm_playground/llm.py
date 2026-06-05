@@ -127,6 +127,10 @@ class FakeTextGenerator:
 
     def generate(self, prompt: dict[str, Any]) -> str:
         facts = prompt.get("user", {}).get("facts", {})
+        if facts.get("scenario") == "temperature_forecast_anomaly":
+            return self._generate_temperature_anomaly(facts)
+        if facts.get("scenario") == "monthly_power_bill_forecast":
+            return self._generate_power_bill(facts)
         usage = facts.get("monthly_usage_kwh") or facts.get("usage", {})
         tariff = facts.get("progressive_tariff") or facts.get("tariff", {})
         bill = facts.get("estimated_bill_krw") or facts.get("estimated_bill", {})
@@ -139,6 +143,58 @@ class FakeTextGenerator:
             f"{projected:.1f}kWh입니다. 적용 누진 구간은 {tier}이며 예상 전기요금은 "
             f"약 {estimated:,}원입니다. 피크 시간대 사용량을 줄이면 다음 구간 진입 "
             "리스크를 낮출 수 있습니다."
+        )
+
+    def _generate_power_bill(self, facts: dict[str, Any]) -> str:
+        exact = facts.get("exact_output_values", {})
+        current = exact.get("current_cumulative", "현재 누적 사용량")
+        projected = exact.get("projected_month_total", "월말 예측 사용량")
+        tier = exact.get("active_tier", "누진 구간")
+        estimated = exact.get("estimated_bill", "예상 전기요금")
+        risk_message = exact.get("risk_message", "")
+        return (
+            f"현재 누적 사용량은 {current}이고 월말 예측 사용량은 {projected}입니다. "
+            f"적용 누진 구간은 {tier}이며 예상 전기요금은 {estimated}입니다. "
+            f"{risk_message}"
+        ).strip()
+
+    def _generate_temperature_anomaly(self, facts: dict[str, Any]) -> str:
+        exact = facts.get("exact_output_values", {})
+        time = exact.get("representative_time", "대표 시점")
+        observed = exact.get("observed_temperature", "관측 온도")
+        band = exact.get("forecast_band", "예측 범위")
+        direction = exact.get("direction", "이탈")
+        comparison = exact.get("comparison_channel", "비교 채널 없음")
+        count = exact.get("anomaly_count", "0개")
+        point_count = exact.get("anomaly_point_count", "")
+        count_text = f"총 {count} 구간"
+        if point_count:
+            count_text = f"{count_text}({point_count})"
+        basis = exact.get("detection_basis", "forecast band 밖")
+        score = exact.get("breach_score", "없음")
+        comparison_text = (
+            f", {comparison}로 함께 확인했으며"
+            if comparison and comparison != "없음"
+            else ""
+        )
+        detection_sentence = (
+            f"{count_text}이 {basis} 기준으로 탐지되었고{comparison_text}, "
+            f"대표 band 이탈 배율은 {score}입니다."
+            if score != "없음"
+            else f"{count_text}이 {basis} 기준으로 탐지되었습니다."
+        )
+        cause = exact.get("cause_candidate", "원인 후보")
+        certainty = exact.get("cause_certainty", "확정 원인 아님")
+        primary_context = exact.get("primary_context", "없음")
+        context_text = (
+            f" 주요 context는 {primary_context}이고,"
+            if primary_context and primary_context != "없음"
+            else ""
+        )
+        return (
+            f"{time}에 {observed}가 {band} 밖으로 벗어난 {direction} 이상온도입니다. "
+            f"{detection_sentence}{context_text} {cause}은 {certainty}이며, "
+            "확정 원인으로 단정하지 않습니다."
         )
 
     def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:

@@ -16,12 +16,12 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260604-temperature-range" />
+  <link rel="stylesheet" href="app.css?v=20260605-event-editor" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260604-temperature-range" defer></script>
-  <script src="app.js?v=20260604-temperature-range" defer></script>
+  <script src="forecast_utils.js?v=20260605-power-range-period" defer></script>
+  <script src="app.js?v=20260605-event-input" defer></script>
 </head>
 <body>
   <header class="header">
@@ -303,6 +303,29 @@
           <button type="button" id="clear-context-btn">Clear</button>
         </div>
       </div>
+      <div id="temperature-events-control" class="temperature-events-control" hidden>
+        <div class="temperature-events-top">
+          <label class="temperature-events-toggle">
+            <input id="temperature-events-enabled" type="checkbox" />
+            <span>입력 이벤트</span>
+          </label>
+          <span id="temperature-events-summary" class="context-summary">off</span>
+        </div>
+        <div id="temperature-events-list" class="temperature-events-list"></div>
+        <div id="temperature-events-actions" class="temperature-events-actions">
+          <button type="button" id="add-temperature-event-btn">Add Event</button>
+          <button type="button" id="clear-temperature-events-btn">Clear</button>
+        </div>
+      </div>
+      <datalist id="temperature-event-type-options">
+        <option value="window_open"></option>
+        <option value="window_closed"></option>
+        <option value="door_open"></option>
+        <option value="door_closed"></option>
+        <option value="hvac_on"></option>
+        <option value="hvac_off"></option>
+        <option value="context_event"></option>
+      </datalist>
       <details class="advanced">
         <summary>Backend options JSON</summary>
         <label>Target column
