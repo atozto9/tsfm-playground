@@ -53,7 +53,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="temperature-events-enabled"' in resp.text
     assert "TSFM Usecase Demo" in resp.text
     assert 'id="runtime-label"' in resp.text
-    assert "app.css?v=20260605-usecase-cta" in resp.text
+    assert "app.css?v=20260605-usecase-wrap" in resp.text
     assert "forecast_utils.js?v=20260605-power-range-period" in resp.text
     assert "app.js?v=20260605-power-range-default" in resp.text
 
@@ -71,6 +71,9 @@ def test_app_css_preserves_hidden_controls(client):
     assert "display: none !important" in resp.text
     assert "#run-usecase-btn.primary" in resp.text
     assert "--cta:" in resp.text
+    assert ".usecase-card" in resp.text
+    assert "white-space: normal" in resp.text
+    assert "@media (max-width: 1120px)" in resp.text
 
 
 def test_info_reports_fake_backend(client):
