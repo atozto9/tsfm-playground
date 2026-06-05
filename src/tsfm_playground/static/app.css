@@ -10,6 +10,8 @@
   --muted: #657386;
   --accent: #2866cc;
   --accent-strong: #194f9e;
+  --cta: #1f7a5a;
+  --cta-strong: #166045;
   --ok: #238a57;
   --warn: #a46513;
   --err: #bd3e49;
@@ -33,6 +35,8 @@
   --muted: #a0a9b7;
   --accent: #75a9ff;
   --accent-strong: #3d6fc7;
+  --cta: #57c998;
+  --cta-strong: #2f8d69;
   --ok: #63ca8b;
   --warn: #ebb260;
   --err: #ef7780;
@@ -1032,6 +1036,17 @@ button.primary {
   color: #ffffff;
   background: var(--accent-strong);
   border-color: var(--accent-strong);
+}
+
+#run-usecase-btn.primary {
+  background: var(--cta);
+  border-color: var(--cta);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--cta) 24%, transparent);
+}
+
+#run-usecase-btn.primary:hover:not(:disabled) {
+  background: var(--cta-strong);
+  border-color: var(--cta-strong);
 }
 
 button.compact {

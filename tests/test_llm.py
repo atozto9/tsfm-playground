@@ -7,8 +7,8 @@ from tsfm_playground.llm import (
     LlmManager,
     LlmResult,
     TransformersTextGenerator,
-    apply_llm_description,
     _resolve_torch_device,
+    apply_llm_description,
 )
 from tsfm_playground.schemas import UsecaseResponse
 
