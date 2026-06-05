@@ -77,7 +77,7 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.llm.preload is False
     assert settings.llm.allow_remote_download is True
     assert settings.llm.max_new_tokens == 384
-    assert settings.llm.llm_options["task"] == "image-text-to-text"
+    assert settings.llm.llm_options["task"] == "text-generation"
     assert "trust_remote_code" not in settings.llm.llm_options
 
 

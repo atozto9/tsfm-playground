@@ -111,6 +111,9 @@ LLM은 `raw.llm_prompt` JSON을 한국어 설명으로 바꾸는 역할만 한�
 로컬 smoke 기준으로 Qwen3.5의 `qwen3_5` architecture는 `transformers 5.2.0`부터
 인식되지만, Chronos-2는 `transformers 5.x`에서 평균선에 가까운 품질 저하가 발생해
 격리 실행이 필요하다.
+Qwen 설명 생성은 텍스트만 입력하므로 `text-generation` 경로를 사용한다. 모델 파일을
+이미 캐시한 서버에서 요청마다 Hugging Face metadata 확인이 느리면 `HF_HUB_OFFLINE=1`을
+설정해 로컬 캐시만 사용한다.
 
 ### 헬스체크
 

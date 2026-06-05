@@ -43,5 +43,5 @@ llm:
   temperature: 0.2
   top_p: 0.9
   llm_options:
-    task: image-text-to-text
+    task: text-generation
     torch_dtype: auto
