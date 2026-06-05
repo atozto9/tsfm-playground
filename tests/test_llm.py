@@ -8,6 +8,7 @@ from tsfm_playground.llm import (
     LlmResult,
     TransformersTextGenerator,
     apply_llm_description,
+    _resolve_torch_device,
 )
 from tsfm_playground.schemas import UsecaseResponse
 
@@ -41,6 +42,25 @@ class FailingStreamGenerator:
 
     def info_extra(self):
         return {}
+
+
+class _FakeAvailability:
+    def __init__(self, available: bool) -> None:
+        self.available = available
+
+    def is_available(self) -> bool:
+        return self.available
+
+
+class _FakeBackends:
+    def __init__(self, *, mps: bool) -> None:
+        self.mps = _FakeAvailability(mps)
+
+
+class _FakeTorch:
+    def __init__(self, *, cuda: bool = False, mps: bool = False) -> None:
+        self.cuda = _FakeAvailability(cuda)
+        self.backends = _FakeBackends(mps=mps)
 
 
 def _power_response() -> UsecaseResponse:
@@ -161,6 +181,27 @@ def test_llm_manager_logs_stream_fallback(caplog):
         assert "LLM streaming fell back" in caplog.text
     finally:
         GENERATORS.pop("failing", None)
+
+
+def test_resolve_torch_device_auto_prefers_cuda():
+    assert _resolve_torch_device(_FakeTorch(cuda=True, mps=True), "auto") == "cuda"
+
+
+def test_resolve_torch_device_auto_uses_mps_when_cuda_missing():
+    assert _resolve_torch_device(_FakeTorch(cuda=False, mps=True), "auto") == "mps"
+
+
+def test_resolve_torch_device_auto_leaves_cpu_default_when_accelerators_missing():
+    assert _resolve_torch_device(_FakeTorch(), "auto") is None
+
+
+def test_resolve_torch_device_rejects_unavailable_cuda():
+    try:
+        _resolve_torch_device(_FakeTorch(cuda=False), "cuda")
+    except LlmLoadError as exc:
+        assert "CUDA is not available" in str(exc)
+    else:
+        raise AssertionError("expected unavailable cuda to be rejected")
 
 
 def test_transformers_llm_rejects_unpinned_remote_trust_code():

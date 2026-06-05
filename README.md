@@ -101,8 +101,27 @@ uv run tsfm-playground --config configs/chronos2-local.yaml --host 127.0.0.1 --p
 Transformers provider로 연결한다. Qwen3.5는 main server venv에서
 `transformers>=5.2,<5.3`로 실행하고, Chronos-2 forecast는 isolated subprocess가
 `chronos-forecasting==2.2.2`와 `transformers==4.57.6`을 사용한다.
-기본 LLM device는 `auto`라서 Linux 서버에서 Apple 전용 `mps`로 강제 이동하지 않는다.
-CUDA 서버에서 GPU를 명시적으로 쓰려면 config의 `llm.device`를 `cuda`로 바꾼다.
+기본 LLM device는 `auto`라서 CUDA가 있으면 `cuda`, Apple MPS가 있으면 `mps`,
+둘 다 없으면 CPU 기본 로딩을 사용한다. CUDA 서버에서 GPU 사용을 강제 검증하려면
+config의 `llm.device`를 `cuda`로 바꾼다.
+Qwen이 `flash-linear-attention` 또는 `causal-conv1d` fast path 경고를 출력하면
+기능은 계속 동작하지만 torch fallback으로 느릴 수 있다. GPU 서버에서는 먼저
+CUDA PyTorch가 잡히는지 확인한 뒤 fast path 패키지를 같은 uv 환경에 추가한다.
+
+```bash
+uv run python - <<'PY'
+import torch
+print(torch.__version__)
+print(torch.cuda.is_available())
+print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)
+PY
+
+# If CUDA is false, install a CUDA-enabled PyTorch wheel that matches the server.
+# Pick the exact CUDA index from https://pytorch.org/get-started/locally/.
+uv pip install -U torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+uv pip install flash-linear-attention causal-conv1d
+```
 
 ```bash
 uv run tsfm-playground --config configs/chronos2-qwen-local.yaml --host 127.0.0.1 --port 8017

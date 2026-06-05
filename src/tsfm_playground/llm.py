@@ -215,6 +215,7 @@ class TransformersTextGenerator:
         self._tokenizer: Any = None
         self._model: Any = None
         self._kind = "image-text-to-text"
+        self._device: str | None = None
 
     def load(self, cfg: LlmSettings) -> None:
         _guard_remote_source(cfg)
@@ -264,13 +265,15 @@ class TransformersTextGenerator:
             self._processor = AutoProcessor.from_pretrained(source, **loader_kwargs)
             self._model = AutoModelForImageTextToText.from_pretrained(source, **model_kwargs)
 
-        if cfg.device and cfg.device != "auto":
-            self._model.to(cfg.device)
+        device = _resolve_torch_device(torch, cfg.device)
+        if device:
+            self._model.to(device)
+        self._device = device or str(getattr(self._model, "device", "cpu"))
         self.source_ref = source
         self._cfg = cfg
 
     def info_extra(self) -> dict[str, Any]:
-        return {"task": self._kind}
+        return {"task": self._kind, "device": self._device}
 
     def generate(self, prompt: dict[str, Any]) -> str:
         if self._model is None or self._cfg is None:
@@ -435,6 +438,33 @@ def _torch_dtype(torch: Any, name: str) -> Any:
     return getattr(torch, attr)
 
 
+def _resolve_torch_device(torch: Any, requested: str | None) -> str | None:
+    if not requested:
+        return None
+    if requested == "auto":
+        if _torch_cuda_available(torch):
+            return "cuda"
+        if _torch_mps_available(torch):
+            return "mps"
+        return None
+    if requested == "cuda" and not _torch_cuda_available(torch):
+        raise LlmLoadError("llm.device is 'cuda' but PyTorch CUDA is not available.")
+    if requested == "mps" and not _torch_mps_available(torch):
+        raise LlmLoadError("llm.device is 'mps' but PyTorch MPS is not available.")
+    return requested
+
+
+def _torch_cuda_available(torch: Any) -> bool:
+    cuda = getattr(torch, "cuda", None)
+    return bool(cuda is not None and cuda.is_available())
+
+
+def _torch_mps_available(torch: Any) -> bool:
+    backends = getattr(torch, "backends", None)
+    mps = getattr(backends, "mps", None) if backends is not None else None
+    return bool(mps is not None and mps.is_available())
+
+
 GENERATORS: dict[str, type] = {
     "fake": FakeTextGenerator,
     "transformers": TransformersTextGenerator,
@@ -555,7 +585,7 @@ class LlmManager:
             )
 
     def info(self) -> dict[str, Any]:
-        return {
+        info = {
             "enabled": self.cfg.enabled,
             "provider": self.cfg.provider,
             "model_id": _source_ref(self.cfg),
@@ -563,6 +593,9 @@ class LlmManager:
             "preload": self.cfg.preload,
             "load_error": self._load_error,
         }
+        if self._generator is not None:
+            info["extra"] = self._generator.info_extra()
+        return info
 
 
 def apply_llm_description(
