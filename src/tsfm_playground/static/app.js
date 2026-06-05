@@ -66,9 +66,9 @@ const STATUS_DEFAULT_REASONS = {
 const PROGRESSIVE_TIER_FALLBACK_TOOLTIP = "월별 전력 사용량이 정해진 kWh 범위를 넘을 때 "
   + "단계별 단가와 기본요금이 바뀌는 전기요금 구간입니다. 이 데모는 월말 예측 "
   + "사용량 기준으로 KEPCO 주택용 저압 구간을 계산합니다.";
-const POWER_DEMO_CONTEXT_START = 91;
-const POWER_DEMO_CONTEXT_END = 191;
-const POWER_DEMO_HORIZON = 21;
+const POWER_DEMO_CONTEXT_START = 131;
+const POWER_DEMO_CONTEXT_END = 231;
+const POWER_DEMO_HORIZON = 12;
 const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
 const REAL_POWER_DEMO_ROWS = `
@@ -4867,8 +4867,8 @@ function usecaseDemoConfig(usecaseId) {
         tariff: {
           voltage: "low",
           year: 2025,
-          month: 7,
-          current_day: 10,
+          month: 8,
+          current_day: 19,
           days_in_month: 31,
           climate_rate_krw_per_kwh: 9,
           fuel_adjustment_rate_krw_per_kwh: 5,
