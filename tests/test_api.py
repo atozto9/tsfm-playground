@@ -64,9 +64,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
-    assert "app.css?v=20260606-anomaly-context-size-preview" in resp.text
-    assert "forecast_utils.js?v=20260606-anomaly-context-size-preview" in resp.text
-    assert "app.js?v=20260606-anomaly-context-size-preview" in resp.text
+    assert "app.css?v=20260608-power-compact-ui" in resp.text
+    assert "forecast_utils.js?v=20260608-power-compact-ui" in resp.text
+    assert "app.js?v=20260608-power-compact-ui" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -114,7 +114,10 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "progressiveTierTooltip" in resp.text
     assert "renderPowerTierPositionBar" in resp.text
     assert "power-tier-position" in resp.text
+    assert "power-tier-marker-summary" in resp.text
+    assert "power-tier-thresholds" in resp.text
     assert 'metric.label === "누진 구간"' in resp.text
+    assert 'metric.label === "예상 전기요금"' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_START = 131" in resp.text
