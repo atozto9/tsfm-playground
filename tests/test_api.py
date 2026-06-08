@@ -64,9 +64,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
-    assert "app.css?v=20260608-power-compact-ui" in resp.text
-    assert "forecast_utils.js?v=20260608-power-compact-ui" in resp.text
-    assert "app.js?v=20260608-power-compact-ui" in resp.text
+    assert "app.css?v=20260609-temperature-left-stack-timeout" in resp.text
+    assert "forecast_utils.js?v=20260609-temperature-left-stack-timeout" in resp.text
+    assert "app.js?v=20260609-temperature-left-stack-timeout" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -116,7 +116,15 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-tier-position" in resp.text
     assert "power-tier-marker-summary" in resp.text
     assert "power-tier-thresholds" in resp.text
+    assert "power-usecase-output" in resp.text
+    assert "power-summary-metrics" in resp.text
+    assert "renderPowerSummaryMetrics(metricItems, response)" in resp.text
+    assert "metric-item-status-${statusClassName}" in resp.text
+    assert "metric-item-${keyClass}" in resp.text
+    assert "axis_end" in resp.text
+    assert "axis-end" in resp.text
     assert 'metric.label === "누진 구간"' in resp.text
+    assert 'metric.key === "estimated_bill"' in resp.text
     assert 'metric.label === "예상 전기요금"' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
@@ -145,6 +153,25 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "state.lastResponse.backend" not in resp.text
     assert "state.lastResponse.model_id" not in resp.text
     assert "state.lastResponse.forecasts || []" not in resp.text
+
+
+def test_power_usecase_summary_kpi_layout_css(client):
+    resp = client.get("/app.css")
+    assert resp.status_code == 200
+    assert "repeat(auto-fit, minmax(min(100%, 250px), 1fr))" in resp.text
+    assert "overflow-wrap: anywhere;" in resp.text
+    assert 'grid-template-areas: "summary detail"' in resp.text
+    assert ".power-usecase-output .usecase-metrics" in resp.text
+    assert "display: none;" in resp.text
+    assert ".power-summary-metrics" in resp.text
+    assert ".power-usecase-output .power-summary-metrics .metric-item-estimated-bill" in resp.text
+    assert "background: transparent;" in resp.text
+    assert "border-left: 3px solid var(--border-strong);" in resp.text
+    assert ".metric-item-status-critical" in resp.text
+    assert "height: fit-content;" in resp.text
+    assert ".temperature-summary-rows" in resp.text
+    assert "align-content: start;" in resp.text
+    assert ".status.warn" in resp.text
 
 
 def test_app_js_embeds_synthetic_temperature_demo(client):
@@ -181,6 +208,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "Anomaly Detection" in resp.text
     assert "Run Detection" in resp.text
     assert "runPrimaryAction" in resp.text
+    assert "OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000" in resp.text
+    assert "usecase done · LLM timeout" in resp.text
+    assert "controller.abort()" in resp.text
     assert '$("forecast-btn").addEventListener("click", runPrimaryAction)' in resp.text
     assert 'usecaseResponse?.usecase_id === "temperature_anomaly"' in resp.text
     assert "renderTemperatureAnomalyPanel(usecaseResponse)" in resp.text
@@ -197,8 +227,26 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "detectionScoreTooltip" not in resp.text
     assert "탐지 점수 계산" not in resp.text
     assert "temperature-segment-list" in resp.text
+    assert "renderTemperatureSummaryPanel" in resp.text
+    assert "renderTemperatureNarrativePanel" in resp.text
+    assert "temperature-summary-panel" in resp.text
+    assert "temperature-narrative-panel" in resp.text
+    assert "temperature-input-events-panel" in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
+
+
+def test_temperature_usecase_reference_layout_css(client):
+    resp = client.get("/app.css")
+    assert resp.status_code == 200
+    assert ".temperature-usecase-result-ready" in resp.text
+    assert 'grid-template-areas: "metrics events";' in resp.text
+    assert ".temperature-summary-panel" in resp.text
+    assert ".temperature-narrative-panel" in resp.text
+    assert ".temperature-summary-row" in resp.text
+    assert ".temperature-input-events-panel" in resp.text
+    assert ".temperature-usecase-result-ready .temperature-anomaly-graph svg" in resp.text
+    assert 'grid-template-areas:\n      "metrics"\n      "events";' in resp.text
 
 
 def test_models_reports_active_default(client):
@@ -377,7 +425,11 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["forecast"]["backend"] == "fake"
     assert len(body["forecast"]["forecasts"][0]["point"]) == 2
     metric_labels = [metric["label"] for metric in body["metrics"]]
+    metric_keys = [metric["key"] for metric in body["metrics"]]
     assert "월말 예측 사용량" in metric_labels
+    assert "projected_month_kwh" in metric_keys
+    assert "estimated_bill" in metric_keys
+    assert "progressive_tier" in metric_keys
     assert "예측 구간 사용량" not in metric_labels
     assert body["raw"]["usage"]["forecast_window_kwh"] == 27
     assert body["raw"]["usage"]["projected_month_kwh"] == 77

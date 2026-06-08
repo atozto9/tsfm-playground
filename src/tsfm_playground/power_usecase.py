@@ -71,8 +71,14 @@ def run_power_tax(
         confidence=None,
         text_description=description,
         metrics=[
-            _metric("현재 누적 사용량", f"{usage['observed_kwh']:.1f}", unit="kWh"),
             _metric(
+                "observed_month_kwh",
+                "현재 누적 사용량",
+                f"{usage['observed_kwh']:.1f}",
+                unit="kWh",
+            ),
+            _metric(
+                "projected_month_kwh",
                 "월말 예측 사용량",
                 f"{usage['projected_month_kwh']:.1f}",
                 unit="kWh",
@@ -80,13 +86,20 @@ def run_power_tax(
                 status_reason=status_reason,
             ),
             _metric(
+                "estimated_bill",
                 "예상 전기요금",
                 format_krw(bill["estimated_bill_krw"]),
                 unit="원",
                 status=status,
                 status_reason=status_reason,
             ),
-            _metric("누진 구간", tier, status=status, status_reason=status_reason),
+            _metric(
+                "progressive_tier",
+                "누진 구간",
+                tier,
+                status=status,
+                status_reason=status_reason,
+            ),
         ],
         events=[
             UsecaseEvent(
@@ -114,6 +127,7 @@ def run_power_tax(
 
 
 def _metric(
+    key: str,
     label: str,
     value: str,
     *,
@@ -122,6 +136,7 @@ def _metric(
     status_reason: str | None = None,
 ) -> UsecaseMetric:
     return UsecaseMetric(
+        key=key,
         label=label,
         value=value,
         unit=unit,

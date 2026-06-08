@@ -258,6 +258,12 @@ textarea {
   color: var(--ok);
 }
 
+.status.warn,
+.switch-status.warn,
+.validation-msg.warn {
+  color: var(--warn);
+}
+
 .theme-control {
   display: flex;
   align-items: center;
@@ -416,7 +422,7 @@ textarea {
 
 .usecase-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 10px;
 }
 
@@ -446,9 +452,10 @@ textarea {
 }
 
 .usecase-card-title strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .usecase-chip,
@@ -618,13 +625,77 @@ textarea {
 
 .usecase-output {
   display: grid;
+  align-items: start;
   grid-template-columns: minmax(300px, 1.15fr) minmax(180px, 0.5fr) minmax(320px, 1fr);
   gap: 10px;
+}
+
+.power-usecase-output {
+  grid-template-columns: minmax(340px, 0.9fr) minmax(430px, 1.1fr);
+  grid-template-areas: "summary detail";
+}
+
+.power-usecase-output .usecase-result {
+  grid-area: summary;
+  align-self: start;
+  height: fit-content;
+}
+
+.power-usecase-output .usecase-metrics {
+  display: none;
+}
+
+.power-usecase-output .usecase-events {
+  grid-area: detail;
+}
+
+.temperature-usecase-result-ready {
+  grid-template-columns: minmax(340px, 0.95fr) minmax(430px, 1.05fr);
+  grid-template-areas: "metrics events";
+}
+
+.temperature-usecase-result-ready .usecase-metrics {
+  grid-area: metrics;
+  gap: 10px;
+  align-items: start;
+  grid-auto-rows: max-content;
+}
+
+.temperature-usecase-result-ready .temperature-summary-panel,
+.temperature-usecase-result-ready .temperature-narrative-panel {
+  align-self: start;
+}
+
+.temperature-usecase-result-ready .usecase-result {
+  grid-area: summary;
+  display: none;
+  padding: 18px 20px;
+}
+
+.temperature-usecase-result-ready .usecase-events {
+  grid-area: events;
+}
+
+.temperature-usecase-result-ready .usecase-result-top {
+  display: none;
+}
+
+.temperature-usecase-result-ready .usecase-label {
+  margin-bottom: 14px;
+  font-size: 22px;
+}
+
+.temperature-usecase-result-ready .usecase-description {
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.72;
 }
 
 .usecase-result,
 .metric-item,
 .event-item,
+.temperature-summary-panel,
+.temperature-narrative-panel,
 .temperature-anomaly-panel,
 .power-month-panel {
   min-width: 0;
@@ -652,15 +723,59 @@ textarea {
 .usecase-metrics,
 .usecase-events {
   display: grid;
+  align-content: start;
   gap: 8px;
 }
 
 .metric-item,
 .event-item,
+.temperature-summary-panel,
+.temperature-narrative-panel,
 .temperature-anomaly-panel,
 .power-month-panel {
   display: grid;
   gap: 4px;
+}
+
+.power-summary-metrics {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 2px 0 2px 10px;
+  border: 0;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-ok {
+  border-left-color: var(--ok);
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-warning {
+  border-left-color: var(--warn);
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-critical {
+  border-left-color: var(--err);
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill .metric-head {
+  justify-content: flex-start;
+}
+
+.power-usecase-output .power-summary-metrics .metric-item-estimated-bill .metric-value {
+  font-size: 22px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .metric-head,
@@ -715,6 +830,98 @@ textarea {
   color: var(--text);
 }
 
+.temperature-summary-panel {
+  gap: 16px;
+  padding: 18px 20px;
+}
+
+.temperature-narrative-panel {
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.temperature-narrative-title {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.temperature-summary-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+
+.temperature-summary-rows {
+  display: grid;
+  align-content: start;
+  gap: 0;
+}
+
+.temperature-summary-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 14px;
+  min-width: 0;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.temperature-summary-row:first-child {
+  padding-top: 0;
+}
+
+.temperature-summary-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.temperature-summary-label {
+  min-width: 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.temperature-summary-value {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.temperature-summary-detail {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.temperature-summary-row-critical .temperature-summary-value {
+  color: var(--err);
+}
+
+.temperature-summary-row-warning .temperature-summary-value {
+  color: var(--warn);
+}
+
+.temperature-summary-row-ok .temperature-summary-value {
+  color: var(--ok);
+}
+
+.temperature-usecase-result-ready .temperature-anomaly-panel {
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.temperature-usecase-result-ready .temperature-anomaly-title {
+  font-size: 20px;
+}
+
 .temperature-anomaly-graph {
   display: grid;
   gap: 6px;
@@ -728,6 +935,10 @@ textarea {
   height: auto;
   min-height: 148px;
   overflow: visible;
+}
+
+.temperature-usecase-result-ready .temperature-anomaly-graph svg {
+  min-height: 220px;
 }
 
 .temperature-anomaly-grid {
@@ -826,6 +1037,10 @@ textarea {
   background: color-mix(in srgb, var(--panel-bg) 92%, var(--bg));
 }
 
+.temperature-usecase-result-ready .temperature-segment-row {
+  padding: 10px 12px;
+}
+
 .temperature-segment-head {
   display: flex;
   align-items: center;
@@ -847,6 +1062,37 @@ textarea {
 .temperature-segment-detail {
   color: var(--muted);
   font-size: 11px;
+  line-height: 1.45;
+}
+
+.temperature-usecase-result-ready .temperature-segment-detail {
+  font-size: 12px;
+}
+
+.temperature-input-events-panel {
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.temperature-input-events-list {
+  display: grid;
+  gap: 8px;
+}
+
+.temperature-input-event-row {
+  display: grid;
+  gap: 3px;
+}
+
+.temperature-input-event-row strong {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.temperature-input-event-row span {
+  color: var(--muted);
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -1170,6 +1416,10 @@ textarea {
 
 .power-tier-threshold.end {
   transform: translateX(-100%);
+}
+
+.power-tier-threshold.axis-end {
+  color: color-mix(in srgb, var(--muted) 76%, transparent);
 }
 
 .usecase-status-ok {
@@ -1787,6 +2037,18 @@ label textarea {
   .usecase-cards,
   .usecase-output {
     grid-template-columns: 1fr;
+  }
+
+  .power-usecase-output {
+    grid-template-areas:
+      "summary"
+      "detail";
+  }
+
+  .temperature-usecase-result-ready {
+    grid-template-areas:
+      "metrics"
+      "events";
   }
 
   .grid-2 {

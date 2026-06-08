@@ -271,6 +271,7 @@ class UsecaseRequest(ForecastRequest):
 
 
 class UsecaseMetric(BaseModel):
+    key: str | None = None
     label: str
     value: str
     unit: str | None = None

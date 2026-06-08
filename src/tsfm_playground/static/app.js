@@ -71,6 +71,7 @@ const POWER_DEMO_CONTEXT_END = 231;
 const POWER_DEMO_HORIZON = 12;
 const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
+const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
 2025-01-02,4.15
@@ -2519,6 +2520,18 @@ function progressiveTierTooltip(response) {
 function renderMetricItem(metric, response = null) {
   const item = document.createElement("div");
   item.className = "metric-item";
+  if (metric.key) {
+    const keyClass = String(metric.key)
+      .replace(/_/g, "-")
+      .replace(/[^a-z0-9-]/gi, "");
+    if (keyClass) item.classList.add(`metric-item-${keyClass}`);
+  }
+  if (metric.status) {
+    const statusClassName = String(metric.status)
+      .replace(/_/g, "-")
+      .replace(/[^a-z0-9-]/gi, "");
+    if (statusClassName) item.classList.add(`metric-item-status-${statusClassName}`);
+  }
   const head = document.createElement("div");
   head.className = "metric-head";
   const label = document.createElement("span");
@@ -2541,6 +2554,105 @@ function renderMetricItem(metric, response = null) {
   return item;
 }
 
+function metricDisplayValue(metric) {
+  if (!metric) return "";
+  const value = metric.value == null ? "" : String(metric.value);
+  return metric.unit ? `${value} ${metric.unit}` : value;
+}
+
+function findTemperatureMetric(metrics, predicate) {
+  return metrics.find((metric) => predicate(String(metric.label || ""))) || null;
+}
+
+function appendTemperatureSummaryRow(root, label, metric, { detail = "" } = {}) {
+  if (!metric) return;
+  const row = document.createElement("div");
+  row.className = "temperature-summary-row";
+  if (metric.status) row.classList.add(`temperature-summary-row-${metric.status}`);
+  if (metric.status_reason) {
+    row.title = metric.status_reason;
+    row.setAttribute("aria-label", `${label}: ${metric.status_reason}`);
+  }
+
+  const labelNode = document.createElement("div");
+  labelNode.className = "temperature-summary-label";
+  labelNode.textContent = label;
+
+  const valueNode = document.createElement("div");
+  valueNode.className = "temperature-summary-value";
+  valueNode.textContent = metricDisplayValue(metric);
+
+  row.append(labelNode, valueNode);
+  if (detail) {
+    const detailNode = document.createElement("div");
+    detailNode.className = "temperature-summary-detail";
+    detailNode.textContent = detail;
+    row.appendChild(detailNode);
+  }
+  root.appendChild(row);
+}
+
+function renderTemperatureSummaryPanel(metricItems, response) {
+  const assessment = response?.raw?.anomaly_inference || response?.raw || {};
+  const panel = document.createElement("div");
+  panel.className = "temperature-summary-panel";
+
+  const head = document.createElement("div");
+  head.className = "temperature-summary-head";
+  const kind = document.createElement("span");
+  kind.className = `usecase-kind ${statusClass(response.status)}`.trim();
+  kind.textContent = response.kind || "anomaly";
+  head.append(
+    kind,
+    renderStatusBadge("event-severity", response.status, responseStatusReason(response)),
+  );
+  panel.appendChild(head);
+
+  const rows = document.createElement("div");
+  rows.className = "temperature-summary-rows";
+  appendTemperatureSummaryRow(
+    rows,
+    "탐지 수행 구간",
+    findTemperatureMetric(metricItems, (label) => label === "탐지 수행 구간"),
+  );
+  appendTemperatureSummaryRow(
+    rows,
+    "관측 온도 범위",
+    findTemperatureMetric(metricItems, (label) => label.startsWith("관측 온도")),
+  );
+  appendTemperatureSummaryRow(
+    rows,
+    "정상 온도 기준 범위",
+    findTemperatureMetric(
+      metricItems,
+      (label) => label === "예측 band 범위" || label === "context 기준 범위",
+    ),
+    { detail: temperatureBandLabel(assessment) },
+  );
+  appendTemperatureSummaryRow(
+    rows,
+    "이상 온도 검출 구간",
+    findTemperatureMetric(metricItems, (label) => label === "어노멀리 구간"),
+  );
+  panel.appendChild(rows);
+  return panel;
+}
+
+function renderTemperatureNarrativePanel(response) {
+  const panel = document.createElement("div");
+  panel.className = "temperature-narrative-panel";
+  const title = document.createElement("div");
+  title.className = "temperature-narrative-title";
+  title.textContent = displayUsecaseLabel(response);
+  const content = document.createElement("div");
+  content.className = `usecase-description temperature-narrative-description ${
+    state.usecaseStreamingLlm ? "streaming" : ""
+  }`.trim();
+  renderUsecaseDescription(content, state.usecaseLiveDescription || response.text_description);
+  panel.append(title, content);
+  return panel;
+}
+
 function renderEventItem(event) {
   const item = document.createElement("div");
   item.className = "event-item";
@@ -2556,6 +2668,59 @@ function renderEventItem(event) {
   description.textContent = event.description;
   item.append(head, description);
   return item;
+}
+
+function renderTemperatureInputEventsPanel(events) {
+  if (!events.length) return null;
+  const panel = document.createElement("div");
+  panel.className = "event-item temperature-input-events-panel";
+  const head = document.createElement("div");
+  head.className = "event-head";
+  const label = document.createElement("span");
+  label.className = "event-label";
+  label.textContent = "입력 이벤트";
+  head.append(
+    label,
+    renderStatusBadge(
+      "event-severity",
+      "info",
+      events[0]?.severity_reason || STATUS_DEFAULT_REASONS.info,
+    ),
+  );
+  panel.appendChild(head);
+
+  const list = document.createElement("div");
+  list.className = "temperature-input-events-list";
+  events.forEach((event) => {
+    const row = document.createElement("div");
+    row.className = "temperature-input-event-row";
+    const time = eventPositionLabel(event);
+    const labelText = event.display_label || event.label || "context event";
+    const title = document.createElement("strong");
+    title.textContent = compactParts(["입력 이벤트", time, labelText]);
+    const detail = document.createElement("span");
+    detail.textContent = event.description || labelText;
+    row.append(title, detail);
+    list.appendChild(row);
+  });
+  panel.appendChild(list);
+  return panel;
+}
+
+function removePowerSummaryMetrics() {
+  const existing = document.querySelector(".usecase-result .power-summary-metrics");
+  if (existing) existing.remove();
+}
+
+function renderPowerSummaryMetrics(metricItems, response) {
+  removePowerSummaryMetrics();
+  if (!metricItems.length) return;
+  const description = $("usecase-description");
+  if (!description || !description.parentElement) return;
+  const host = document.createElement("div");
+  host.className = "power-summary-metrics";
+  metricItems.forEach((metric) => host.appendChild(renderMetricItem(metric, response)));
+  description.after(host);
 }
 
 function eventTitleText(event) {
@@ -3215,6 +3380,7 @@ function appendPowerMonthlyRow(root, {
   detail = "",
   status = "",
   statusReason = "",
+  labelTooltip = "",
   extraNode = null,
 }) {
   const row = document.createElement("div");
@@ -3223,6 +3389,13 @@ function appendPowerMonthlyRow(root, {
   head.className = "power-month-row-head";
   const rowLabel = document.createElement("span");
   rowLabel.className = "power-month-row-label";
+  if (labelTooltip) {
+    rowLabel.classList.add("glossary-term");
+    rowLabel.tabIndex = 0;
+    rowLabel.title = labelTooltip;
+    rowLabel.dataset.tooltip = labelTooltip;
+    rowLabel.setAttribute("aria-label", `${label}: ${labelTooltip}`);
+  }
   rowLabel.textContent = label;
   if (status) {
     head.append(rowLabel, renderStatusBadge("power-month-row-status", status, statusReason));
@@ -3326,14 +3499,27 @@ function powerTierVisualData(summary) {
     });
     return match ? match.tier.tier : "";
   };
-  const boundaryTicks = segments
-    .map((segment) => segment.from_kwh)
-    .concat(segments[segments.length - 1].to_kwh)
+  const realBoundaryValues = segments.map((segment) => segment.from_kwh);
+  const lastSegment = segments[segments.length - 1];
+  const axisEnd = lastSegment.to_kwh;
+  const lastTierHasFiniteEnd = Number.isFinite(Number(lastSegment.tier.to_kwh));
+  const tickValues = lastTierHasFiniteEnd
+    ? realBoundaryValues.concat(axisEnd)
+    : realBoundaryValues;
+  const boundaryTicks = tickValues
     .filter((value, index, values) => Number.isFinite(value) && values.indexOf(value) === index)
     .map((value) => ({
       value,
       percent: percent(value),
+      axis_end: false,
     }));
+  if (!lastTierHasFiniteEnd && Number.isFinite(axisEnd)) {
+    boundaryTicks.push({
+      value: axisEnd,
+      percent: percent(axisEnd),
+      axis_end: true,
+    });
+  }
   return {
     segments,
     boundary_ticks: boundaryTicks,
@@ -3386,12 +3572,18 @@ function renderPowerTierThresholds(visual) {
     node.className = [
       "power-tier-threshold",
       index === 0 ? "start" : "",
+      tick.axis_end ? "axis-end" : "",
       index === ticks.length - 1 ? "end" : "",
     ].filter(Boolean).join(" ");
     node.style.left = `${tick.percent.toFixed(2)}%`;
-    node.textContent = index === ticks.length - 1
-      ? formatKwh(tick.value, 0)
-      : formatTooltipNumber(tick.value, 0);
+    node.title = tick.axis_end ? "표시 축 끝값입니다. 실제 누진 구간 경계는 아닙니다." : "";
+    if (tick.axis_end) {
+      node.textContent = `~${formatKwh(tick.value, 0)}`;
+    } else if (index === ticks.length - 1) {
+      node.textContent = formatKwh(tick.value, 0);
+    } else {
+      node.textContent = formatTooltipNumber(tick.value, 0);
+    }
     scale.appendChild(node);
   });
   return scale;
@@ -3742,6 +3934,7 @@ function renderPowerMonthlyPanel(response) {
     value: summary.tariff.active_tier || response.label,
     status: response.status,
     statusReason: responseStatusReason(response),
+    labelTooltip: progressiveTierTooltip(response),
   });
   if (summary.tariff.next_tier_remaining_kwh != null) {
     const nextTierStatus = summary.tariff.next_tier_remaining_kwh <= 20 ? "warning" : "info";
@@ -3871,6 +4064,7 @@ function displayUsecaseScore(response) {
 function renderUsecaseResult() {
   const response = state.lastUsecaseResponse;
   const usecase = activeUsecase();
+  const output = document.querySelector(".usecase-output");
   const kind = $("usecase-kind");
   const confidence = $("usecase-confidence");
   const label = $("usecase-label");
@@ -3878,6 +4072,17 @@ function renderUsecaseResult() {
   const metrics = $("usecase-metrics");
   const events = $("usecase-events");
   if (!kind || !confidence || !label || !description || !metrics || !events) return;
+  removePowerSummaryMetrics();
+  const activeUsecaseId = response?.usecase_id || usecase?.id || "";
+  if (output) {
+    output.className = [
+      "usecase-output",
+      activeUsecaseId === "power_tax_forecast" ? "power-usecase-output" : "",
+      activeUsecaseId === "temperature_anomaly" ? "temperature-usecase-output" : "",
+      activeUsecaseId === "temperature_anomaly" && response ? "temperature-usecase-result-ready" : "",
+      activeUsecaseId === "occupancy_classification" ? "occupancy-usecase-output" : "",
+    ].filter(Boolean).join(" ");
+  }
 
   metrics.innerHTML = "";
   events.innerHTML = "";
@@ -3932,10 +4137,19 @@ function renderUsecaseResult() {
     ? renderTemperatureAnomalyPanel(response)
     : null;
   const metricItems = response.usecase_id === "power_tax_forecast"
-    ? response.metrics.filter((metric) => metric.label === "예상 전기요금")
+    ? response.metrics.filter((metric) => (
+      metric.key === "estimated_bill" || (!metric.key && metric.label === "예상 전기요금")
+    ))
     : response.metrics;
-  metricItems.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
-  if (!metricItems.length) {
+  if (response.usecase_id === "power_tax_forecast") {
+    renderPowerSummaryMetrics(metricItems, response);
+  } else if (response.usecase_id === "temperature_anomaly") {
+    metrics.appendChild(renderTemperatureSummaryPanel(metricItems, response));
+    metrics.appendChild(renderTemperatureNarrativePanel(response));
+  } else {
+    metricItems.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
+  }
+  if (response.usecase_id !== "power_tax_forecast" && !metricItems.length) {
     const empty = document.createElement("div");
     empty.className = "empty-series";
     empty.textContent = "No metrics";
@@ -3947,7 +4161,15 @@ function renderUsecaseResult() {
     if (temperatureAnomalyPanel) events.appendChild(temperatureAnomalyPanel);
   }
   if (!powerMonthlyPanel && response.events.length) {
-    response.events.forEach((event) => events.appendChild(renderEventItem(event)));
+    if (response.usecase_id === "temperature_anomaly") {
+      const detectedEvents = response.events.filter((event) => event.source !== "input_context");
+      const inputEvents = response.events.filter((event) => event.source === "input_context");
+      detectedEvents.forEach((event) => events.appendChild(renderEventItem(event)));
+      const inputPanel = renderTemperatureInputEventsPanel(inputEvents);
+      if (inputPanel) events.appendChild(inputPanel);
+    } else {
+      response.events.forEach((event) => events.appendChild(renderEventItem(event)));
+    }
   } else if (!powerMonthlyPanel && !temperatureAnomalyPanel) {
     const empty = document.createElement("div");
     empty.className = "empty-series";
@@ -4505,12 +4727,59 @@ async function runUsecaseWithStream(usecaseId, body) {
       body: JSON.stringify(body),
     });
     state.lastResponse = state.lastUsecaseResponse.forecast || null;
-    return;
+    return { llmTimedOut: false };
   }
-  await apiStream(`${basePath}/stream`, {
+  const controller = window.AbortController ? new AbortController() : null;
+  let llmTimedOut = false;
+  let streamCompleted = false;
+  let llmTimer = null;
+  const clearLlmTimer = () => {
+    if (llmTimer !== null) {
+      window.clearTimeout(llmTimer);
+      llmTimer = null;
+    }
+  };
+  const armLlmTimer = () => {
+    if (!controller) return;
+    clearLlmTimer();
+    llmTimer = window.setTimeout(() => {
+      llmTimedOut = true;
+      controller.abort();
+    }, OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS);
+  };
+  const streamOptions = {
     method: "POST",
     body: JSON.stringify(body),
-  }, handleUsecaseStreamEvent);
+  };
+  if (controller) streamOptions.signal = controller.signal;
+  try {
+    await apiStream(`${basePath}/stream`, streamOptions, (event) => {
+      if (event.event === "llm_start" || event.event === "llm_delta") {
+        armLlmTimer();
+      } else if (
+        event.event === "llm_done"
+        || event.event === "done"
+        || event.event === "error"
+      ) {
+        clearLlmTimer();
+      }
+      if (event.event === "done") streamCompleted = true;
+      handleUsecaseStreamEvent(event);
+    });
+  } catch (err) {
+    if (llmTimedOut && state.lastUsecaseResponse) {
+      state.usecaseStreamingLlm = false;
+      state.usecaseLiveStage = "";
+      state.usecaseLiveDescription = "";
+      setStatus("usecase done · LLM timeout", "warn");
+      renderUsecaseResult();
+      return { llmTimedOut: true };
+    }
+    throw err;
+  } finally {
+    clearLlmTimer();
+  }
+  return { llmTimedOut, streamCompleted };
 }
 
 function selectedTemperatureTargetSeries() {
@@ -4857,8 +5126,13 @@ async function runSelectedUsecase() {
       );
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
-    await runUsecaseWithStream(usecase.id, body);
-    if (state.lastUsecaseResponse) setStatus("usecase done", "ok");
+    const streamResult = await runUsecaseWithStream(usecase.id, body);
+    if (state.lastUsecaseResponse) {
+      setStatus(
+        streamResult?.llmTimedOut ? "usecase done · LLM timeout" : "usecase done",
+        streamResult?.llmTimedOut ? "warn" : "ok",
+      );
+    }
   } catch (err) {
     state.usecaseStreamingLlm = false;
     setStatus(err.message, "err");
