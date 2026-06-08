@@ -55,13 +55,13 @@ USECASES = [
         title="이상온도 탐지",
         kind="anomaly",
         summary=(
-            "고정 크기 정상 context 기준 구간과 held-out 실측 온도를 비교해 "
+            "TSFM rolling 1-step 예측 구간과 held-out 실측 온도를 비교해 "
             "이상 구간을 탐지합니다."
         ),
         required_series=["ambient_temperature"],
         text_description=(
             "anomaly 모델 슬롯입니다. 데모에서는 고정 크기 context를 한 포인트씩 "
-            "슬라이딩하며 정상 context 기준 quantile band 밖으로 벗어난 시점과 "
+            "슬라이딩하며 다음 시점의 TSFM 예측 quantile band 밖으로 벗어난 시점과 "
             "원인 후보 컨텍스트를 설명합니다."
         ),
         requires_forecast=False,
@@ -96,6 +96,60 @@ def forecast_request_for_usecase(req: UsecaseRequest, model_id: str | None) -> F
     )
 
 
+def temperature_anomaly_forecast_request(
+    req: TemperatureAnomalyUsecaseRequest,
+    model_id: str | None,
+) -> ForecastRequest:
+    target_series = _temperature_anomaly_request_target_series(req)
+    if req.target_end_index > len(target_series.values):
+        raise ValueError("temperature anomaly target range is outside the source series.")
+    rolling_series: list[TimeSeriesIn] = []
+    original_lengths: dict[str, int] = {}
+    has_timestamps = (
+        target_series.timestamps is not None
+        and len(target_series.timestamps) == len(target_series.values)
+    )
+    for target_index in range(req.target_start_index, req.target_end_index):
+        context_start = target_index - req.context_length
+        if context_start < 0:
+            raise ValueError(
+                "temperature anomaly usecase requires a complete fixed context window."
+            )
+        context_end = target_index
+        rolling_id = _temperature_rolling_forecast_series_id(target_series, target_index)
+        timestamps = (
+            target_series.timestamps[context_start:context_end]
+            if has_timestamps
+            else None
+        )
+        rolling_series.append(
+            TimeSeriesIn(
+                id=rolling_id,
+                name=target_series.name,
+                values=target_series.values[context_start:context_end],
+                timestamps=timestamps,
+            )
+        )
+        original_lengths[rolling_id] = len(target_series.values)
+
+    model_options = dict(req.model_options)
+    model_options.pop("temperature_context", None)
+    return ForecastRequest(
+        series=rolling_series,
+        horizon=1,
+        quantiles=list(req.quantiles),
+        target="value",
+        model_options=model_options,
+        model_id=model_id,
+        context=ForecastContext(
+            mode="range",
+            start_index=0,
+            end_index=req.context_length,
+            original_lengths=original_lengths,
+        ),
+    )
+
+
 def run_usecase(
     usecase_id: str,
     req: UsecaseRequest,
@@ -110,14 +164,19 @@ def run_usecase(
         info = USECASE_BY_ID[usecase_id]
         return run_power_tax(req, forecast, usecase_id=info.id, title=info.title)
     if usecase_id == "temperature_anomaly":
-        return _run_temperature_anomaly(req)
+        return _run_temperature_anomaly(req, forecast=forecast)
     raise KeyError(f"Unknown usecase_id {usecase_id!r}.")
 
 
 def run_temperature_anomaly_usecase(
     req: TemperatureAnomalyUsecaseRequest,
+    *,
+    forecast: ForecastResponse | None = None,
 ) -> UsecaseResponse:
-    return _run_temperature_anomaly(_temperature_anomaly_request_to_usecase_request(req))
+    return _run_temperature_anomaly(
+        _temperature_anomaly_request_to_usecase_request(req),
+        forecast=forecast,
+    )
 
 
 def _temperature_anomaly_request_to_usecase_request(
@@ -240,6 +299,14 @@ def _temperature_anomaly_request_target_series(
     return req.series[0]
 
 
+def _temperature_rolling_forecast_series_id(
+    target_series: TimeSeriesIn,
+    target_index: int,
+) -> str:
+    base = target_series.id or target_series.name or "temperature"
+    return f"{base}__target_{target_index}"
+
+
 def _temperature_anomaly_context_slice(
     series: TimeSeriesIn,
     *,
@@ -324,15 +391,19 @@ def _temperature_breach_status(breach_score: float) -> str:
     )
 
 
-def _temperature_breach_reason(breach_score: float) -> str:
+def _temperature_breach_reason(
+    breach_score: float,
+    *,
+    basis_label: str = "정상 context 기준 구간",
+) -> str:
     rounded = f"{breach_score:.2f}x"
     if breach_score >= _TEMPERATURE_CRITICAL_BREACH_SCORE:
         return (
-            f"정상 context 기준 구간 밖 이탈 배율이 {rounded}로 "
+            f"{basis_label} 밖 이탈 배율이 {rounded}로 "
             f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 이상이라 위험으로 표시합니다."
         )
     return (
-        f"정상 context 기준 구간 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
+        f"{basis_label} 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
         f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 미만이라 주의로 표시합니다."
     )
 
@@ -342,6 +413,7 @@ def _temperature_metric_status_reason(
     *,
     status: str = "info",
     band_label: str = "",
+    basis_label: str = "정상 context 기준 구간",
     range_label: str = "",
     max_breach_score: float | None = None,
     point_count: int = 0,
@@ -350,21 +422,21 @@ def _temperature_metric_status_reason(
     if label == "판정 기준":
         return f"실측 온도가 {band_label} 밖이면 이상온도로 표시합니다."
     if label == "탐지 수행 구간":
-        return f"실측 held-out 구간 {range_label}과 정상 context 기준 구간을 비교한 범위입니다."
+        return f"실측 held-out 구간 {range_label}과 {basis_label}을 비교한 범위입니다."
     if label.startswith("관측 온도"):
         if point_count:
             return (
-                f"{point_count}개 시점이 정상 context 기준 구간 밖으로 벗어나 "
+                f"{point_count}개 시점이 {basis_label} 밖으로 벗어나 "
                 f"{_status_reason_action_label(status)} 표시합니다."
             )
-        return "탐지 수행 구간의 실측 온도가 정상 context 기준 구간 안에 있어 정상으로 표시합니다."
-    if label.startswith("context"):
-        return "선택한 하위/상위 quantile로 만든 정상 context 기준 범위입니다."
+        return f"탐지 수행 구간의 실측 온도가 {basis_label} 안에 있어 정상으로 표시합니다."
+    if label.startswith(("context", "예측")):
+        return f"선택한 하위/상위 quantile로 만든 {basis_label}입니다."
     if label == "최대 이탈 배율":
         if max_breach_score is None:
-            return "정상 context 기준 구간 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다."
+            return f"{basis_label} 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다."
         return (
-            f"정상 context 기준 구간 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다. "
+            f"{basis_label} 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다. "
             f"현재 최대값은 {max_breach_score:.2f}x입니다."
         )
     if label == "어노멀리 구간":
@@ -464,7 +536,11 @@ def _median_absolute_deviation(values: list[float], median: float) -> float:
     return statistics.median(deviations) if deviations else 0.0
 
 
-def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
+def _run_temperature_anomaly(
+    req: UsecaseRequest,
+    *,
+    forecast: ForecastResponse | None = None,
+) -> UsecaseResponse:
     temperature_context = _temperature_context(req)
     series = _temperature_primary_series(req, temperature_context)
     values = list(series.values)
@@ -474,7 +550,11 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
     if scale <= 0:
         scale = statistics.pstdev(values) or 1.0
 
-    inference_assessment = _temperature_inference_assessment(req, temperature_context)
+    inference_assessment = _temperature_inference_assessment(
+        req,
+        temperature_context,
+        forecast=forecast,
+    )
     if inference_assessment:
         point_events = list(inference_assessment["point_events"])
         events = list(inference_assessment["events"])
@@ -564,7 +644,7 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
 
     response_events = _temperature_response_events(context_events, events)
     detector = (
-        "sliding-context-quantile-band"
+        str(inference_assessment.get("detector") or "sliding-context-quantile-band")
         if inference_assessment
         else "demo-robust-zscore-delta"
     )
@@ -621,7 +701,7 @@ def _run_temperature_anomaly(req: UsecaseRequest) -> UsecaseResponse:
         metrics=metrics,
         events=response_events,
         input_echo=_echo(req),
-        forecast=None,
+        forecast=forecast,
         raw={
             "detector": detector,
             "median": median,
@@ -669,6 +749,8 @@ def _temperature_context(req: UsecaseRequest) -> dict[str, Any]:
 def _temperature_inference_assessment(
     req: UsecaseRequest,
     context: dict[str, Any],
+    *,
+    forecast: ForecastResponse | None = None,
 ) -> dict[str, Any] | None:
     actual = _temperature_actual_window(context)
     if actual is None:
@@ -706,6 +788,16 @@ def _temperature_inference_assessment(
         target_end=target_end,
     )
     context_length = _temperature_inference_context_length(req, context)
+    if forecast is not None:
+        return _temperature_forecast_assessment(
+            req,
+            forecast,
+            actual,
+            target_series,
+            context_length=context_length,
+            target_start=target_start,
+            target_end=target_end,
+        )
     inference_req = TemperatureAnomalyInferenceRequest(
         series=source_series,
         target_start_index=target_start,
@@ -768,6 +860,211 @@ def _temperature_inference_assessment(
         "anomaly_point_count": len(point_events),
         "max_breach_score": raw["max_breach_score"],
     }
+
+
+def _temperature_forecast_assessment(
+    req: UsecaseRequest,
+    forecast: ForecastResponse,
+    actual: dict[str, Any],
+    target_series: TimeSeriesIn,
+    *,
+    context_length: int,
+    target_start: int,
+    target_end: int,
+) -> dict[str, Any]:
+    low_key, high_key = _temperature_band_keys(list(req.quantiles))
+    basis_label = "TSFM 예측 구간"
+    forecasts_by_id = {item.id: item for item in forecast.forecasts}
+    comparisons: list[dict[str, Any]] = []
+    context_windows: list[dict[str, Any]] = []
+    actual_values = list(actual["values"])
+    actual_timestamps = list(actual.get("timestamps") or [])
+    for offset, target_index in enumerate(range(target_start, target_end)):
+        context_start = target_index - context_length
+        if context_start < 0:
+            raise ValueError(
+                "temperature anomaly usecase requires a complete fixed context window."
+            )
+        rolling_id = _temperature_rolling_forecast_series_id(target_series, target_index)
+        forecast_series = forecasts_by_id.get(rolling_id)
+        if forecast_series is None:
+            raise ValueError(
+                f"temperature anomaly forecast response is missing rolling series {rolling_id!r}."
+            )
+        low = _forecast_quantile_value(forecast_series, low_key)
+        high = _forecast_quantile_value(forecast_series, high_key)
+        if low is None or high is None:
+            raise ValueError(
+                "temperature anomaly forecast response is missing required quantile band."
+            )
+        if high < low:
+            low, high = high, low
+        median = _forecast_median_value(forecast_series, list(req.quantiles))
+        actual_value = float(actual_values[offset])
+        direction = "normal"
+        breach_score = 0.0
+        band_width = max(high - low, 1e-9)
+        if actual_value < low:
+            direction = "drop"
+            breach_score = (low - actual_value) / band_width
+        elif actual_value > high:
+            direction = "rise"
+            breach_score = (actual_value - high) / band_width
+        timestamp = (
+            actual_timestamps[offset]
+            if offset < len(actual_timestamps)
+            else _series_timestamp(target_series, target_index)
+        )
+        comparisons.append(
+            {
+                "index": target_index,
+                "timestamp": timestamp,
+                "actual": round(actual_value, 6),
+                "low": round(low, 6),
+                "high": round(high, 6),
+                "context_median": round(median, 6) if median is not None else None,
+                "forecast_median": round(median, 6) if median is not None else None,
+                "direction": direction,
+                "breach_score": round(breach_score, 6),
+                "forecast_series_id": rolling_id,
+                "context_start_index": context_start,
+                "context_end_index": target_index,
+            }
+        )
+        context_windows.append(
+            {
+                "target_index": target_index,
+                "context_start_index": context_start,
+                "context_end_index": target_index,
+                "forecast_series_id": rolling_id,
+            }
+        )
+
+    point_events: list[UsecaseEvent] = []
+    for comparison in comparisons:
+        direction = comparison["direction"]
+        if direction == "normal":
+            continue
+        breach_score = float(comparison.get("breach_score") or 0.0)
+        severity = _temperature_breach_status(breach_score)
+        point_events.append(
+            UsecaseEvent(
+                index=int(comparison["index"]),
+                label="temperature_outlier",
+                severity=severity,
+                value=float(comparison["actual"]),
+                timestamp=str(comparison.get("timestamp") or "") or None,
+                source="detected",
+                description=_temperature_inference_event_description(
+                    comparison,
+                    low_key,
+                    high_key,
+                    basis_label=basis_label,
+                ),
+                severity_reason=_temperature_breach_reason(
+                    breach_score,
+                    basis_label=basis_label,
+                ),
+            )
+        )
+    segments = _temperature_event_segments(point_events)
+    segment_summaries = _temperature_inference_segment_summaries(
+        comparisons,
+        {
+            "matched_points": len(comparisons),
+            "actual_points": len(actual_values),
+            "reference_points": len(forecast.forecasts),
+            "context_length": context_length,
+            "length_mismatch": len(comparisons) != len(actual_values),
+        },
+        basis_label=basis_label,
+    )
+    max_breach_score = max(
+        (float(item.get("breach_score") or 0.0) for item in comparisons),
+        default=0.0,
+    )
+    return {
+        "method": "rolling_forecast_quantile_band",
+        "detector": "rolling-forecast-quantile-band",
+        "series_id": str(actual.get("series_id") or target_series.id or ""),
+        "series_name": actual.get("series_name") or target_series.name,
+        "actual_window": actual,
+        "band": {
+            "low_key": low_key,
+            "high_key": high_key,
+            "basis_label": basis_label,
+        },
+        "band_basis_label": basis_label,
+        "coverage": {
+            "matched_points": len(comparisons),
+            "actual_points": len(actual_values),
+            "reference_points": len(forecast.forecasts),
+            "context_length": context_length,
+            "length_mismatch": len(comparisons) != len(actual_values),
+            "forecast_backend": forecast.backend,
+            "forecast_model_id": forecast.model_id,
+        },
+        "context_length": context_length,
+        "context_windows": context_windows,
+        "comparisons": comparisons,
+        "segment_summaries": segment_summaries,
+        "events": segments,
+        "point_events": point_events,
+        "anomaly_segment_count": len(segments),
+        "anomaly_point_count": len(point_events),
+        "max_breach_score": round(max_breach_score, 6),
+        "forecast_metadata": {
+            "backend": forecast.backend,
+            "model_id": forecast.model_id,
+            "forecast_count": len(forecast.forecasts),
+            "horizon": 1,
+            "prep_time_s": forecast.prep_time_s,
+            "forecast_time_s": forecast.forecast_time_s,
+        },
+    }
+
+
+def _temperature_band_keys(quantiles: list[float]) -> tuple[str, str]:
+    values = sorted(float(value) for value in quantiles)
+    return f"{values[0]:g}", f"{values[-1]:g}"
+
+
+def _forecast_quantile_value(
+    forecast: Any,
+    key: str,
+    *,
+    step: int = 0,
+) -> float | None:
+    target_number = _quantile_number(key)
+    for raw_key, values in forecast.quantiles.items():
+        if raw_key == key:
+            return _forecast_step_value(values, step)
+        raw_number = _quantile_number(str(raw_key))
+        if (
+            target_number is not None
+            and raw_number is not None
+            and math.isclose(target_number, raw_number, abs_tol=1e-9)
+        ):
+            return _forecast_step_value(values, step)
+    return None
+
+
+def _forecast_median_value(forecast: Any, quantiles: list[float]) -> float | None:
+    median = _forecast_quantile_value(forecast, "0.5")
+    if median is not None:
+        return median
+    nearest_key = f"{min(quantiles, key=lambda value: abs(float(value) - 0.5)):g}"
+    median = _forecast_quantile_value(forecast, nearest_key)
+    if median is not None:
+        return median
+    return _forecast_step_value(forecast.point, 0)
+
+
+def _forecast_step_value(values: list[float], step: int) -> float | None:
+    if step >= len(values):
+        return None
+    value = float(values[step])
+    return value if math.isfinite(value) else None
 
 
 def _temperature_inference_enabled(context: dict[str, Any]) -> bool:
@@ -951,6 +1248,8 @@ def _temperature_event_segments(events: list[UsecaseEvent]) -> list[UsecaseEvent
 def _temperature_inference_segment_summaries(
     comparisons: list[dict[str, Any]],
     coverage: dict[str, Any],
+    *,
+    basis_label: str = "정상 context 기준 구간",
 ) -> list[dict[str, Any]]:
     groups: list[list[dict[str, Any]]] = []
     for comparison in comparisons:
@@ -1009,7 +1308,10 @@ def _temperature_inference_segment_summaries(
                 "point_count": len(group),
                 "direction": direction,
                 "severity": _temperature_breach_status(max_breach_score),
-                "severity_reason": _temperature_breach_reason(max_breach_score),
+                "severity_reason": _temperature_breach_reason(
+                    max_breach_score,
+                    basis_label=basis_label,
+                ),
                 "representative": representative,
                 "representative_index": representative.get("index"),
                 "representative_timestamp": representative.get("timestamp") or None,
@@ -1284,19 +1586,32 @@ def _prediction_interval_label(
     high_key: str,
     *,
     include_quantiles: bool = False,
+    basis_label: str = "정상 context 구간",
 ) -> str:
     quantile_label = f"{_quantile_label(low_key)}~{_quantile_label(high_key)}"
     percent = _prediction_interval_percent(low_key, high_key)
     if percent is None:
-        return f"{quantile_label} 정상 context 구간"
-    label = f"{_format_interval_percent(percent)}% 정상 context 구간"
+        return f"{quantile_label} {basis_label}"
+    label = f"{_format_interval_percent(percent)}% {basis_label}"
     return f"{label}({quantile_label})" if include_quantiles else label
+
+
+def _temperature_band_basis_label(assessment: dict[str, Any]) -> str:
+    band = assessment.get("band") if isinstance(assessment.get("band"), dict) else {}
+    raw = assessment.get("band_basis_label") or band.get("basis_label")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    if assessment.get("method") == "rolling_forecast_quantile_band":
+        return "TSFM 예측 구간"
+    return "정상 context 구간"
 
 
 def _temperature_inference_event_description(
     comparison: dict[str, Any],
     low_key: str,
     high_key: str,
+    *,
+    basis_label: str = "정상 context 구간",
 ) -> str:
     timestamp = str(comparison.get("timestamp") or "")
     prefix = f"{timestamp} " if timestamp else f"step {comparison['index']} "
@@ -1305,6 +1620,7 @@ def _temperature_inference_event_description(
         low_key,
         high_key,
         include_quantiles=True,
+        basis_label=basis_label,
     )
     return (
         f"{prefix}실측 {comparison['actual']:.1f}°C가 {interval_label} "
@@ -1330,16 +1646,25 @@ def _temperature_inference_description(
     pieces = []
     if source:
         pieces.append(f"합성 코퍼스 `{source}` 기준")
+    basis_label = _temperature_band_basis_label(assessment)
     interval_label = _prediction_interval_label(
         band["low_key"],
         band["high_key"],
         include_quantiles=True,
+        basis_label=basis_label,
     )
-    pieces.append(
-        f"고정 크기 sliding context로 계산한 "
-        f"{interval_label}와 "
-        f"{start_label}~{end_label} 실측을 비교했습니다"
-    )
+    if assessment.get("method") == "rolling_forecast_quantile_band":
+        pieces.append(
+            f"고정 크기 context를 rolling 1-step forecast로 계산한 "
+            f"{interval_label}와 "
+            f"{start_label}~{end_label} 실측을 비교했습니다"
+        )
+    else:
+        pieces.append(
+            f"고정 크기 sliding context로 계산한 "
+            f"{interval_label}와 "
+            f"{start_label}~{end_label} 실측을 비교했습니다"
+        )
     if event_summary:
         pieces.append(event_summary)
     if events:
@@ -1352,7 +1677,7 @@ def _temperature_inference_description(
         )
         description = (
             f"{', '.join(pieces)}. {_series_label(series, 'temperature')}의 "
-            f"{count_text}이 정상 context 기준 구간 밖으로 벗어났고, 대표 시점은 "
+            f"{count_text}이 {basis_label} 밖으로 벗어났고, 대표 시점은 "
             f"step {first.index}의 {first.value:.1f}°C입니다."
         )
         comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
@@ -1366,7 +1691,7 @@ def _temperature_inference_description(
         return description
     return (
         f"{', '.join(pieces)}. {_series_label(series, 'temperature')} 실측은 "
-        "정상 context 기준 구간 안에 있어 현재 이상온도 후보는 없습니다."
+        f"{basis_label} 안에 있어 현재 이상온도 후보는 없습니다."
     )
 
 
@@ -1406,12 +1731,22 @@ def _temperature_inference_metrics(
     point_count = int(assessment.get("anomaly_point_count") or 0)
     segment_count = int(assessment.get("anomaly_segment_count") or 0)
     observed_label = "관측 온도" if point_count == 1 else "관측 온도 범위"
-    reference_label = "context 기준 범위"
-    band_label = _prediction_interval_label(band["low_key"], band["high_key"])
+    basis_label = _temperature_band_basis_label(assessment)
+    reference_label = (
+        "예측 band 범위"
+        if assessment.get("method") == "rolling_forecast_quantile_band"
+        else "context 기준 범위"
+    )
+    band_label = _prediction_interval_label(
+        band["low_key"],
+        band["high_key"],
+        basis_label=basis_label,
+    )
     band_reason_label = _prediction_interval_label(
         band["low_key"],
         band["high_key"],
         include_quantiles=True,
+        basis_label=basis_label,
     )
     max_breach_score = float(assessment.get("max_breach_score") or 0.0)
     return [
@@ -1421,6 +1756,7 @@ def _temperature_inference_metrics(
             status_reason=_temperature_metric_status_reason(
                 "판정 기준",
                 band_label=band_reason_label,
+                basis_label=basis_label,
             ),
         ),
         _metric(
@@ -1429,6 +1765,7 @@ def _temperature_inference_metrics(
             status_reason=_temperature_metric_status_reason(
                 "탐지 수행 구간",
                 range_label=range_label,
+                basis_label=basis_label,
             ),
         ),
         _metric(
@@ -1439,6 +1776,7 @@ def _temperature_inference_metrics(
             status_reason=_temperature_metric_status_reason(
                 observed_label,
                 status=status,
+                basis_label=basis_label,
                 point_count=point_count,
             ),
         ),
@@ -1446,7 +1784,10 @@ def _temperature_inference_metrics(
             reference_label,
             _temperature_celsius_interval_text(low_values, high_values),
             unit="°C",
-            status_reason=_temperature_metric_status_reason(reference_label),
+            status_reason=_temperature_metric_status_reason(
+                reference_label,
+                basis_label=basis_label,
+            ),
         ),
         _metric(
             "최대 이탈 배율",
@@ -1455,6 +1796,7 @@ def _temperature_inference_metrics(
             status_reason=_temperature_metric_status_reason(
                 "최대 이탈 배율",
                 max_breach_score=max_breach_score,
+                basis_label=basis_label,
             ),
         ),
         _metric(
@@ -1516,6 +1858,8 @@ def _temperature_inference_raw(assessment: dict[str, Any] | None) -> dict[str, A
             for event in assessment.get("point_events", [])
         ],
         "max_breach_score": assessment["max_breach_score"],
+        "band_basis_label": assessment.get("band_basis_label"),
+        "forecast_metadata": assessment.get("forecast_metadata"),
     }
 
 

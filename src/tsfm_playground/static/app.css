@@ -1690,6 +1690,18 @@ label textarea {
   background: var(--panel-bg);
 }
 
+.chart.result-usecase-panel {
+  display: grid;
+  align-content: start;
+  min-height: 0;
+  padding: 10px;
+}
+
+.chart.result-usecase-panel .temperature-anomaly-panel {
+  border: 0;
+  padding: 0;
+}
+
 .chart-small {
   min-height: 260px;
 }

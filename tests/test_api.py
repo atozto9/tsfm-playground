@@ -45,6 +45,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="context-mode-range"' in resp.text
     assert 'id="context-start-input"' in resp.text
     assert 'id="context-end-input"' in resp.text
+    assert 'id="anomaly-context-size-input"' in resp.text
     assert 'id="context-summary"' in resp.text
     assert 'id="usecase-' + 'select"' not in resp.text
     assert 'id="load-usecase-demo-btn"' in resp.text
@@ -55,12 +56,17 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="temperature-events-enabled"' in resp.text
     assert resp.text.index('id="series-list"') < resp.text.index('id="temperature-events-control"')
     assert resp.text.index('id="temperature-events-control"') < resp.text.index('id="input-chart"')
-    assert resp.text.index('id="temperature-events-control"') < resp.text.index("<h2>Forecast</h2>")
+    assert resp.text.index('id="temperature-events-control"') < resp.text.index(
+        'id="controls-title"'
+    )
     assert "TSFM Usecase Demo" in resp.text
     assert 'id="runtime-label"' in resp.text
-    assert "app.css?v=20260605-target-range" in resp.text
-    assert "forecast_utils.js?v=20260605-target-range" in resp.text
-    assert "app.js?v=20260605-target-range" in resp.text
+    assert 'id="forecast-horizon-field"' in resp.text
+    assert 'id="quantiles-label"' in resp.text
+    assert 'id="context-mode-label"' in resp.text
+    assert "app.css?v=20260606-anomaly-context-size-preview" in resp.text
+    assert "forecast_utils.js?v=20260606-anomaly-context-size-preview" in resp.text
+    assert "app.js?v=20260606-anomaly-context-size-preview" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -169,6 +175,12 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "defaultTemperatureInputEvent" in resp.text
     assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
     assert "/api/usecases/temperature_anomaly/infer" in resp.text
+    assert "Anomaly Detection" in resp.text
+    assert "Run Detection" in resp.text
+    assert "runPrimaryAction" in resp.text
+    assert '$("forecast-btn").addEventListener("click", runPrimaryAction)' in resp.text
+    assert 'usecaseResponse?.usecase_id === "temperature_anomaly"' in resp.text
+    assert "renderTemperatureAnomalyPanel(usecaseResponse)" in resp.text
     assert "withTemperatureActualWindow" not in resp.text
     assert "actual_window" not in resp.text
     assert "source_series" not in resp.text
@@ -972,16 +984,43 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
     assert resp.status_code == 200
     body = resp.json()
     assert body["usecase_id"] == "temperature_anomaly"
-    assert body["forecast"] is None
-    assert body["raw"]["detector"] == "sliding-context-quantile-band"
+    assert body["forecast"]["backend"] == "fake"
+    assert [item["id"] for item in body["forecast"]["forecasts"]] == [
+        "living__target_5",
+        "living__target_6",
+    ]
+    assert body["raw"]["detector"] == "rolling-forecast-quantile-band"
     raw = body["raw"]["anomaly_inference"]
-    assert raw["method"] == "sliding_context_quantile_band"
+    assert raw["method"] == "rolling_forecast_quantile_band"
+    assert raw["band"]["basis_label"] == "TSFM 예측 구간"
+    assert raw["band_basis_label"] == "TSFM 예측 구간"
     assert raw["actual_window"]["start_index"] == 5
     assert raw["context_length"] == 5
     assert raw["context_windows"] == [
-        {"target_index": 5, "context_start_index": 0, "context_end_index": 5},
-        {"target_index": 6, "context_start_index": 1, "context_end_index": 6},
+        {
+            "target_index": 5,
+            "context_start_index": 0,
+            "context_end_index": 5,
+            "forecast_series_id": "living__target_5",
+        },
+        {
+            "target_index": 6,
+            "context_start_index": 1,
+            "context_end_index": 6,
+            "forecast_series_id": "living__target_6",
+        },
     ]
+    assert raw["coverage"]["forecast_backend"] == "fake"
+    assert raw["comparisons"][0]["forecast_median"] == raw["comparisons"][0]["context_median"]
+    assert raw["comparisons"][0]["forecast_series_id"] == "living__target_5"
+    assert raw["anomaly_point_count"] == 1
+    assert "TSFM 예측 구간" in body["text_description"]
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
+        "temperature_forecast_band_anomaly"
+    )
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["detection"]["forecast_metadata"][
+        "forecast_count"
+    ] == 2
     assert body["input_echo"][0]["values"] == [21.5, 21.5, 21.5, 21.5, 21.5]
     assert body["raw"]["temperature_context"]["events"][0]["label"] == "거실 창문 열림"
 
@@ -1007,7 +1046,7 @@ def test_temperature_anomaly_usecase_infer_honors_explicit_target_series(client)
     assert body["raw"]["anomaly_point_events"][0]["value"] == 19.7
 
 
-def test_temperature_anomaly_usecase_infer_stream_has_no_forecast_stage():
+def test_temperature_anomaly_usecase_infer_stream_runs_forecast_stage():
     settings = Settings(
         backend=BackendSettings(name="fake"),
         forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
@@ -1022,14 +1061,16 @@ def test_temperature_anomaly_usecase_infer_stream_has_no_forecast_stage():
     assert resp.status_code == 200
     events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
     event_names = [event["event"] for event in events]
-    assert "forecast" not in event_names
+    assert "forecast" in event_names
+    assert event_names.index("forecast") < event_names.index("usecase")
     assert "usecase" in event_names
     assert "llm_start" in event_names
     assert "llm_delta" in event_names
     assert event_names[-1] == "done"
     done = events[-1]["response"]
     assert done["raw"]["llm"]["status"] == "generated"
-    assert done["forecast"] is None
+    assert done["forecast"]["backend"] == "fake"
+    assert done["raw"]["detector"] == "rolling-forecast-quantile-band"
 
 
 def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):
