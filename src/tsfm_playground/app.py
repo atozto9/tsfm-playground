@@ -41,6 +41,7 @@ from .usecases import (
     list_usecases,
     run_temperature_anomaly_usecase,
     run_usecase,
+    temperature_anomaly_forecast_request,
     usecase_exists,
     usecase_requires_forecast,
     usecase_uses_llm_description,
@@ -110,6 +111,16 @@ def _forecast_for_usecase(
     body: UsecaseRequest,
 ) -> ForecastResponse | None:
     forecast_req = forecast_request_for_usecase(body, model_id)
+    return manager.forecast(model_id, forecast_req)
+
+
+def _forecast_for_temperature_anomaly_usecase(
+    manager: ModelManager,
+    *,
+    model_id: str,
+    body: TemperatureAnomalyUsecaseRequest,
+) -> ForecastResponse:
+    forecast_req = temperature_anomaly_forecast_request(body, model_id)
     return manager.forecast(model_id, forecast_req)
 
 
@@ -258,9 +269,18 @@ def create_app(
         session = _get_session(request)
         body = body.model_copy(update={"model_id": body.model_id or session.model_id})
         try:
+            forecast_result = await anyio.to_thread.run_sync(
+                lambda: _forecast_for_temperature_anomaly_usecase(
+                    _manager(request),
+                    model_id=body.model_id or session.model_id,
+                    body=body,
+                )
+            )
             result = await anyio.to_thread.run_sync(
-                run_temperature_anomaly_usecase,
-                body,
+                lambda: run_temperature_anomaly_usecase(
+                    body,
+                    forecast=forecast_result,
+                )
             )
             result = await anyio.to_thread.run_sync(
                 apply_llm_description,
@@ -287,8 +307,15 @@ def create_app(
 
         def events():
             try:
-                yield _json_stream_event("stage", message="Running anomaly inference")
-                result = run_temperature_anomaly_usecase(body)
+                yield _json_stream_event("stage", message="Running TSFM rolling forecast")
+                forecast_result = _forecast_for_temperature_anomaly_usecase(
+                    _manager(request),
+                    model_id=body.model_id or session.model_id,
+                    body=body,
+                )
+                yield _json_stream_event("forecast", forecast=_model_payload(forecast_result))
+                yield _json_stream_event("stage", message="Running anomaly detection")
+                result = run_temperature_anomaly_usecase(body, forecast=forecast_result)
                 yield _json_stream_event("usecase", response=_model_payload(result))
                 prompt = result.raw.get("llm_prompt")
                 if isinstance(prompt, dict):

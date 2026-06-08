@@ -985,6 +985,7 @@ function clampTargetRangeToSelectedLength() {
 }
 
 function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
+  if (usecaseId === "temperature_anomaly") return 192;
   const range = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
   if (range.ok && range.context && range.context.mode === "range") {
     const start = Number(range.context.startIndex);
@@ -993,7 +994,6 @@ function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
       return end - start;
     }
   }
-  if (usecaseId === "temperature_anomaly") return 192;
   if (usecaseId === "power_tax_forecast") return 100;
   return Math.min(120, Math.max(1, shortestSelectedLength()));
 }
@@ -1071,6 +1071,10 @@ function applyDefaultContextForTarget(usecaseId = activeUsecase()?.id || "") {
   if (!range || !forecastWindow) return;
   const contextEnd = forecastWindow.startIndex;
   if (contextEnd <= 0) return;
+  if (usecaseId === "temperature_anomaly") {
+    ensureAnomalyContextSizeDefault(contextEnd);
+    return;
+  }
   const contextLength = defaultContextLengthForUsecase(usecaseId);
   setContextRange(Math.max(0, contextEnd - contextLength), contextEnd);
 }
@@ -1088,9 +1092,26 @@ function setTargetRange(range, options = {}) {
 }
 
 function updateContextControls() {
+  const anomaly = isTemperatureAnomalyMode();
   const mode = selectedContextMode();
-  $("context-tail-field").hidden = mode !== "tail";
-  $("context-range-fields").hidden = mode !== "range";
+  $("context-mode-control").hidden = anomaly;
+  $("anomaly-context-size-field").hidden = !anomaly;
+  $("context-tail-field").hidden = anomaly || mode !== "tail";
+  $("context-range-fields").hidden = anomaly || mode !== "range";
+}
+
+function ensureAnomalyContextSizeDefault(maxContext = null) {
+  const node = $("anomaly-context-size-input");
+  const max = Number.isInteger(maxContext) && maxContext > 0 ? maxContext : null;
+  const fallback = max == null
+    ? defaultContextLengthForUsecase("temperature_anomaly")
+    : Math.min(defaultContextLengthForUsecase("temperature_anomaly"), max);
+  const raw = Number(node.value);
+  if (!node.value.trim() || !Number.isInteger(raw) || raw <= 0) {
+    node.value = String(Math.max(1, fallback));
+    return;
+  }
+  if (max != null && raw > max) node.value = String(max);
 }
 
 function applyContextDefaultsForMode() {
@@ -1139,6 +1160,9 @@ function syncHorizonToTargetRange(options = {}) {
 
 function contextSuffix(options) {
   if (!options || !options.context) return "";
+  if (isTemperatureAnomalyMode() && options.contextLength) {
+    return ` · ctx size=${options.contextLength}`;
+  }
   const context = options.context;
   if (context.mode === "range") {
     return ` · ctx=${forecastUtils.formatContextRangeDisplay(selectedSeries(), context).compact}`;
@@ -1149,6 +1173,9 @@ function contextSuffix(options) {
 
 function contextSummary(options) {
   if (!options || !options.context) return "invalid";
+  if (isTemperatureAnomalyMode() && options.contextLength) {
+    return `size ${options.contextLength}`;
+  }
   const context = options.context;
   if (context.mode === "range") {
     return forecastUtils.formatContextRangeDisplay(selectedSeries(), context).full;
@@ -2224,17 +2251,21 @@ function attachInputChartRangeDrag() {
 }
 
 function renderInputChart() {
-  const validation = validateForecastForm({ silent: true });
+  const anomalyMode = isTemperatureAnomalyMode();
+  const validation = anomalyMode
+    ? validateTemperatureAnomalyForm({ silent: true })
+    : validateForecastForm({ silent: true });
   let context = validation.ok ? validation.options.context : null;
-  if (!context) {
+  if (!context && !anomalyMode) {
     const fallback = forecastUtils.resolveContextSpec(selectedSeries(), { contextMode: "full" });
     context = fallback.ok ? fallback.context : null;
   }
-  const traces = forecastUtils.buildInputContextTraces(state.series, context);
+  const traces = forecastUtils.buildInputContextTraces(state.series, anomalyMode ? null : context);
   const target = $("input-chart");
   if (target) target.classList.toggle("range-selecting", selectedSeries().length > 0);
   const rangeLayout = { shapes: [], annotations: [] };
   if (
+    !anomalyMode &&
     context &&
     context.mode === "range" &&
     context.startIndex != null &&
@@ -2295,7 +2326,7 @@ function renderInputChart() {
         layer: "below",
       });
       rangeLayout.annotations.push({
-        text: `target ${rangeDisplay.compact}`,
+        text: `${anomalyMode ? "탐지" : "target"} ${rangeDisplay.compact}`,
         x: bounds.xMid,
         y: 0.93,
         xref: "x",
@@ -2332,6 +2363,26 @@ function renderInputChart() {
 }
 
 function renderResultChart() {
+  const usecaseResponse = state.lastUsecaseResponse;
+  const target = $("result-chart");
+  if (usecaseResponse?.usecase_id === "temperature_anomaly") {
+    if (target && window.Plotly) window.Plotly.purge(target);
+    if (target) {
+      target.innerHTML = "";
+      target.classList.add("result-usecase-panel");
+      const panel = renderTemperatureAnomalyPanel(usecaseResponse);
+      if (panel) {
+        target.appendChild(panel);
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "empty-series";
+        empty.textContent = "No anomaly result.";
+        target.appendChild(empty);
+      }
+    }
+    return;
+  }
+  if (target) target.classList.remove("result-usecase-panel");
   if (!state.lastResponse) {
     plot("result-chart", [], "Forecast result");
     return;
@@ -2569,14 +2620,30 @@ function temperatureBandLabel(assessment, { includeQuantiles = false } = {}) {
   const band = assessment && assessment.band ? assessment.band : {};
   const low = band.low_key || "?";
   const high = band.high_key || "?";
+  const basisLabel = temperatureBandBasisLabel(assessment);
   const quantileLabel = `${formatQuantileLabel(low)}~${formatQuantileLabel(high)}`;
   const lowNumber = quantileNumber(low);
   const highNumber = quantileNumber(high);
   if (lowNumber == null || highNumber == null || highNumber <= lowNumber) {
-    return `${quantileLabel} 정상 context 구간`;
+    return `${quantileLabel} ${basisLabel}`;
   }
-  const label = `${formatIntervalPercent((highNumber - lowNumber) * 100)}% 정상 context 구간`;
+  const label = `${formatIntervalPercent((highNumber - lowNumber) * 100)}% ${basisLabel}`;
   return includeQuantiles ? `${label}(${quantileLabel})` : label;
+}
+
+function temperatureAssessmentUsesForecast(assessment) {
+  return assessment?.method === "rolling_forecast_quantile_band";
+}
+
+function temperatureBandBasisLabel(assessment) {
+  const band = assessment && assessment.band ? assessment.band : {};
+  if (typeof assessment?.band_basis_label === "string" && assessment.band_basis_label.trim()) {
+    return assessment.band_basis_label.trim();
+  }
+  if (typeof band.basis_label === "string" && band.basis_label.trim()) {
+    return band.basis_label.trim();
+  }
+  return temperatureAssessmentUsesForecast(assessment) ? "TSFM 예측 구간" : "정상 context 구간";
 }
 
 function temperatureChartPoint(point, chart, box) {
@@ -2690,7 +2757,7 @@ function buildTemperatureAnomalyChart(assessment) {
       index: Number(item.index),
       timestamp: item.timestamp || "",
       actual: numericValue(item.actual),
-      median: numericValue(item.context_median),
+      median: numericValue(item.forecast_median ?? item.context_median),
       low: numericValue(item.low),
       high: numericValue(item.high),
       direction: item.direction || "normal",
@@ -2981,7 +3048,7 @@ function renderTemperatureAnomalyGraph(assessment) {
   [
     ["band", temperatureBandLabel(assessment)],
     ["actual", "실측 온도"],
-    ["median", "context 중앙값"],
+    ["median", temperatureAssessmentUsesForecast(assessment) ? "예측 중앙값" : "context 중앙값"],
     ["range", "이상 구간"],
   ].forEach(([id, text]) => {
     const item = document.createElement("span");
@@ -3971,7 +4038,10 @@ function renderInfo() {
 }
 
 function updateForecastButton() {
-  const validation = validateForecastForm({ silent: true });
+  updatePrimaryControlsForUsecase();
+  const validation = isTemperatureAnomalyMode()
+    ? validateTemperatureAnomalyForm({ silent: true })
+    : validateForecastForm({ silent: true });
   const blocked = isBusy() || !validation.ok;
   $("forecast-btn").disabled = blocked;
   $("copy-json-btn").disabled = !currentJsonPayload();
@@ -3980,6 +4050,19 @@ function updateForecastButton() {
   $("context-summary").textContent = contextSummary(validation.options);
   updateInputPanelSummary(validation);
   setValidation(validation.ok ? "ready" : validation.error, validation.ok ? "ok" : "err");
+}
+
+function updatePrimaryControlsForUsecase() {
+  const anomaly = isTemperatureAnomalyMode();
+  $("controls-title").textContent = anomaly ? "Anomaly Detection" : "Forecast";
+  $("forecast-horizon-field").hidden = anomaly;
+  $("quantiles-label").textContent = anomaly ? "Normal band" : "Quantiles";
+  $("context-mode-label").textContent = anomaly ? "Context size" : "Context";
+  $("forecast-btn").textContent = anomaly ? "Run Detection" : "Run Forecast";
+  $("forecast-btn").setAttribute(
+    "aria-label",
+    anomaly ? "Run anomaly detection" : "Run forecast",
+  );
 }
 
 function currentJsonPayload() {
@@ -4130,16 +4213,21 @@ function validateTemperatureAnomalyForm(options = {}) {
       options: null,
     };
   }
-  const baseOptions = { ...readContextOptions() };
-  const contextStart = contextStartForTarget(baseOptions, targetWindow.startIndex);
-  const contextLength = targetWindow.startIndex - contextStart;
-  if (contextLength <= 0) {
+  ensureAnomalyContextSizeDefault(targetWindow.startIndex);
+  const contextSize = forecastUtils.parsePositiveInteger(
+    $("anomaly-context-size-input").value,
+    "Context size",
+    { max: targetWindow.startIndex },
+  );
+  if (!contextSize.ok) {
     return {
       ok: false,
-      error: "Anomaly detection requires a non-empty context window.",
+      error: contextSize.error,
       options: null,
     };
   }
+  const contextLength = contextSize.value;
+  const contextStart = targetWindow.startIndex - contextLength;
   const maxHorizon = state.info && state.info.defaults ? state.info.defaults.max_horizon : 10000;
   if (targetWindow.endIndex - targetWindow.startIndex > maxHorizon) {
     return {
@@ -4234,6 +4322,7 @@ function disableBusyControls(disabled) {
     "context-tail-input",
     "context-start-input",
     "context-end-input",
+    "anomaly-context-size-input",
     "clear-context-btn",
     "temperature-events-enabled",
     "add-temperature-event-btn",
@@ -4302,6 +4391,14 @@ async function runForecast() {
     disableBusyControls(false);
     render();
   }
+}
+
+async function runPrimaryAction() {
+  if (isTemperatureAnomalyMode()) {
+    await runSelectedUsecase();
+    return;
+  }
+  await runForecast();
 }
 
 function handleUsecaseStreamEvent(event) {
@@ -4439,6 +4536,10 @@ function buildTemperatureAnomalyUsecaseRequest(options) {
 }
 
 function temperatureEventsVisible() {
+  return isTemperatureAnomalyMode();
+}
+
+function isTemperatureAnomalyMode() {
   return activeUsecase()?.id === "temperature_anomaly";
 }
 
@@ -4944,6 +5045,7 @@ function usecaseDemoConfig(usecaseId) {
       contextMode: "range",
       contextStart: TEMPERATURE_DEMO_CONTEXT_START,
       contextEnd: TEMPERATURE_DEMO_CONTEXT_END,
+      contextSize: TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START,
       targetStart: TEMPERATURE_DEMO_TARGET_START,
       targetEnd: SYNTHETIC_TEMPERATURE_DEMO.living.length,
       modelOptions: temperatureDemoModelOptions(),
@@ -4984,6 +5086,7 @@ function loadUsecaseDemo() {
   $("context-tail-input").value = demo.contextTail == null ? "" : String(demo.contextTail);
   $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
   $("context-end-input").value = demo.contextEnd == null ? "" : String(demo.contextEnd);
+  $("anomaly-context-size-input").value = demo.contextSize == null ? "" : String(demo.contextSize);
   setContextMode(demo.contextMode || "full");
   if (demo.targetStart != null && demo.targetEnd != null) {
     setTargetRange(
@@ -5100,6 +5203,7 @@ function wireContextControls() {
     "context-tail-input",
     "context-start-input",
     "context-end-input",
+    "anomaly-context-size-input",
     "quantiles-input",
     "target-input",
   ].forEach((id) => {
@@ -5133,6 +5237,7 @@ function wireContextControls() {
     $("context-tail-input").value = "";
     $("context-start-input").value = "";
     $("context-end-input").value = "";
+    $("anomaly-context-size-input").value = "";
     setContextMode("full");
     refreshAfterControlChange();
   });
@@ -5264,7 +5369,7 @@ function wireControls() {
     await uploadFiles(files);
     $("file-input").value = "";
   });
-  $("forecast-btn").addEventListener("click", runForecast);
+  $("forecast-btn").addEventListener("click", runPrimaryAction);
   $("copy-json-btn").addEventListener("click", async () => {
     const payload = currentJsonPayload();
     if (!payload) return;
