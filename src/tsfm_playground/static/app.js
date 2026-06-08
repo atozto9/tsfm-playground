@@ -3318,15 +3318,83 @@ function powerTierVisualData(summary) {
   if (!segments.length) return null;
 
   const percent = (value) => Math.max(0, Math.min(100, (value / scaleMax) * 100));
+  const tierForValue = (value) => {
+    if (!Number.isFinite(value)) return "";
+    const match = segments.find((segment, index) => {
+      const isLast = index === segments.length - 1;
+      return value >= segment.from_kwh && (value < segment.to_kwh || isLast);
+    });
+    return match ? match.tier.tier : "";
+  };
+  const boundaryTicks = segments
+    .map((segment) => segment.from_kwh)
+    .concat(segments[segments.length - 1].to_kwh)
+    .filter((value, index, values) => Number.isFinite(value) && values.indexOf(value) === index)
+    .map((value) => ({
+      value,
+      percent: percent(value),
+    }));
   return {
     segments,
+    boundary_ticks: boundaryTicks,
     scale_max_kwh: scaleMax,
     observed_kwh: Number.isFinite(observedKwh) ? observedKwh : null,
     observed_percent: Number.isFinite(observedKwh) ? percent(observedKwh) : null,
+    observed_tier: Number.isFinite(observedKwh) ? tierForValue(observedKwh) : "",
     projected_kwh: projectedKwh,
     projected_percent: percent(projectedKwh),
+    projected_tier: tierForValue(projectedKwh),
     active_tier: activeTier,
   };
+}
+
+function renderPowerTierSummary(visual, response) {
+  const summary = document.createElement("div");
+  summary.className = "power-tier-marker-summary";
+  if (visual.observed_kwh != null) {
+    const observed = document.createElement("span");
+    observed.className = "power-tier-summary-item power-tier-summary-observed";
+    observed.textContent = compactParts([
+      "현재",
+      visual.observed_tier,
+      formatKwh(visual.observed_kwh),
+    ]);
+    summary.appendChild(observed);
+  }
+  const projected = document.createElement("span");
+  const projectedStatus = response && response.status ? response.status : "info";
+  projected.className = [
+    "power-tier-summary-item",
+    "power-tier-summary-projected",
+    `usecase-status-${projectedStatus}`,
+  ].join(" ");
+  projected.textContent = compactParts([
+    "월말 예측",
+    visual.projected_tier || visual.active_tier,
+    formatKwh(visual.projected_kwh),
+  ]);
+  summary.appendChild(projected);
+  return summary;
+}
+
+function renderPowerTierThresholds(visual) {
+  const scale = document.createElement("div");
+  scale.className = "power-tier-thresholds";
+  const ticks = Array.isArray(visual.boundary_ticks) ? visual.boundary_ticks : [];
+  ticks.forEach((tick, index) => {
+    const node = document.createElement("span");
+    node.className = [
+      "power-tier-threshold",
+      index === 0 ? "start" : "",
+      index === ticks.length - 1 ? "end" : "",
+    ].filter(Boolean).join(" ");
+    node.style.left = `${tick.percent.toFixed(2)}%`;
+    node.textContent = index === ticks.length - 1
+      ? formatKwh(tick.value, 0)
+      : formatTooltipNumber(tick.value, 0);
+    scale.appendChild(node);
+  });
+  return scale;
 }
 
 function renderPowerTierMarker(track, type, percent, label, value, status = "") {
@@ -3357,6 +3425,8 @@ function renderPowerTierPositionBar(summary, response) {
     ]),
   );
 
+  root.appendChild(renderPowerTierSummary(visual, response));
+
   const track = document.createElement("div");
   track.className = "power-tier-track";
   const segments = document.createElement("div");
@@ -3386,30 +3456,7 @@ function renderPowerTierPositionBar(summary, response) {
     response.status || "",
   );
   root.appendChild(track);
-
-  const scale = document.createElement("div");
-  scale.className = "power-tier-scale";
-  const start = document.createElement("span");
-  start.textContent = "0";
-  const end = document.createElement("span");
-  end.textContent = formatKwh(visual.scale_max_kwh, 0);
-  scale.append(start, end);
-  root.appendChild(scale);
-
-  const legend = document.createElement("div");
-  legend.className = "power-tier-legend";
-  if (visual.observed_kwh != null) {
-    const observed = document.createElement("span");
-    observed.className = "power-tier-legend-item power-tier-legend-observed";
-    observed.textContent = `현재 ${formatKwh(visual.observed_kwh)}`;
-    legend.appendChild(observed);
-  }
-  const projected = document.createElement("span");
-  const projectedStatus = response && response.status ? response.status : "info";
-  projected.className = `power-tier-legend-item power-tier-legend-projected usecase-status-${projectedStatus}`;
-  projected.textContent = `월말 예측 ${formatKwh(visual.projected_kwh)}`;
-  legend.appendChild(projected);
-  root.appendChild(legend);
+  root.appendChild(renderPowerTierThresholds(visual));
   return root;
 }
 
@@ -3666,23 +3713,13 @@ function renderPowerMonthlyPanel(response) {
 
   const rows = document.createElement("div");
   rows.className = "power-month-rows";
-  const observedDetail = compactParts([
-    summary.observed.days ? `${summary.observed.days}일 관측` : "",
-    timestampRangeText(summary.observed.start_timestamp, summary.observed.end_timestamp),
-  ]);
   appendPowerMonthlyRow(rows, {
     label: "현재 누적",
     value: formatKwh(summary.observed.kwh),
-    detail: observedDetail,
   });
   appendPowerMonthlyRow(rows, {
     label: "월말 예측 누적",
     value: formatKwh(summary.forecast.projected_month_kwh),
-    detail: compactParts([
-      summary.forecast.covered_days != null ? `예측 ${summary.forecast.covered_days}일 반영` : "",
-      summary.forecast.extrapolated_days ? `외삽 ${summary.forecast.extrapolated_days}일` : "",
-      summary.forecast.remaining_days != null ? `남은 ${summary.forecast.remaining_days}일 기준` : "",
-    ]),
     status: response.status,
     statusReason: responseStatusReason(response),
     extraNode: renderPowerTierPositionBar(summary, response),
@@ -3692,8 +3729,6 @@ function renderPowerMonthlyPanel(response) {
       label: "실제 누적(GT)",
       value: formatKwh(summary.ground_truth.kwh),
       detail: compactParts([
-        `${summary.ground_truth.days}일 실제값`,
-        timestampRangeText(summary.ground_truth.start_timestamp, summary.ground_truth.end_timestamp),
         summary.ground_truth.complete_month ? "월 전체" : "부분 GT",
       ]),
       status: summary.ground_truth.complete_month ? "ok" : "info",
@@ -3713,7 +3748,6 @@ function renderPowerMonthlyPanel(response) {
     appendPowerMonthlyRow(rows, {
       label: "다음 구간까지",
       value: formatKwh(summary.tariff.next_tier_remaining_kwh),
-      detail: summary.tariff.next_tier ? `${summary.tariff.next_tier} 진입 전 여유` : "",
       status: nextTierStatus,
       statusReason: nextTierStatus === "warning"
         ? "다음 누진 구간까지 20kWh 이하만 남아 주의로 표시합니다."
@@ -3721,16 +3755,6 @@ function renderPowerMonthlyPanel(response) {
     });
   }
   panel.appendChild(rows);
-
-  const breakdown = document.createElement("div");
-  breakdown.className = "power-month-breakdown";
-  const breakdownParts = [
-    `관측 ${formatKwh(summary.observed.kwh)}`,
-    summary.forecast.covered_kwh != null ? `예측 ${formatKwh(summary.forecast.covered_kwh)}` : "",
-    summary.forecast.extrapolated_kwh ? `외삽 ${formatKwh(summary.forecast.extrapolated_kwh)}` : "",
-  ].filter(Boolean);
-  breakdown.textContent = `${breakdownParts.join(" + ")} = ${formatKwh(summary.forecast.projected_month_kwh)}`;
-  panel.appendChild(breakdown);
   return panel;
 }
 
@@ -3901,13 +3925,22 @@ function renderUsecaseResult() {
   description.className = `usecase-description ${
     state.usecaseStreamingLlm ? "streaming" : ""
   }`.trim();
-  response.metrics.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
   const powerMonthlyPanel = response.usecase_id === "power_tax_forecast"
     ? renderPowerMonthlyPanel(response)
     : null;
   const temperatureAnomalyPanel = response.usecase_id === "temperature_anomaly"
     ? renderTemperatureAnomalyPanel(response)
     : null;
+  const metricItems = response.usecase_id === "power_tax_forecast"
+    ? response.metrics.filter((metric) => metric.label === "예상 전기요금")
+    : response.metrics;
+  metricItems.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
+  if (!metricItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-series";
+    empty.textContent = "No metrics";
+    metrics.appendChild(empty);
+  }
   if (powerMonthlyPanel) {
     events.appendChild(powerMonthlyPanel);
   } else {

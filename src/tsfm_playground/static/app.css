@@ -511,8 +511,7 @@ textarea {
   transform: translateY(0);
 }
 
-.usecase-card p,
-.usecase-description {
+.usecase-card p {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
@@ -522,7 +521,12 @@ textarea {
 
 .usecase-description {
   display: grid;
-  gap: 4px;
+  gap: 6px;
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
 }
 
 .usecase-description.streaming {
@@ -594,7 +598,7 @@ textarea {
   color: var(--text);
   background: var(--soft-bg);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .usecase-description-line.list {
@@ -614,7 +618,7 @@ textarea {
 
 .usecase-output {
   display: grid;
-  grid-template-columns: minmax(260px, 1.1fr) minmax(220px, 0.8fr) minmax(220px, 0.8fr);
+  grid-template-columns: minmax(300px, 1.15fr) minmax(180px, 0.5fr) minmax(320px, 1fr);
   gap: 10px;
 }
 
@@ -993,8 +997,7 @@ textarea {
 
 .temperature-anomaly-meta,
 .power-month-meta,
-.power-month-row-detail,
-.power-month-breakdown {
+.power-month-row-detail {
   color: var(--muted);
   font-size: 12px;
 }
@@ -1019,9 +1022,46 @@ textarea {
 
 .power-tier-position {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  margin-top: 6px;
+  margin-top: 8px;
+}
+
+.power-tier-marker-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.power-tier-summary-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.power-tier-summary-item::before {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.power-tier-summary-observed {
+  color: var(--chart-line);
+}
+
+.power-tier-summary-projected {
+  color: var(--warn);
 }
 
 .power-tier-track {
@@ -1090,24 +1130,11 @@ textarea {
 .power-tier-marker {
   position: absolute;
   z-index: 2;
-  top: -4px;
-  bottom: -4px;
+  top: -3px;
+  bottom: -3px;
   width: 2px;
   border-radius: 999px;
   transform: translateX(-1px);
-}
-
-.power-tier-marker::after {
-  position: absolute;
-  left: 50%;
-  bottom: -4px;
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--panel-bg);
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-  transform: translateX(-50%);
 }
 
 .power-tier-marker-observed {
@@ -1121,49 +1148,28 @@ textarea {
   transform: translateX(-1.5px);
 }
 
-.power-tier-scale,
-.power-tier-legend {
+.power-tier-thresholds {
+  position: relative;
+  height: 18px;
+  min-width: 0;
   color: var(--muted);
+  font-family: var(--mono);
   font-size: 11px;
 }
 
-.power-tier-scale {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--mono);
+.power-tier-threshold {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
-.power-tier-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 10px;
+.power-tier-threshold.start {
+  transform: translateX(0);
 }
 
-.power-tier-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  font-family: var(--mono);
-}
-
-.power-tier-legend-item::before {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-}
-
-.power-tier-legend-observed {
-  color: var(--chart-line);
-}
-
-.power-month-breakdown {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  line-height: 1.45;
+.power-tier-threshold.end {
+  transform: translateX(-100%);
 }
 
 .usecase-status-ok {
