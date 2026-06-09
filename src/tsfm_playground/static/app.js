@@ -4248,8 +4248,8 @@ function occupancyPulsePatch(pb, now) {
 // from the client follow animation (occupancyPlaybackState().playing). The follow card NEVER reads
 // state.occStream for its animation — only the pill text does (INV-7).
 function occupancyPillState() {
-  if (state.occStream) return { cls: "is-live", text: "● LIVE · GPU 추론" };
-  if (occupancyPlaybackState().playing) return { cls: "is-follow", text: "● LIVE" };
+  if (state.occStream) return { cls: "is-live", text: "● Process · GPU 추론" };
+  if (occupancyPlaybackState().playing) return { cls: "is-follow", text: "● Process" };
   return { cls: "is-idle", text: "◌ 대기" };
 }
 
@@ -4575,7 +4575,7 @@ function buildOccupancyStatusCard() {
   if (card.dataset.built !== "1") {
     card.innerHTML =
       '<div class="occ-status__head">'
-      + '<span class="occ-status__live"><i class="occ-status__livedot"></i>LIVE \u00b7 \uc9c0\uae08</span>'
+      + '<span class="occ-status__live"><i class="occ-status__livedot"></i>Process \u00b7 \uc9c0\uae08</span>'
       + '<span class="occ-status__clock">--</span></div>'
       + '<span class="occ-status__sheen" aria-hidden="true"></span>'
       + '<div class="occ-status__hero">'
