@@ -1886,7 +1886,7 @@ input {
 
 .temperature-event-row {
   display: grid;
-  grid-template-columns: minmax(92px, 0.8fr) minmax(132px, 1.15fr) minmax(150px, 1.15fr);
+  grid-template-columns: minmax(180px, 1.5fr) minmax(150px, 1fr) auto;
   gap: 8px;
   padding: 9px;
   border: 1px solid var(--border);
@@ -1896,10 +1896,6 @@ input {
 
 .temperature-event-row label {
   min-width: 0;
-}
-
-.temperature-event-description {
-  grid-column: 1 / -2;
 }
 
 .temperature-event-remove {
@@ -2158,10 +2154,6 @@ label textarea {
 
   .temperature-event-row {
     grid-template-columns: 1fr;
-  }
-
-  .temperature-event-description {
-    grid-column: auto;
   }
 
   .context-row {

@@ -6435,7 +6435,7 @@ function updateTemperatureEventSummary() {
     return;
   }
   const count = readTemperatureEventRows().length;
-  summary.textContent = count ? `${count} event(s)` : "0 event";
+  summary.textContent = count ? `${count}개` : "0개";
 }
 
 function syncTemperatureEventControlsFromModelOptions(options = {}) {
@@ -6514,29 +6514,35 @@ function renderTemperatureEventRows(events) {
 function createTemperatureEventRow(event = {}) {
   const row = document.createElement("div");
   row.className = "temperature-event-row";
+  row.dataset.originalEvent = JSON.stringify(event || {});
+  const text = temperatureEventDisplayText(event);
   row.append(
-    temperatureEventField("Type", "type", event.type || "context_event", {
-      list: "temperature-event-type-options",
-    }),
-    temperatureEventField("Label", "label", event.label || ""),
-    temperatureEventField("Time", "timestamp", datetimeLocalValue(event.timestamp), {
+    temperatureEventField("이벤트 내용", "event", text),
+    temperatureEventField("시간", "timestamp", datetimeLocalValue(event.timestamp), {
       type: "datetime-local",
       step: "60",
-    }),
-    temperatureEventField("Description", "description", event.description || "", {
-      className: "temperature-event-description",
     }),
   );
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "temperature-event-remove";
-  remove.textContent = "Remove";
+  remove.textContent = "삭제";
   remove.addEventListener("click", () => {
     row.remove();
     syncModelOptionsFromTemperatureEvents();
   });
   row.appendChild(remove);
   return row;
+}
+
+function temperatureEventDisplayText(event = {}) {
+  const explicit = String(event.event || "").trim();
+  if (explicit) return explicit;
+  const label = String(event.label || "").trim();
+  const description = String(event.description || "").trim();
+  if (description && label && description.includes(label)) return description;
+  if (description && !label.includes(description)) return `${label} ${description}`.trim();
+  return label;
 }
 
 function temperatureEventField(labelText, field, value, options = {}) {
@@ -6557,19 +6563,28 @@ function temperatureEventField(labelText, field, value, options = {}) {
 function readTemperatureEventRows() {
   return Array.from(document.querySelectorAll(".temperature-event-row"))
     .map((row) => {
-      const type = temperatureEventRowValue(row, "type");
-      const label = temperatureEventRowValue(row, "label");
+      const eventText = temperatureEventRowValue(row, "event");
       const timestamp = normalizeEventTimestamp(temperatureEventRowValue(row, "timestamp"));
-      const description = temperatureEventRowValue(row, "description");
-      if (!type && !label && !timestamp && !description) return null;
+      if (!eventText) return null;
+      const original = parseTemperatureEventRowOriginal(row);
       return {
-        type: type || "context_event",
-        ...(label ? { label } : {}),
+        ...original,
+        type: original.type || "context_event",
+        event: eventText,
+        label: eventText,
         ...(timestamp ? { timestamp } : {}),
-        ...(description ? { description } : {}),
       };
     })
     .filter(Boolean);
+}
+
+function parseTemperatureEventRowOriginal(row) {
+  try {
+    const value = JSON.parse(row.dataset.originalEvent || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch (_err) {
+    return {};
+  }
 }
 
 function temperatureEventRowValue(row, field) {
@@ -6601,10 +6616,10 @@ function addTemperatureEventRow(event = null) {
 
 function defaultTemperatureInputEvent() {
   return {
-    type: "window_open",
+    type: "context_event",
+    event: "거실 창문 열림",
     label: "거실 창문 열림",
     timestamp: defaultTemperatureEventTimestamp(),
-    description: "환기 시작 이벤트",
   };
 }
 

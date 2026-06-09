@@ -225,6 +225,12 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "이탈 배율 ${formatTooltipNumber(segment.max_breach_score" not in resp.text
     assert "eventTitleText" in resp.text
     assert "입력 이벤트" in resp.text
+    assert "이벤트 내용" in resp.text
+    assert "temperature-event-type-options" not in resp.text
+    assert "temperatureEventDisplayText" in resp.text
+    assert "description.includes(label)" in resp.text
+    assert "parseTemperatureEventRowOriginal" in resp.text
+    assert "if (!eventText) return null;" in resp.text
     assert "syncModelOptionsFromTemperatureEvents" in resp.text
     assert "defaultTemperatureInputEvent" in resp.text
     assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
@@ -784,14 +790,62 @@ def test_temperature_llm_prompt_uses_mixed_segment_direction_without_comparison_
     )
     facts = prompt["user"]["facts"]
     exact = facts["exact_output_values"]
-    response_template = facts["small_llm_guidance"]["response_template"]
-
     assert exact["direction"] == "혼합"
     assert "혼합 대표" in exact["segment_summary"]
     assert "mixed" not in json.dumps(facts, ensure_ascii=False)
-    assert exact["comparison_channel"] == "없음"
-    assert "비교 채널은 제공되지 않았습니다" not in response_template
-    assert "비교 채널이 없으면 비교 채널을 언급하지 말라" in prompt["user"]["instruction"]
+    assert "comparison_channel" not in exact
+    assert "comparison_channel" not in facts
+    assert "response_template" not in facts["small_llm_guidance"]
+    assert "comparison_channel" not in json.dumps(facts["small_llm_guidance"], ensure_ascii=False)
+    assert "비교 채널" not in prompt["user"]["instruction"]
+
+
+def test_temperature_prompt_ignores_blank_generic_context_event():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="warning",
+        label="1 anomaly",
+        detector="context-band",
+        context={
+            "events": [
+                {
+                    "type": "context_event",
+                    "timestamp": "2026-04-19T11:00:00",
+                }
+            ],
+            "observed": {"timestamp": "2026-04-19T11:00:00", "value": 19.7},
+            "expected_range": {"low": 21.4, "median": 21.5, "high": 21.6},
+        },
+        anomaly_assessment={},
+        events=[],
+        anomaly_point_count=0,
+    )
+
+    facts_json = json.dumps(prompt["user"]["facts"], ensure_ascii=False)
+    assert prompt["user"]["facts"]["context_events"] == []
+    assert '"event": "context_event"' not in facts_json
+    assert "context_event 시점" not in facts_json
+    assert prompt["user"]["facts"]["exact_output_values"]["primary_context"] == "없음"
+
+
+def test_temperature_usecase_ignores_blank_generic_context_event(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "context_event",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["context_events"] == []
+    assert [event for event in body["events"] if event["source"] == "input_context"] == []
+    assert "주요 입력 이벤트" not in [metric["label"] for metric in body["metrics"]]
 
 
 def test_temperature_usecase_reports_anomaly_event(client):
@@ -990,7 +1044,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v7"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v8"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
@@ -1023,8 +1077,10 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
         facts["exact_output_values"]["detection_basis"]
         == "98% 정상 context 구간(q0.01~q0.99) 밖"
     )
-    assert facts["exact_output_values"]["cause_candidate"] == "거실 창문 열림 관련 공간 상태 변화"
-    assert facts["exact_output_values"]["cause_certainty"] == "context 기반 후보"
+    assert facts["exact_output_values"]["cause_candidate"] == (
+        "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+    )
+    assert facts["exact_output_values"]["cause_certainty"] == "확정 판단 아님"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
     assert "reference_band" in facts["copy_verbatim_contract"]["fields"]
@@ -1039,14 +1095,20 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
         "temperature_deviation",
         "anomaly_segments",
         "context_event",
-        "comparison_channel",
         "coverage",
     } <= evidence_types
+    assert "comparison_channel" not in evidence_types
     assert facts["anomaly_segments"][0]["index_range"] == "step 5~6"
     assert facts["anomaly_segments"][0]["time_range"] == "10:30~10:40"
     assert facts["anomaly_segments"][0]["observed_temperature_range"] == "19.7 °C"
-    assert facts["context_events"][0]["source"] == "provided_input_context"
+    assert facts["context_events"][0] == {
+        "source": "provided_input_context",
+        "event": "거실 창문 열림",
+        "timestamp": "2026-04-12T10:30:00",
+    }
     assert "relation" not in facts["context_events"][0]
+    assert "type" not in facts["context_events"][0]
+    assert "description" not in facts["context_events"][0]
     assert (
         "화재, 고장, 위험 확정 표현"
         not in prompt["user"]["output_contract"]["must_not_include"]
@@ -1056,7 +1118,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert "breach_score" in prompt["user"]["output_contract"]["must_not_include"]
     assert (
         facts["decision_boundary"]["candidate_causes"][0]["candidate"]
-        == "거실 창문 열림 관련 공간 상태 변화"
+        == "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
     )
     assert "확정 원인" in facts["decision_boundary"]["not_allowed_claims"]
     assert facts["data_quality"]["status"] == "usable_for_demo"
@@ -1067,10 +1129,16 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert facts["data_quality"]["length_mismatch"] is False
     assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
     assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
-    assert "response_template" in facts["small_llm_guidance"]
+    assert "response_template" not in facts["small_llm_guidance"]
+    assert "writing_hints" in facts["small_llm_guidance"]
+    assert "관련 공간 상태 변화는 context 기반 후보" in facts["small_llm_guidance"][
+        "avoid_phrases"
+    ]
     assert "must_copy_exact_values" in prompt["user"]["output_contract"]
     assert facts["representative_anomaly"]["direction"] == "drop"
-    assert facts["cause_candidates"][0]["candidate"] == "거실 창문 열림 관련 공간 상태 변화"
+    assert facts["cause_candidates"][0]["candidate"] == (
+        "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+    )
     assert "확정 원인" in json.dumps(prompt["user"]["output_contract"], ensure_ascii=False)
 
 
@@ -1549,10 +1617,8 @@ def test_temperature_aircon_context_changes_llm_cause_candidate(client):
     facts = body["raw"]["llm_prompt"]["user"]["facts"]
     assert facts["context_events"][0] == {
         "source": "provided_input_context",
-        "type": "aircon_on",
-        "label": "에어컨",
+        "event": "에어컨 가동",
         "timestamp": "2026-04-12T10:30:00",
-        "description": "에어컨 가동",
     }
     assert (
         facts["exact_output_values"]["primary_context"]
@@ -1560,19 +1626,16 @@ def test_temperature_aircon_context_changes_llm_cause_candidate(client):
     )
     assert (
         facts["exact_output_values"]["cause_candidate"]
-        == "에어컨 가동 관련 공간 상태 변화"
+        == "에어컨 가동 시점과 온도 하락이 겹쳐 냉방 영향 가능성을 우선 확인할 수 있습니다."
     )
     assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
     assert "입력 이벤트와 온도 이탈의 시간 관계" in body["text_description"]
     must_include = body["raw"]["llm_prompt"]["user"]["output_contract"]["must_include"]
     assert "primary_context 또는 주요 context 이벤트" in must_include
-    assert "에어컨 가동 관련 공간 상태 변화" in facts["small_llm_guidance"][
-        "response_template"
-    ]
-    assert (
-        "주요 context는 입력 이벤트 · 10:30 · 에어컨 가동"
-        in facts["small_llm_guidance"]["response_template"]
-    )
+    assert "response_template" not in facts["small_llm_guidance"]
+    assert "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다." in facts[
+        "small_llm_guidance"
+    ]["writing_hints"]
 
 
 def test_temperature_inference_requires_matching_actual_series(client):
@@ -1759,9 +1822,7 @@ def test_temperature_usecase_can_replace_description_with_configured_llm():
     assert "확정 원인으로 단정하지 않습니다" in body["text_description"]
     assert exact["observed_temperature"] in body["text_description"]
     assert exact["reference_band"] in body["text_description"]
-    assert exact["comparison_channel"] in body["text_description"]
     assert exact["cause_candidate"] in body["text_description"]
-    assert exact["cause_certainty"] in body["text_description"]
     assert "kWh" not in body["text_description"]
     assert "```" not in body["text_description"]
     assert "{" not in body["text_description"]
@@ -1815,7 +1876,7 @@ def test_temperature_usecase_streams_llm_description():
     assert done["raw"]["llm"]["status"] == "generated"
     assert "이상온도" in done["text_description"]
     exact = done["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
-    assert exact["comparison_channel"] == "없음"
+    assert "comparison_channel" not in exact
     assert "없음로" not in done["text_description"]
     assert "temperature_bed1" not in done["text_description"]
     assert "침실" not in done["text_description"]
@@ -1896,7 +1957,7 @@ def test_temperature_usecase_uses_synthetic_context(client):
     assert body["confidence"] is None
     assert "거실 창문" in body["text_description"]
     assert "context 기준 범위 21.4~21.6°C" in body["text_description"]
-    assert "비교 채널 온도는 21.4°C" in body["text_description"]
+    assert "비교 채널" not in body["text_description"]
     assert body["label"] == "1 anomaly"
     labels = [event["label"] for event in body["events"]]
     assert labels == ["temperature_outlier", "window_open", "window_closed"]
@@ -1919,9 +1980,8 @@ def test_temperature_usecase_uses_synthetic_context(client):
         prompt_facts["exact_output_values"]["primary_context"]
         == "입력 이벤트 · 10:30 · 거실 창문 열림"
     )
-    assert prompt_facts["small_llm_guidance"]["response_template"].endswith(
-        "확정 원인으로 단정하지 않습니다."
-    )
+    assert "response_template" not in prompt_facts["small_llm_guidance"]
+    assert "템플릿처럼 같은 문장 반복" in prompt_facts["small_llm_guidance"]["avoid_phrases"]
 
 
 def test_temperature_context_describes_rise_without_ventilation(client):

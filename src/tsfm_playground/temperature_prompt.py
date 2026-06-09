@@ -6,7 +6,7 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v7"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v8"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
@@ -18,10 +18,8 @@ _COPY_VERBATIM_FIELDS = [
     "segment_summary",
     "segment_evidence_summary",
     "detection_basis",
-    "comparison_channel",
     "primary_context",
     "cause_candidate",
-    "cause_certainty",
 ]
 _MUST_NOT_INCLUDE = [
     "마크다운",
@@ -74,8 +72,7 @@ def build_temperature_llm_prompt(
     representative = _representative_anomaly(anomaly_assessment, context, anomaly_events)
     anomaly_segments = _compact_anomaly_segments(anomaly_assessment, anomaly_events)
     context_events = _compact_context_events(context)
-    comparison = _comparison_channel(context)
-    cause_candidates = _cause_candidates(context, representative, comparison)
+    cause_candidates = _cause_candidates(context, representative)
     detection = {
         "status": status,
         "label": label,
@@ -91,16 +88,11 @@ def build_temperature_llm_prompt(
         anomaly_point_count=point_count,
         anomaly_segments=anomaly_segments,
         context_events=context_events,
-        comparison=comparison,
         detection=detection,
         comparison_window=comparison_window,
         cause_candidates=cause_candidates,
     )
-    comparison_instruction = (
-        "비교 채널이 있으면 비교 채널 상태를 설명하라. "
-        if comparison
-        else "비교 채널이 없으면 비교 채널을 언급하지 말라. "
-    )
+    copy_fields = _copy_verbatim_fields(exact_values)
     facts = {
         "scenario": scenario,
         "response_mode": {
@@ -112,7 +104,7 @@ def build_temperature_llm_prompt(
         "exact_output_values": exact_values,
         "copy_verbatim_contract": {
             "source": "facts.exact_output_values",
-            "fields": _COPY_VERBATIM_FIELDS,
+            "fields": copy_fields,
             "rule": "숫자, 단위, 시간, 원인 후보 문구는 이 필드의 문자열을 그대로 복사한다.",
         },
         "target_series": {
@@ -131,30 +123,27 @@ def build_temperature_llm_prompt(
             representative=representative,
             anomaly_segments=anomaly_segments,
             context_events=context_events,
-            comparison=comparison,
         ),
         "decision_boundary": _decision_boundary(cause_candidates),
         "data_quality": _data_quality(detection, comparison_window),
         "context_events": context_events,
-        "comparison_channel": comparison,
         "cause_candidates": cause_candidates,
         "operator_next_steps": _operator_next_steps(
             cause_candidates,
             context_events,
-            comparison,
         ),
         "source": _source(context),
-        "small_llm_guidance": _small_llm_guidance(exact_values),
+        "small_llm_guidance": _small_llm_guidance(exact_values, copy_fields=copy_fields),
         "reasoning_guardrails": [
             f"{basis_label} 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
             (
                 "여러 이상 구간이 있으면 anomaly_segments와 segment_summary를 사용해 "
                 "각 구간을 빠뜨리지 않는다."
             ),
-            "context_events와 comparison_channel은 원인 후보를 좁히는 근거로만 사용한다.",
+            "context_events는 원인 후보를 좁히는 근거로만 사용한다.",
             "payload에 없는 센서명, 온도값, 시간, 원인, 조치 내역을 만들지 않는다.",
             "exact_output_values의 숫자/단위/시간 문자열을 재계산하거나 반올림하지 않는다.",
-            "cause_candidate는 확정 원인이 아니라 context 기반 후보로만 표현한다.",
+            "cause_candidate는 확정 원인이 아니라 참고 가능한 후보 해석 문장으로만 표현한다.",
             (
                 "detector 내부 점수나 비율 표현을 쓰지 않고 "
                 "temperature_deviation과 segment_evidence_summary의 °C 표현만 사용한다."
@@ -176,23 +165,22 @@ def build_temperature_llm_prompt(
                 "이상온도 탐지 결과를 2~3문장으로 설명하라. "
                 "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
                 f"두 번째 문장은 이상 구간 수와 구간별 요약, {basis_label} 이탈 방향, "
-                f"{comparison_instruction}"
                 "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
-                "context 기반 후보로만 제시하라. "
+                "참고 가능한 후보 해석으로만 제시하라. "
                 "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라."
             ),
             "facts": facts,
             "output_contract": {
                 "language": "ko",
                 "tone": "demo_operator_brief",
-                "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
+                "must_copy_exact_values": copy_fields,
                 "sentence_plan": [
                     f"대표 이상 시점, 관측 온도, {basis_label}을 설명한다.",
                     (
                         "여러 구간이면 segment_summary와 segment_evidence_summary로 "
                         f"구간별 관측 범위와 {basis_label} 이탈을 설명한다."
                     ),
-                    "이탈 방향과 탐지 기준을 설명하고, 비교 채널이 있을 때만 비교 채널 상태를 설명한다.",
+                    "이탈 방향과 탐지 기준을 설명한다.",
                     "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
                 ],
                 "must_include": [
@@ -218,7 +206,6 @@ def _exact_output_values(
     anomaly_point_count: int,
     anomaly_segments: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
-    comparison: dict[str, Any] | None,
     detection: dict[str, Any],
     comparison_window: dict[str, Any],
     cause_candidates: list[dict[str, Any]],
@@ -256,10 +243,13 @@ def _exact_output_values(
         "detection_basis": str(detection.get("basis") or "없음"),
         "comparison_window": _comparison_window_text(comparison_window),
         "primary_context": _context_event_text(context_events[0]) if context_events else "없음",
-        "comparison_channel": _comparison_text(comparison) if comparison else "없음",
         "cause_candidate": str(first_cause.get("candidate") or "원인 후보 없음"),
         "cause_certainty": _certainty_text(first_cause.get("certainty")),
     }
+
+
+def _copy_verbatim_fields(exact_values: dict[str, str]) -> list[str]:
+    return list(_COPY_VERBATIM_FIELDS)
 
 
 def _overall_direction_label(
@@ -289,7 +279,6 @@ def _evidence_summary(
     representative: dict[str, Any] | None,
     anomaly_segments: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
-    comparison: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     evidence = [
         {
@@ -334,15 +323,6 @@ def _evidence_summary(
                 "source_fields": ["context_events"],
             }
         )
-    if comparison:
-        evidence.append(
-            {
-                "type": "comparison_channel",
-                "summary": exact_values["comparison_channel"],
-                "allowed_use": "동일 시점 비교 채널 상태 설명",
-                "source_fields": ["comparison_channel"],
-            }
-        )
     if detection.get("coverage"):
         coverage = detection["coverage"]
         evidence.append(
@@ -364,7 +344,6 @@ def _decision_boundary(cause_candidates: list[dict[str, Any]]) -> dict[str, Any]
         "observed_facts": [
             "actual_window 또는 observed에 들어온 실측 온도와 timestamp",
             "context_events에 들어온 이벤트명과 이벤트 timestamp",
-            "comparison_channel에 들어온 비교 센서 값",
         ],
         "model_inference": [
             (
@@ -404,7 +383,11 @@ def _data_quality(
         "detection_basis_source": (
             "TSFM rolling 1-step forecast band temperature deviation"
             if method == "rolling_forecast_quantile_band"
-            else "sliding context band temperature deviation" if coverage else "context expected range"
+            else (
+                "sliding context band temperature deviation"
+                if coverage
+                else "context expected range"
+            )
         ),
         "limitations": [
             "데모용 탐지 결과이며 현장 원인 확정에는 추가 센서/이벤트 검증이 필요하다.",
@@ -415,7 +398,6 @@ def _data_quality(
 def _operator_next_steps(
     cause_candidates: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
-    comparison: dict[str, Any] | None,
 ) -> list[dict[str, str]]:
     if context_events:
         steps = [
@@ -429,30 +411,25 @@ def _operator_next_steps(
         ]
     if context_events:
         steps.append(("context 재확인", "context 이벤트는 원인 후보 근거이지 확정 원인이 아니다."))
-    if comparison:
-        steps.append(
-            (
-                "비교 채널 확인",
-                "비교 채널이 정상 범위에 가까운지 같은 시점으로 재확인한다.",
-            )
-        )
     return [{"label": label, "description": description} for label, description in steps[:4]]
 
 
-def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
-    comparison_text = (
-        f"{exact_values['comparison_channel']}로 함께 확인했습니다. "
-        if exact_values.get("comparison_channel") != "없음"
-        else ""
-    )
-    primary_context_text = (
-        f"주요 context는 {exact_values['primary_context']}이고, "
-        if exact_values.get("primary_context") != "없음"
-        else ""
-    )
+def _small_llm_guidance(
+    exact_values: dict[str, str],
+    *,
+    copy_fields: list[str],
+) -> dict[str, Any]:
     return {
         "copy_verbatim_from": "facts.exact_output_values",
-        "copy_verbatim_fields": _COPY_VERBATIM_FIELDS,
+        "copy_verbatim_fields": copy_fields,
+        "writing_hints": [
+            "write_order의 정보는 포함하되, 문장 골격은 그대로 복사하지 말고 자연스럽게 작성한다.",
+            (
+                "원인 후보는 단정하지 않고 '가능성', '확인할 수 있음', "
+                "'참고할 수 있음' 수준으로 표현한다."
+            ),
+            "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다.",
+        ],
         "write_order": [
             {
                 "sentence": 1,
@@ -472,35 +449,24 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
                     "segment_summary",
                     "segment_evidence_summary",
                     "detection_basis",
-                    "comparison_channel",
                     "temperature_deviation",
                 ],
-                "purpose": "탐지 구간 수, 지속 시간, 비교 채널이 있으면 함께 설명",
+                "purpose": "탐지 구간 수, 지속 시간, 기준 이탈 온도를 함께 설명",
             },
             {
                 "sentence": 3,
-                "use_exact_fields": ["cause_candidate", "cause_certainty"],
-                "purpose": "원인 후보를 확정하지 않고 제시",
+                "use_exact_fields": ["cause_candidate"],
+                "purpose": "입력 이벤트와 온도 변화의 시간 관계를 확정하지 않고 제시",
             },
         ],
-        "response_template": (
-            f"{exact_values['representative_time']}에 "
-            f"{exact_values['observed_temperature']}가 "
-            f"{exact_values['reference_band']} 밖으로 벗어난 "
-            f"{exact_values['direction']} 이상온도입니다. "
-            f"{exact_values['anomaly_duration_summary']} "
-            f"{exact_values['detection_basis']} 기준으로 탐지되었고, "
-            f"구간별로는 {exact_values['segment_summary']}입니다. "
-            f"{exact_values['segment_evidence_summary']}이며, "
-            f"{comparison_text}"
-            f"{primary_context_text}"
-            f"{exact_values['cause_candidate']}은 "
-            f"{exact_values['cause_certainty']}이며, 확정 원인으로 단정하지 않습니다."
-        ),
+        "avoid_phrases": [
+            "관련 공간 상태 변화는 context 기반 후보",
+            "context 기반 후보이며",
+            "템플릿처럼 같은 문장 반복",
+        ],
         "validation_checklist": [
             "모든 숫자/단위/시간은 exact_output_values 문자열과 일치해야 한다.",
             "원인은 확정 표현 없이 후보로만 말해야 한다.",
-            "comparison_channel이 없음이면 없는 비교 센서를 만들거나 언급하지 않아야 한다.",
             "마크다운, JSON, field name을 출력하지 않아야 한다.",
         ],
     }
@@ -624,9 +590,9 @@ def _operator_priority(status: str) -> str:
 
 def _certainty_text(certainty: Any) -> str:
     return {
-        "context_supported_candidate_not_confirmed": "context 기반 후보",
-        "candidate_not_confirmed": "원인 후보",
-    }.get(str(certainty or ""), "원인 후보")
+        "context_supported_candidate_not_confirmed": "확정 판단 아님",
+        "candidate_not_confirmed": "확정 판단 아님",
+    }.get(str(certainty or ""), "확정 판단 아님")
 
 
 def _format_score(value: Any) -> str:
@@ -841,44 +807,30 @@ def _compact_context_events(context: dict[str, Any]) -> list[dict[str, Any]]:
     for event in raw_events:
         if not isinstance(event, dict):
             continue
+        event_text = _context_event_name(event)
+        if not event_text:
+            continue
         compact.append(
             {
                 "source": "provided_input_context",
-                "type": event.get("type"),
-                "label": event.get("label") or _context_event_label(event.get("type")),
+                "event": event_text,
                 "timestamp": event.get("timestamp"),
-                "description": event.get("description"),
             }
         )
     return compact[:4]
 
 
-def _comparison_channel(context: dict[str, Any]) -> dict[str, Any] | None:
-    raw = context.get("comparison")
-    if not isinstance(raw, dict):
-        return None
-    value = _float_or_none(raw.get("temperature_bed1_at_anchor"))
-    if value is None:
-        return None
-    return {
-        "series": raw.get("series") or "comparison_temperature",
-        "value_at_anchor_c": round(value, 2),
-        "interpretation": "비교 채널은 대표 이상 시점에서 큰 이탈 없이 기준 역할을 한다.",
-    }
-
-
 def _cause_candidates(
     context: dict[str, Any],
     representative: dict[str, Any] | None,
-    comparison: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     context_events = _compact_context_events(context)
     if context_events:
         candidates.append(
             {
-                "candidate": _context_event_candidate(context_events[0]),
-                "evidence": _cause_evidence(context_events, representative, comparison),
+                "candidate": _context_event_candidate(context_events[0], representative),
+                "evidence": _cause_evidence(context_events, representative),
                 "certainty": "context_supported_candidate_not_confirmed",
             }
         )
@@ -910,7 +862,6 @@ def _source(context: dict[str, Any]) -> dict[str, Any]:
 def _cause_evidence(
     context_events: list[dict[str, Any]],
     representative: dict[str, Any] | None,
-    comparison: dict[str, Any] | None,
 ) -> list[str]:
     evidence = []
     event = next(iter(context_events), None)
@@ -921,22 +872,28 @@ def _cause_evidence(
             f"{_direction_label(str(representative.get('direction')))} 이상 "
             f"{_format_celsius(representative.get('actual_c'))}"
         )
-    if comparison:
-        evidence.append(_comparison_text(comparison))
     return evidence
 
 
-def _context_event_candidate(event: dict[str, Any]) -> str:
-    label = str(event.get("label") or _context_event_label(event.get("type"))).strip()
-    description = str(event.get("description") or "").strip()
-    event_text = label
-    if description and label and label in description:
-        event_text = description
-    elif description and description not in label:
-        event_text = f"{label} {description}".strip()
+def _context_event_candidate(
+    event: dict[str, Any],
+    representative: dict[str, Any] | None = None,
+) -> str:
+    event_text = _context_event_name(event)
     if not event_text:
         event_text = "입력 이벤트"
-    return f"{event_text} 관련 공간 상태 변화"
+    direction = _direction_label(str(representative.get("direction"))) if representative else ""
+    lower_event = event_text.lower()
+    if "에어컨" in event_text or "aircon" in lower_event or "냉방" in event_text:
+        if direction == "하락":
+            return (
+                f"{event_text} 시점과 온도 하락이 겹쳐 "
+                "냉방 영향 가능성을 우선 확인할 수 있습니다."
+            )
+        return f"{event_text} 시점과 온도 변화가 겹쳐 냉방 영향 가능성을 우선 확인할 수 있습니다."
+    if "창문" in event_text or "환기" in event_text or "window" in lower_event:
+        return f"{event_text} 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+    return f"{event_text} 시점과 온도 변화가 겹쳐 해당 이벤트 영향을 우선 확인할 수 있습니다."
 
 
 def _expected_range(context: dict[str, Any]) -> dict[str, float] | None:
@@ -970,38 +927,40 @@ def _observed_direction(context: dict[str, Any]) -> str | None:
 
 
 def _context_event_label(event_type: Any) -> str:
+    text = str(event_type or "").strip()
+    if not text or text == "context_event":
+        return ""
     return {
         "aircon_on": "에어컨 가동",
         "ac_on": "에어컨 가동",
         "hvac_on": "HVAC 가동",
         "window_open": "거실 창문 열림",
         "window_closed": "거실 창문 닫힘",
-    }.get(str(event_type), str(event_type or "context_event"))
+    }.get(text, text)
+
+
+def _context_event_name(event: dict[str, Any]) -> str:
+    explicit = str(event.get("event") or "").strip()
+    if explicit:
+        return explicit
+    label = str(event.get("label") or _context_event_label(event.get("type"))).strip()
+    description = str(event.get("description") or "").strip()
+    if description and label and label in description:
+        return description
+    if description and description not in label:
+        return f"{label} {description}".strip()
+    return label
 
 
 def _context_event_text(event: dict[str, Any]) -> str:
-    label = str(event.get("label") or _context_event_label(event.get("type")))
     timestamp = str(event.get("timestamp") or "")
-    description = str(event.get("description") or "").strip()
-    event_text = label.strip()
-    if description and event_text and event_text in description:
-        event_text = description
-    elif description and description not in event_text:
-        event_text = f"{event_text} {description}".strip()
+    event_text = _context_event_name(event)
     time = _short_timestamp_time(timestamp)
     return " · ".join(part for part in ["입력 이벤트", time, event_text] if part).strip()
 
 
 def _short_timestamp_time(timestamp: str) -> str:
     return timestamp.split("T", 1)[1][:5] if "T" in timestamp else timestamp
-
-
-def _comparison_text(comparison: dict[str, Any] | None) -> str:
-    if not comparison:
-        return "없음"
-    series = comparison.get("series") or "comparison_temperature"
-    value = _format_celsius(comparison.get("value_at_anchor_c"))
-    return f"{series} {value}"
 
 
 def _format_band(low: Any, high: Any) -> str:

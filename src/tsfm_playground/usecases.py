@@ -1863,13 +1863,7 @@ def _temperature_inference_description(
             f"{count_text}이 {basis_label} 밖으로 벗어났고, 대표 시점은 "
             f"{representative_label}의 {first.value:.1f}°C입니다."
         )
-        comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
-        if comparison is not None and event_summary:
-            description += (
-                f" 비교 채널인 침실 온도는 {comparison:.1f}°C로 안정적이라 입력 이벤트와 "
-                "해당 공간의 국소 조건 변화를 원인 후보로 제시합니다."
-            )
-        elif event_summary:
+        if event_summary:
             description += " 입력 이벤트와 온도 이탈의 시간 관계를 원인 후보로 제시합니다."
         return description
     return (
@@ -2132,7 +2126,6 @@ def _temperature_context_description(
         context,
         ("canonical_sample_id",),
     )
-    comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
     pieces = []
     if source:
         pieces.append(f"합성 코퍼스 `{source}` 기준")
@@ -2158,17 +2151,7 @@ def _temperature_context_description(
         f"{', '.join(pieces)} {_series_label(series, 'temperature')}가 {observed_time}에 "
         f"{observed_phrase} {range_text}를 벗어났습니다."
     )
-    if comparison is not None and event_summary:
-        description += (
-            f" 비교 채널 온도는 {comparison:.1f}°C로 안정적이라 입력 이벤트와 해당 공간의 "
-            "국소 조건 변화를 우선 확인해야 합니다."
-        )
-    elif comparison is not None:
-        description += (
-            f" 비교 채널 온도는 {comparison:.1f}°C로 안정적이라 해당 공간의 국소 조건이나 "
-            "센서 주변 환경 변화를 우선 확인해야 합니다."
-        )
-    elif event_summary:
+    if event_summary:
         description += " 입력 이벤트와 온도 이탈의 시간 관계를 원인 후보로 제시합니다."
     else:
         description += (
@@ -2239,12 +2222,15 @@ def _temperature_context_events(
             continue
         timestamp = _nested_str(raw, ("timestamp",))
         event_type = _nested_str(raw, ("type",)) or "context_event"
+        display_label = _context_event_label(raw)
+        if not display_label:
+            continue
         index = _temperature_context_event_index(context, series, timestamp)
         events.append(
             UsecaseEvent(
                 index=index,
                 label=event_type,
-                display_label=_context_event_label(raw),
+                display_label=display_label,
                 severity="info",
                 value=None,
                 timestamp=timestamp or None,
@@ -2291,16 +2277,31 @@ def _primary_context_event(context: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(raw_events, list):
         return None
     for raw in raw_events:
-        if isinstance(raw, dict):
+        if isinstance(raw, dict) and _context_event_label(raw):
             return raw
     return None
 
 
 def _context_event_label(event: dict[str, Any]) -> str:
+    event_text = _nested_str(event, ("event",))
+    if event_text:
+        return event_text
     label = _nested_str(event, ("label",))
     if label:
-        return label
-    event_type = _nested_str(event, ("type",)) or "context_event"
+        base_label = label
+    else:
+        base_label = _context_event_type_label(_nested_str(event, ("type",)) or "context_event")
+    description = _nested_str(event, ("description",))
+    if description and base_label and base_label in description:
+        return description
+    if description and description not in base_label:
+        return f"{base_label} {description}".strip()
+    return base_label
+
+
+def _context_event_type_label(event_type: str) -> str:
+    if event_type == "context_event":
+        return ""
     return {
         "aircon_on": "에어컨 가동",
         "ac_on": "에어컨 가동",
