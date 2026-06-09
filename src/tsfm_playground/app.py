@@ -223,7 +223,7 @@ def _temperature_forecast_progress_message(
     else:
         base = f"이상 탐지 진행 중 {current}/{total} · {percent}%"
     if masked_count:
-        return f"{base} · masked {masked_count}"
+        return f"{base} · 마스킹 {masked_count}개"
     return base
 
 
@@ -239,7 +239,7 @@ def _iter_temperature_anomaly_forecast_progress_events(
             current=0,
             total=1,
             percent=0,
-            message="Running batch forecast",
+            message="이상 탐지 실행 중",
         )
         forecast = _forecast_for_temperature_anomaly_usecase(manager, model_id=model_id, body=body)
         yield _json_stream_event(
@@ -247,7 +247,7 @@ def _iter_temperature_anomaly_forecast_progress_events(
             current=1,
             total=1,
             percent=100,
-            message="Batch forecast complete",
+            message="이상 탐지 완료",
         )
         return forecast
 

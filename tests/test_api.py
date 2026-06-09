@@ -1202,6 +1202,7 @@ def test_temperature_anomaly_usecase_infer_stream_runs_forecast_stage():
     assert progress_events[0]["message"] == "이상 탐지 진행 중 1/2 · 0%"
     assert progress_events[-1]["percent"] == 100
     assert progress_events[-1]["masked_point_count"] == 2
+    assert progress_events[-1]["message"] == "이상 탐지 진행 중 2/2 · 100% · 마스킹 2개"
     assert "forecast" in event_names
     assert event_names.index("forecast_progress") < event_names.index("forecast")
     assert event_names.index("forecast") < event_names.index("usecase")
