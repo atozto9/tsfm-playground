@@ -596,7 +596,9 @@ class Chronos2SubprocessForecastBackend:
                     self._stop_worker()
                     if attempt == 0:
                         continue
-                    raise RuntimeError("chronos2 isolated worker stopped before accepting input.")
+                    raise RuntimeError(
+                        "chronos2 isolated worker stopped before accepting input."
+                    ) from None
 
                 deadline = time.monotonic() + self._timeout_s
                 while True:

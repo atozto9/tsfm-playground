@@ -727,6 +727,16 @@ textarea {
   grid-area: detail;
 }
 
+/* Occupancy: the timeline region (#occupancy-region, a sibling below) is the primary surface, so the
+   shared top result box (재실확률/label), the metric chips, and the event list are redundant — hide them.
+   The nodes stay in the DOM (renderUsecaseResult early-returns if any is missing); only display is
+   suppressed, and ONLY for occupancy (power/temperature never get .occupancy-usecase-output). */
+.occupancy-usecase-output .usecase-result,
+.occupancy-usecase-output .usecase-metrics,
+.occupancy-usecase-output .usecase-events {
+  display: none;
+}
+
 .temperature-usecase-result-ready {
   grid-template-columns: minmax(340px, 0.95fr) minmax(430px, 1.05fr);
   grid-template-areas: "metrics events";
@@ -2265,6 +2275,50 @@ label textarea {
   align-items: center;
   font-size: 12px;
 }
+
+/* === M5: segmented decode chips + capability-card polish ============================================ */
+.occupancy-decode-seg { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.occupancy-decode-seg-label { color: var(--muted, #657386); font-weight: 600; }
+.occupancy-decode-chips {
+  display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--muted, #657386) 8%, transparent);
+}
+.occupancy-decode-chip {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  font-size: 12px; padding: 5px 11px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--muted, #657386);
+  transition: background 120ms, color 120ms, border-color 120ms, transform 120ms;
+}
+.occupancy-decode-chip:hover:not(:disabled) { color: var(--text, #172033); }
+.occupancy-decode-chip:active:not(:disabled) { transform: scale(0.97); }
+.occupancy-decode-chip.is-leak { opacity: 0.65; }
+.occupancy-decode-chip.is-honest.is-selected {
+  background: var(--panel-bg, #fff); color: var(--accent, #2866cc); border-color: var(--accent, #2866cc);
+  font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.occupancy-decode-chip.is-leak.is-selected {
+  background: var(--panel-bg, #fff); color: var(--err, #c62828); border-color: var(--err, #c62828); opacity: 1;
+}
+.occupancy-decode-chip-warn { font-size: 11px; }
+.occupancy-device-group { transition: border-color 120ms, box-shadow 120ms; }
+.occupancy-device-group:hover { border-color: var(--accent, #2866cc); }
+/* collapsible sensor-select panel (default closed) */
+.occupancy-sensor-panel { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.occupancy-sensor-toggle-btn {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  font-size: 12px; padding: 4px 11px; border-radius: 7px;
+  border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
+  color: var(--muted, #657386); transition: color 120ms, border-color 120ms;
+}
+.occupancy-sensor-toggle-btn:hover { color: var(--text, #172033); border-color: var(--accent, #2866cc); }
+.occ-sensorbtn-caret { display: inline-block; transition: transform 150ms ease; }
+.occupancy-sensor-toggle-btn.is-open .occ-sensorbtn-caret { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .occupancy-sensor-toggle-btn, .occ-sensorbtn-caret { transition: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .occupancy-decode-chip, .occupancy-device-group { transition: none; }
+}
 .occupancy-sensor-toggles {
   display: flex;
   flex-wrap: wrap;
@@ -2278,7 +2332,21 @@ label textarea {
 }
 .occupancy-chart {
   width: 100%;
-  min-height: clamp(340px, 42vh, 500px);
+  min-height: clamp(420px, 52vh, 640px);
+}
+/* collapsible bottom timeline (default closed) */
+.occupancy-timeline-toggle {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  font-size: 12px; padding: 5px 12px; border-radius: 8px; margin-top: 2px;
+  border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
+  color: var(--muted, #657386); transition: color 120ms, border-color 120ms;
+}
+.occupancy-timeline-toggle:hover { color: var(--text, #172033); border-color: var(--accent, #2866cc); }
+.occupancy-timeline-toggle .occ-tl-caret { display: inline-block; transition: transform 150ms ease; }
+.occupancy-timeline-toggle.is-open .occ-tl-caret { transform: rotate(90deg); }
+.occupancy-chart[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .occupancy-timeline-toggle, .occupancy-timeline-toggle .occ-tl-caret { transition: none; }
 }
 /* dedicated full-width occupancy timeline region (replaces the cramped events-column chart) */
 .occupancy-region {
@@ -2292,20 +2360,136 @@ label textarea {
   background: var(--panel-bg, transparent);
 }
 .occupancy-region[hidden] { display: none; }
+
+/* M2: pre-run READY preview — the region leads with a calm, dimmed timeline placeholder + one prompt,
+   so occupancy is the hero surface even before a run. No animation → reduced-motion-safe by default. */
+.occupancy-region.is-ready .occupancy-chart { opacity: 0.45; }
+.occupancy-region.is-ready .occupancy-decode-badge,
+.occupancy-region.is-ready .occupancy-region-stats,
+.occupancy-region.is-ready .occupancy-expand-btn { opacity: 0.5; }
 /* P9-M1: pair the LIVE status card + Input Series card side-by-side (50/50); rest stays full-width below. */
+/* Top row: the LIVE status hero (LEFT) + the TSFM occupancy-prediction card (RIGHT), side by side. */
 .occupancy-topgrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-  align-items: stretch;
+  align-items: start;
 }
-.occupancy-topgrid > .occupancy-status-card,
-.occupancy-topgrid > .occupancy-input { margin: 0; height: 100%; }
-.occupancy-topgrid > .occupancy-status-card { display: flex; flex-direction: column; }
-/* collapse to one column when a card is hidden (status card is hidden until the first run) so the visible
-   card always fills the width instead of being marooned in the left half. */
-.occupancy-topgrid:has(> .occupancy-status-card[hidden]),
-.occupancy-topgrid:has(> .occupancy-input[hidden]) { grid-template-columns: 1fr; }
+.occupancy-topgrid > .occupancy-status-card { margin: 0; display: flex; flex-direction: column; }
+.occupancy-topgrid > .occupancy-follow-card { margin: 0; height: 100%; }
+/* before a run the status card is hidden -> the follow card spans the full width */
+.occupancy-topgrid:has(> .occupancy-status-card[hidden]) { grid-template-columns: 1fr; }
+/* narrow viewports: stack rather than squeeze the dense cards */
+@media (max-width: 1100px) { .occupancy-topgrid { grid-template-columns: 1fr; } }
+
+/* === M4: real-time "따라가기" follow card ============================================================ */
+.occupancy-follow-card {
+  position: relative; overflow: hidden;
+  --ring: var(--accent, #2866cc);
+  padding: 12px 14px; border-radius: 8px;
+  border: 1px solid var(--border, #d5dde7); border-left: 3px solid var(--ring);
+  background:
+    radial-gradient(140% 90% at 90% -12%, color-mix(in srgb, var(--ring) 8%, transparent), transparent 60%),
+    var(--panel-bg, #fff);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, #fff 55%, transparent) inset,
+    0 12px 30px -14px color-mix(in srgb, var(--ring) 30%, transparent),
+    var(--shadow, 0 8px 22px rgba(31, 45, 67, 0.06));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.occupancy-follow-title { color: color-mix(in srgb, var(--accent, #2866cc) 88%, var(--text, #172033)); }
+.occupancy-follow-win-head { font-weight: 600; }
+.occupancy-follow-card[hidden] { display: none; }
+/* M6: a calm entrance when the card first appears on a run (reduced-motion → instant). */
+.occupancy-follow-card:not([hidden]) { animation: occFollowIn 220ms ease-out; }
+@keyframes occFollowIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .occupancy-follow-card:not([hidden]) { animation: none; }
+}
+.occupancy-follow-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.occupancy-follow-titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.occupancy-follow-title { margin: 0; font-size: 0.92rem; }
+.occupancy-follow-sub { font-size: 0.72rem; color: var(--muted, #657386); }
+.occupancy-follow-pill {
+  font-size: 0.72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid transparent;
+}
+.occupancy-follow-pill.is-idle {
+  color: var(--muted, #657386); background: color-mix(in srgb, var(--muted, #657386) 12%, transparent);
+}
+.occupancy-follow-pill.is-follow {
+  color: var(--accent, #2866cc); background: color-mix(in srgb, var(--accent, #2866cc) 14%, transparent);
+}
+.occupancy-follow-pill.is-live {
+  color: var(--ok, #238a57); background: color-mix(in srgb, var(--ok, #238a57) 16%, transparent);
+}
+.occupancy-follow-toggle {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 0.76rem; padding: 4px 11px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
+  color: var(--muted, #657386); transition: color 120ms, border-color 120ms, background 120ms;
+}
+.occupancy-follow-toggle .occ-ftoggle-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.5;
+}
+.occupancy-follow-toggle.is-on {
+  color: var(--accent, #2866cc); border-color: var(--accent, #2866cc);
+  background: color-mix(in srgb, var(--accent, #2866cc) 10%, transparent);
+}
+.occupancy-follow-toggle.is-on .occ-ftoggle-dot { opacity: 1; }
+.occupancy-follow-windows { display: flex; flex-direction: column; gap: 8px; }
+.occupancy-follow-win { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.occupancy-follow-win-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  font-size: 0.72rem; color: var(--muted, #657386);
+}
+.occupancy-follow-val {
+  font-size: 1.05rem; font-weight: 700; color: var(--muted, #657386); transition: color 200ms ease;
+}
+.occupancy-follow-val.is-occupied { color: var(--ok, #238a57); }
+.occupancy-follow-legend { font-size: 0.66rem; display: inline-flex; align-items: center; gap: 3px; }
+.occupancy-follow-legend i { width: 8px; height: 2px; display: inline-block; }
+.occ-lg-enter { background: var(--ok, #238a57); }
+.occ-lg-leave { background: var(--err, #c62828); }
+.occupancy-follow-spark { width: 100%; height: 30px; display: block; }
+.occ-spark-path { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.occ-spark-guide {
+  stroke: var(--border, #d0d7e2); stroke-width: 0.5; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke;
+}
+.occ-spark-prob { fill: color-mix(in srgb, var(--accent, #2866cc) 18%, transparent); stroke: var(--accent, #2866cc); stroke-width: 1.6; }
+.occ-spark-fill { stroke: none; }
+.occ-spark-enter { stroke: var(--ok, #238a57); }
+.occ-spark-leave { stroke: var(--err, #c62828); }
+.occ-spark-sensor { stroke: color-mix(in srgb, var(--accent, #2866cc) 52%, var(--ok, #238a57) 48%); stroke-width: 1.4; }
+.occ-spark-sensor-fill { fill: color-mix(in srgb, var(--accent, #2866cc) 52%, var(--ok, #238a57) 48%); opacity: 0.12; }
+/* follow card revision: toolbar (follow toggle + GT), GT shading, scrollable raw-sensor rows */
+.occupancy-follow-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; white-space: nowrap; }
+.occupancy-follow-gt {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 0.74rem; color: var(--muted, #657386);
+  cursor: pointer;
+}
+.occupancy-follow-gt input { accent-color: var(--accent, #2866cc); }
+.occ-spark-gt .occ-gt-ok { fill: var(--ok, #238a57); opacity: 0.13; }
+.occ-spark-gt .occ-gt-bad { fill: var(--err, #c62828); opacity: 0.30; }
+.occupancy-follow-sensorwin { min-height: 0; }
+.occupancy-follow-sensor-rows {
+  display: flex; flex-direction: column; gap: 3px; max-height: 92px; overflow-y: auto; padding-right: 4px;
+}
+.occ-follow-sensor-row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 6px; }
+.occ-follow-sensor-rowname {
+  font-size: 0.66rem; color: var(--muted, #657386); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.occ-follow-sensor-spark { height: 16px; }
+.occ-follow-sensor-empty { font-size: 0.72rem; color: var(--muted, #657386); padding: 6px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .occupancy-follow-toggle, .occupancy-follow-val { transition: none; }
+}
 .occupancy-region-head {
   display: flex;
   align-items: center;

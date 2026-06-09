@@ -117,7 +117,7 @@ def _build_usecase_response(result: Any) -> UsecaseResponse:
             )
         )
 
-    description = _describe(status_label, result, auroc_text)
+    description = _describe(status_label, result)
     llm_prompt = build_occupancy_llm_prompt(
         house_id=result.house_id,
         label=result.label,
@@ -348,13 +348,9 @@ def _decode_reason(mode: str) -> str | None:
     return None
 
 
-def _describe(status_label: str, result: Any, auroc_text: str) -> str:
+def _describe(status_label: str, result: Any) -> str:
     metrics_raw = result.metrics
-    acc = metrics_raw.get("occupancy_accuracy", 0.0) * 100
-    text = (
-        f"현재 {status_label} 상태로 판단했습니다(재실 확률 {result.confidence * 100:.1f}%). "
-        f"{result.decode_mode} 디코드 기준 정확도 {acc:.1f}%, AUROC {auroc_text}입니다."
-    )
+    text = f"현재 {status_label} 상태로 판단했습니다(재실 확률 {result.confidence * 100:.1f}%)."
     door = metrics_raw.get("door_event_count", 0)
     if door:
         text += f" 선택 구간에서 문 이벤트 {door}회를 확인했습니다."

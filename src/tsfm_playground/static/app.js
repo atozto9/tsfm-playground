@@ -2434,7 +2434,6 @@ function renderCharts() {
   renderOccupancyChart(state.lastUsecaseResponse);
   renderOccupancySensors();
   if (occupancyActive() && occupancyState().sensorCache) {
-    plotOccupancyInputPreview(occupancyState().sensorCache);   // recolor the static preview on theme change
   }
 }
 
@@ -3539,32 +3538,72 @@ function renderOccupancyControls(response) {
   host.innerHTML = "";
   const occState = occupancyState();
 
-  const decodeWrap = document.createElement("label");
-  decodeWrap.className = "occupancy-decode-select";
-  decodeWrap.append(document.createTextNode("decode"));
-  const select = document.createElement("select");
+  // M5: decode mode as a SEGMENTED chip group. The honest door_reset chip is visually dominant + carries an
+  // AUROC badge; GT-leak modes (teacher/trivial) are de-emphasised (muted + \u26A0 + "\uBC30\uD3EC \uAE08\uC9C0" tooltip) so one
+  // glance shows which number is the credible one \u2014 important for a CTO who must not read the wrong headline.
+  const decodeWrap = document.createElement("div");
+  decodeWrap.className = "occupancy-decode-seg";
+  const decodeLabel = document.createElement("span");
+  decodeLabel.className = "occupancy-decode-seg-label";
+  decodeLabel.textContent = "decode";
+  decodeWrap.appendChild(decodeLabel);
+  const decodeChips = document.createElement("div");
+  decodeChips.className = "occupancy-decode-chips";
+  decodeChips.setAttribute("role", "radiogroup");
+  decodeChips.setAttribute("aria-label", "decode mode");
   (occ.available_decode_modes || ["door_reset"]).forEach((mode) => {
-    const option = document.createElement("option");
-    option.value = mode;
     const leak = mode === "teacher" || mode === "trivial";
-    option.textContent = leak ? `${mode} (GT-leak \uCC38\uACE0\uC6A9, \uBC30\uD3EC \uAE08\uC9C0)` : mode;
-    if (mode === occ.decode_mode) option.selected = true;
-    select.appendChild(option);
+    const selected = mode === occ.decode_mode;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `occupancy-decode-chip ${leak ? "is-leak" : "is-honest"}${selected ? " is-selected" : ""}`;
+    chip.setAttribute("role", "radio");
+    chip.setAttribute("aria-checked", selected ? "true" : "false");
+    if (leak) chip.title = `${mode}: GT-leak \uCC38\uACE0\uC6A9, \uBC30\uD3EC \uAE08\uC9C0`;
+    const name = document.createElement("span");
+    name.className = "occupancy-decode-chip-name";
+    name.textContent = mode;
+    chip.appendChild(name);
+    if (leak) {
+      const warn = document.createElement("span");
+      warn.className = "occupancy-decode-chip-warn";
+      warn.textContent = "\u26A0";
+      chip.appendChild(warn);
+    }
+    chip.disabled = isBusy();
+    chip.addEventListener("click", () => {
+      if (mode === occ.decode_mode) return;
+      occState.decodeMode = mode;
+      runSelectedUsecase();
+    });
+    decodeChips.appendChild(chip);
   });
-  select.disabled = isBusy();
-  select.addEventListener("change", () => {
-    occState.decodeMode = select.value;
-    runSelectedUsecase();
-  });
-  decodeWrap.appendChild(select);
+  decodeWrap.appendChild(decodeChips);
   host.appendChild(decodeWrap);
 
   const sensors = occ.sensors || [];
   const allIds = sensors.map((s) => s.type_id).sort((a, b) => a - b);
   const availableCombos = occ.available_combos || [];
   const deviceState = occState.deviceState || (occState.deviceState = {});
+  // M-rev: sensor selection lives in a collapsible panel (default CLOSED) -> a clean toolbar; expand to pick.
+  const sensorPanel = document.createElement("div");
+  sensorPanel.className = "occupancy-sensor-panel";
+  const sensorBtn = document.createElement("button");
+  sensorBtn.type = "button";
+  sensorBtn.className = `occupancy-sensor-toggle-btn${occState.sensorPanelOpen ? " is-open" : ""}`;
+  sensorBtn.setAttribute("aria-expanded", occState.sensorPanelOpen ? "true" : "false");
+  sensorBtn.innerHTML =
+    '<span class="occ-sensorbtn-caret" aria-hidden="true">▸</span><span>센서 선택</span>';
   const toggles = document.createElement("div");
   toggles.className = "occupancy-sensor-toggles";
+  toggles.hidden = !occState.sensorPanelOpen;
+  sensorBtn.addEventListener("click", () => {
+    const open = !occupancyState().sensorPanelOpen;
+    occupancyState().sensorPanelOpen = open;
+    toggles.hidden = !open;
+    sensorBtn.classList.toggle("is-open", open);
+    sensorBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
   // One group per capability; per-DEVICE checkboxes (anonymized channel labels). The model masks at the
   // capability level, so device toggles fold down: a capability drops only when ALL its devices are off.
   sensors.forEach((sensor) => {
@@ -3592,10 +3631,7 @@ function renderOccupancyControls(response) {
           deviceState[label] = true;
           return;
         }
-        // upload mode is combo-invariant (the Tier-1 stub timeline doesn't depend on the combo), so skip
-        // the committed-artifact combo gate -- a device toggle there just filters the row in the figure.
-        if (occState.source !== "upload"
-            && !window.TSFMOccupancyUtils.isComboAvailable(ids, allIds, availableCombos)) {
+        if (!window.TSFMOccupancyUtils.isComboAvailable(ids, allIds, availableCombos)) {
           setStatus("이 센서 조합은 예시 아티팩트에 없습니다.", "warn");
           box.checked = prev !== false;
           deviceState[label] = prev;
@@ -3612,7 +3648,8 @@ function renderOccupancyControls(response) {
     });
     toggles.appendChild(group);
   });
-  host.appendChild(toggles);
+  sensorPanel.append(sensorBtn, toggles);
+  host.appendChild(sensorPanel);
 
   const pbState = occupancyPlaybackState();
   const stepCount = (occ.steps_columns.p_occupy || []).length;
@@ -3629,6 +3666,7 @@ function renderOccupancyControls(response) {
     const pb = occupancyPlaybackState();
     if (pb.playing) {
       teardownOccupancyPlayback();
+      updateFollowPill();
     } else {
       if (pb.timeline && pb.frac >= pb.timeline.n - 1) pb.frac = 0;
       pb.revealActive = true;     // stream-reveal mode: clip prediction traces to the cursor
@@ -3717,11 +3755,6 @@ function renderOccupancyControls(response) {
   optsGrid.appendChild(makeOccOption("\uc815\ub2f5 \ud45c\uc2dc", occState.showGroundTruth !== false, (on) => {
     occupancyState().showGroundTruth = on;
     applyOccupancyGtVisibility();
-  }));
-  // (3) \ub530\ub77c\uac00\uae30 (follow) default OFF -> moving real-time window; INDEPENDENT of GT
-  optsGrid.appendChild(makeOccOption("\ub530\ub77c\uac00\uae30", pbState.follow, (on) => {
-    occupancyPlaybackState().follow = on;
-    applyOccupancyFrame();   // re-asserts the range + window ticks (works paused or playing)
   }));
   opts.appendChild(optsGrid);
   host.appendChild(opts);
@@ -3991,12 +4024,37 @@ function teardownOccupancyPlayback() {
   syncOccupancyPlayButton();
 }
 
+// M2: the pre-run "ready" preview in #occupancy-region — a calm, data-less chart with one centered prompt,
+// so occupancy leads with its timeline surface even before a run. Static (no animation) → reduced-motion-safe
+// by construction. Replaced by the real timeline as soon as renderOccupancyChart runs (it drops .is-ready).
+function renderOccupancyReadyState() {
+  const region = $("occupancy-region");
+  if (region) region.classList.add("is-ready");
+  const gd = $("occupancy-chart");
+  if (!gd || !window.Plotly) return;
+  gd.hidden = false;
+  const muted = getCssVar("--muted", "#9e9e9e");
+  window.Plotly.react(gd, [], {
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    margin: { l: 8, r: 8, t: 8, b: 8 },
+    xaxis: { visible: false, fixedrange: true },
+    yaxis: { visible: false, fixedrange: true },
+    annotations: [{
+      text: "Run Usecase 를 누르면 재실/비재실 타임라인이 재생됩니다",
+      showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5,
+      font: { color: muted, size: 13 },
+    }],
+  }, { displayModeBar: false, responsive: true });
+}
+
 function renderOccupancyChart(response) {
   if (!window.TSFMOccupancyUtils) return;
   const occ = response && response.raw ? response.raw.occupancy : null;
   const region = $("occupancy-region");
   if (!occ || !occ.steps_columns || !$("occupancy-chart")) return;
   if (region && region.hidden) return;  // don't plot into a hidden (0-width) region
+  if (region) region.classList.remove("is-ready");  // M2: leave the ready preview for the real timeline
   cancelOccupancyRaf();  // re-render (decode/theme): drop the old rAF; re-armed in init below
   const colors = occupancyChartColors();
   const steps = occ.steps_columns;
@@ -4061,6 +4119,10 @@ function renderOccupancyChart(response) {
   buildOccupancyStatusCard();
   setupOccupancyRegionSelect();
   setupOccupancyClickInspect();
+  const occTlChart = $("occupancy-chart");
+  if (occTlChart) occTlChart.hidden = !occupancyState().timelineOpen;   // bottom timeline collapsed by default
+  syncTimelineToggle();
+  resizeOccupancyCharts();   // first render can paint before the side-by-side layout settles -> resize
   const inspectCard = $("occupancy-inspect");
   if (inspectCard && !inspectCard.hidden && inspectCard.dataset.stepIdx) {
     renderOccupancyInspect(Number(inspectCard.dataset.stepIdx));  // refresh open card on decode/combo change
@@ -4186,11 +4248,219 @@ function occupancyPulsePatch(pb, now) {
   };
 }
 
+// === M4: real-time "따라가기" follow card (client REPLAY follow — NOT GPU-live) ===================
+// The status pill is the SINGLE source of truth that separates GPU-live (server NDJSON, state.occStream)
+// from the client follow animation (occupancyPlaybackState().playing). The follow card NEVER reads
+// state.occStream for its animation — only the pill text does (INV-7).
+function occupancyPillState() {
+  if (state.occStream) return { cls: "is-live", text: "● LIVE · GPU 추론" };
+  if (occupancyPlaybackState().playing) return { cls: "is-follow", text: "● LIVE" };
+  return { cls: "is-idle", text: "◌ 대기" };
+}
+
+function updateFollowPill() {
+  const pill = $("occupancy-follow-pill");
+  if (!pill) return;
+  const st = occupancyPillState();
+  if (pill.dataset.cls !== st.cls) {        // only touch the DOM on an actual state change
+    pill.className = `occupancy-follow-pill ${st.cls}`;
+    pill.textContent = st.text;
+    pill.dataset.cls = st.cls;
+  }
+}
+
+// Map a numeric series to an SVG path string over the 100x30 viewBox (y inverted; flat if no spread).
+function occSparkPath(values, vmin, vmax, w = 100, h = 30) {
+  const n = values.length;
+  if (!n) return "";
+  const span = (vmax - vmin) || 1;
+  const dx = n > 1 ? w / (n - 1) : 0;
+  let d = "";
+  for (let i = 0; i < n; i += 1) {
+    const v = values[i];
+    const y = h - ((Number.isFinite(v) ? v : vmin) - vmin) / span * h;
+    d += `${i === 0 ? "M" : "L"}${(i * dx).toFixed(2)} ${y.toFixed(2)} `;
+  }
+  return d.trim();
+}
+
+// Build/show the follow card for a fresh occupancy response. Picks ONE representative raw sensor column
+// (first non-timestamp column of the committed /sensors payload) for the sensor mini-window.
+function renderFollowCard(response) {
+  const card = $("occupancy-follow-card");
+  if (!card) return;
+  const occ = response && response.raw ? response.raw.occupancy : null;
+  if (!occ || !occ.steps_columns) { card.hidden = true; return; }
+  card.hidden = false;
+  const pb = occupancyPlaybackState();
+  if (pb.followGt === undefined) pb.followGt = true;   // 정답 표시 default ON (follow-local GT shading)
+  const gtBox = $("occupancy-follow-gt");
+  if (gtBox) {
+    if (!gtBox.dataset.wired) {
+      gtBox.dataset.wired = "1";
+      gtBox.addEventListener("change", () => {
+        occupancyPlaybackState().followGt = gtBox.checked;
+        const pbn = occupancyPlaybackState();
+        updateFollowCardFrame(pbn.lastFollowIdx >= 0 ? pbn.lastFollowIdx : 0);
+      });
+    }
+    gtBox.checked = pb.followGt;
+  }
+  const toggle = $("occupancy-follow-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", pb.follow ? "true" : "false");
+    toggle.classList.toggle("is-on", !!pb.follow);
+    const lbl = toggle.querySelector(".occ-ftoggle-label");
+    if (lbl) lbl.textContent = pb.follow ? "따라가기" : "전체 보기";
+  }
+  buildFollowSensorRows();
+  pb.lastFollowIdx = -1;
+  updateFollowPill();
+  updateFollowCardFrame(pb.lastRevealIdx >= 0 ? pb.lastRevealIdx : 0);
+}
+
+// One sparkline row per SELECTED sensor device (the SAME set the bottom chart shows -> consistency), into
+// the scrollable container; refs cached on pb.followSensorRows for O(1)/step updates. Lazily fetches /sensors.
+function buildFollowSensorRows() {
+  const host = $("occ-follow-sensor-rows");
+  const pb = occupancyPlaybackState();
+  pb.followSensorRows = [];
+  if (!host) return;
+  host.innerHTML = "";
+  const cache = occupancyState().sensorCache;
+  const cnt = $("occ-follow-sensor-count");
+  if (!cache || !cache.columns) {
+    ensureOccupancySensorCache();
+    host.innerHTML = '<div class="occ-follow-sensor-empty">센서 불러오는 중…</div>';
+    if (cnt) cnt.textContent = "…";
+    return;
+  }
+  const arg = occupancySensorArg();
+  const devices = (arg && arg.devices && arg.devices.length) ? arg.devices
+    : Object.keys(cache.columns).filter((k) => k !== "timestamp_unix");
+  if (cnt) cnt.textContent = `${devices.length}개`;
+  const NS = "http://www.w3.org/2000/svg";
+  devices.forEach((dev) => {
+    const col = cache.columns[dev];
+    if (!col) return;
+    const row = document.createElement("div");
+    row.className = "occ-follow-sensor-row";
+    const name = document.createElement("span");
+    name.className = "occ-follow-sensor-rowname";
+    name.textContent = dev;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "occupancy-follow-spark occ-follow-sensor-spark");
+    svg.setAttribute("viewBox", "0 0 100 16");
+    svg.setAttribute("preserveAspectRatio", "none");
+    const fill = document.createElementNS(NS, "path");
+    fill.setAttribute("class", "occ-spark-fill occ-spark-sensor-fill");   // single tone via CSS
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("class", "occ-spark-path occ-spark-sensor");        // single tone via CSS
+    svg.append(fill, path);
+    row.append(name, svg);
+    host.appendChild(row);
+    pb.followSensorRows.push({ col, path, fill });
+  });
+}
+
+// GT occupied spans -> SVG <rect> string over the window (contiguous y_state==1 runs). h spans the viewBox.
+// 정답 대비: contiguous correct (occ-gt-ok, green) vs wrong (occ-gt-bad, red) runs of correct_occupancy ->
+// SVG rects. Reads correct/incorrect at a glance (red patches = the model is wrong), distinct from the blue
+// prediction (no blue-on-blue). PURE.
+function occCorrectSvg(correct, m, w = 100, h = 30) {
+  if (!m) return "";
+  const dx = m > 1 ? w / (m - 1) : w;
+  const cls = (i) => (i < m ? (Number(correct[i]) === 1 ? "occ-gt-ok" : "occ-gt-bad") : "");
+  let out = "";
+  let start = 0;
+  let cur = cls(0);
+  for (let i = 1; i <= m; i += 1) {
+    const c = cls(i);
+    if (c !== cur) {
+      if (cur) {
+        const x0 = Math.max(0, (start - 0.5) * dx);
+        const x1 = Math.min(w, (i - 0.5) * dx);
+        out += `<rect class="${cur}" x="${x0.toFixed(2)}" y="0" width="${Math.max(0, x1 - x0).toFixed(2)}" height="${h}" />`;
+      }
+      start = i;
+      cur = c;
+    }
+  }
+  return out;
+}
+
+function occGtSpansSvg(yState, m, w = 100, h = 30) {
+  if (!m) return "";
+  const dx = m > 1 ? w / (m - 1) : w;
+  let out = "";
+  let start = -1;
+  for (let i = 0; i <= m; i += 1) {
+    const occ = i < m && Number(yState[i]) === 1;
+    if (occ && start < 0) start = i;
+    else if (!occ && start >= 0) {
+      const x0 = Math.max(0, (start - 0.5) * dx);
+      const x1 = Math.min(w, (i - 1 + 0.5) * dx);
+      out += `<rect x="${x0.toFixed(2)}" y="0" width="${Math.max(0, x1 - x0).toFixed(2)}" height="${h}" />`;
+      start = -1;
+    }
+  }
+  return out;
+}
+
+function updateFollowCardFrame(index) {
+  const card = $("occupancy-follow-card");
+  if (!card || card.hidden) return;
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  if (!occ || !occ.steps_columns) return;
+  const sc = occ.steps_columns;
+  const pb = occupancyPlaybackState();
+  const n = (sc.p_occupy || []).length;
+  if (!n) return;
+  const idx = Math.max(0, Math.min(index, n - 1));
+  const win = Math.max(2, pb.windowSteps || 288);
+  const lo = Math.max(0, idx - win + 1);
+  const m = idx - lo + 1;
+  const slice = (arr) => (arr || []).slice(lo, idx + 1);
+  const setPath = (id, path) => { const el = $(id); if (el) el.setAttribute("d", path); };
+  const probLine = occSparkPath(slice(sc.p_occupy), 0, 1);
+  setPath("occ-follow-prob-path", probLine ? `${probLine} L100 30 L0 30 Z` : "");
+  setPath("occ-follow-enter-path", occSparkPath(slice(sc.p_enter), 0, 1));
+  setPath("occ-follow-leave-path", occSparkPath(slice(sc.p_leave), 0, 1));
+  const gtRects = pb.followGt !== false ? occCorrectSvg(slice(sc.correct_occupancy), m) : "";
+  const gP = $("occ-follow-prob-gt"); if (gP) gP.innerHTML = gtRects;
+  const gE = $("occ-follow-event-gt"); if (gE) gE.innerHTML = gtRects;
+  const probVal = $("occ-follow-prob-val");
+  if (probVal) {
+    const p = (sc.p_occupy || [])[idx];
+    probVal.textContent = Number.isFinite(p) ? `${Math.round(p * 100)}%` : "--";
+    probVal.classList.toggle("is-occupied", Number.isFinite(p) && p >= 0.5);
+  }
+  (pb.followSensorRows || []).forEach((r) => {
+    const col = r.col;
+    if (!col || !col.length) { r.path.setAttribute("d", ""); if (r.fill) r.fill.setAttribute("d", ""); return; }
+    const map = (i) => Math.max(0, Math.min(col.length - 1, Math.round(i / (n - 1 || 1) * (col.length - 1))));
+    const s = col.slice(map(lo), map(idx) + 1).map(Number);
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const v of s) { if (Number.isFinite(v)) { if (v < mn) mn = v; if (v > mx) mx = v; } }
+    if (!Number.isFinite(mn)) { mn = 0; mx = 1; }
+    const ld = occSparkPath(s, mn, mx === mn ? mn + 1 : mx, 100, 16);
+    r.path.setAttribute("d", ld);
+    if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L100 16 L0 16 Z` : "");
+  });
+}
+
 function applyOccupancyFrame() {
   const PB = window.TSFMOccupancyPlayback;
   const pb = occupancyPlaybackState();
   if (!PB || !pb.timeline || !pb.cursors || !pb.cursors.length) return;
   const fr = PB.frameAt(pb.timeline, pb.frac);
+  updateFollowPill();                                  // M4: keep the GPU-live/follow pill in sync
+  if (fr.index !== pb.lastFollowIdx) {                 // per-step (not per-rAF) follow-card update
+    pb.lastFollowIdx = fr.index;
+    updateFollowCardFrame(fr.index);
+  }
   const now = window.performance ? performance.now() : 0;
   // door/contact pulse: flash on the integer-step crossing while playing, then fade ~400ms
   if (pb.playing && pb.lastRevealIdx >= 0 && fr.index !== pb.lastRevealIdx && PB.doorCrossing) {
@@ -4346,10 +4616,6 @@ function buildOccupancyStatusCard() {
       + '</div>'
       + '<div class="occ-status__meta"><span class="occ-status__tod">--</span>'
       + '<span class="occ-status__summary">--</span></div>'
-      + '<svg class="occ-status__spark" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">'
-      + '<line class="occ-status__spark-mid" x1="0" y1="14" x2="120" y2="14"></line>'
-      + '<polyline class="occ-status__spark-line" points=""></polyline>'
-      + '<circle class="occ-status__spark-dot" r="2.2"></circle></svg>'
       + '<div class="occ-status__event" aria-live="polite">--</div>'
       + '<div class="occ-status__chips"></div>'
       + '<div class="occ-status__strip"></div>'
@@ -4464,17 +4730,6 @@ function updateOccupancyStatusCard(idx) {
     const win = Math.max(1, Math.round((OCC_SUMMARY_HOURS * 60) / stepMin));
     sumEl.textContent = U.summaryTextKo(U.recentSummary(sc, idx, win), OCC_SUMMARY_HOURS);
   }
-  const spark = card.querySelector(".occ-status__spark-line");
-  const sparkDot = card.querySelector(".occ-status__spark-dot");
-  if (spark) {
-    const pts = U.sparklinePoints(sc.p_occupy || [], idx, OCC_SPARK_WINDOW, { w: 120, h: 28 });
-    spark.setAttribute("points", pts.join(" "));
-    if (sparkDot && pts.length) {
-      const last = pts[pts.length - 1].split(",");
-      sparkDot.setAttribute("cx", last[0]);
-      sparkDot.setAttribute("cy", last[1]);
-    }
-  }
   const chipsEl = card.querySelector(".occ-status__chips");
   if (chipsEl) {
     const cache = occupancyState().sensorCache;
@@ -4540,6 +4795,16 @@ function rerenderUnifiedOccupancy() {  // re-react the SAME #occupancy-chart wit
 
 // ONE figure now (occupancy + event + device rows). A toggle can change page height -> a scrollbar; resize
 // the single figure after the layout settles (rAF) then re-pin the cursor/range so the axis never drifts.
+function syncTimelineToggle() {
+  const btn = $("occupancy-timeline-toggle");
+  if (!btn) return;
+  const open = !!occupancyState().timelineOpen;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  btn.classList.toggle("is-open", open);
+  const lbl = btn.querySelector("span:last-child");
+  if (lbl) lbl.textContent = open ? "타임라인 접기" : "전체 타임라인 보기";
+}
+
 function resizeOccupancyCharts() {
   if (typeof requestAnimationFrame !== "function") return;
   requestAnimationFrame(() => {
@@ -5310,9 +5575,21 @@ function renderUsecaseResult() {
   // so the growing chart would not paint until the final `done`.
   const isOccupancy =
     (!!response && response.usecase_id === "occupancy_classification") || !!state.occStream;
-  if (occRegion) occRegion.hidden = !isOccupancy;
+  // M2: surface the region (in a READY state) for occupancy even BEFORE the first run, so the timeline is
+  // the primary surface from the start. Strictly id-guarded — power/temperature keep a hidden region +
+  // their "No usecase run yet." copy. `isOccupancy` (response/stream) still drives the response arm below.
+  const occupancyActive = isOccupancy
+    || (!response && usecase?.id === "occupancy_classification");
+  if (occRegion) occRegion.hidden = !occupancyActive;
   if (!response) {
     metrics.hidden = true;
+    if (usecase?.id === "occupancy_classification" && !state.occStream) {
+      // occupancy idle: a calm ready preview in the region; the shared chrome is hidden by CSS
+      // (.occupancy-usecase-output), so skip the shared idle copy + "No events" entirely.
+      if (description) description.hidden = true;   // shared top description is region-local (INV-4)
+      renderOccupancyReadyState();
+      return;
+    }
     kind.textContent = usecase ? usecase.kind : "idle";
     kind.className = "usecase-kind";
     description.className = "usecase-description";
@@ -5406,6 +5683,7 @@ function renderUsecaseResult() {
     renderOccupancyControls(response);
     renderOccupancyChart(response);
     renderOccupancySensors();
+    renderFollowCard(response);
   }
   if (!powerMonthlyPanel && !isOccupancy && response.events.length) {
     if (response.usecase_id === "temperature_anomaly") {
@@ -5598,110 +5876,7 @@ function gtMetaSuffix(response) {
   return count > 0 ? ` · GT ${count} point(s)` : "";
 }
 
-// === Input-Series panel (P7-M4): default REPLAY (pre-filled) <-> UPLOAD (attach -> parse -> infer) ===
-function updateOccupancyInputPanel() {
-  const panel = $("occupancy-input");
-  if (!panel) return;
-  panel.hidden = !occupancyActive();
-  if (panel.hidden) return;
-  const occState = occupancyState();
-  const isUpload = occState.source === "upload" && occState.uploadResponse;
-  const rReplay = $("occupancy-source-replay");
-  const rUpload = $("occupancy-source-upload");
-  if (rReplay) rReplay.checked = !isUpload;
-  if (rUpload) rUpload.checked = !!isUpload;
-  const resetBtn = $("occupancy-reset-input-btn");
-  if (resetBtn) resetBtn.hidden = !isUpload;
-  const count = $("occupancy-input-count");
-  const note = $("occupancy-input-note");
-  const chip = $("occupancy-input-preview-chip");
-  if (isUpload) {
-    if (count) count.textContent = `${occState.uploadName} · ${occState.uploadedSeries.length} series`;
-    if (chip) chip.textContent = occState.uploadName || "uploaded";
-    if (note) {
-      note.textContent = occState.uploadResponse.has_predictions
-        ? "Running the live occupancy model on your uploaded sensors."
-        : "Uploaded sensors parsed + visualized. The neural prediction needs the live model "
-          + "(config-gated); the timeline shows a flat baseline until then.";
-    }
-  } else {
-    if (count) count.textContent = "replay · house_0000";
-    if (chip) chip.textContent = "example sensors";
-    if (note) {
-      note.textContent = "Pre-filled with the committed example sensors. Attach an anonymized merged "
-        + "sensor file (long time,device,capability,value or wide timestamp_unix,<cap>_<n>) to run on "
-        + "your own data.";
-    }
-  }
-  renderOccupancyInputList();
-  ensureOccupancyInputPreview();
-}
-
-// One .series-item per sensor device (swatch + name + "<cap> N pts" meta), reusing the shared .series-list
-// classes so the occupancy input list reads like power/temperature. Read-only (model inputs, not editable).
-function renderOccupancyInputList() {
-  const root = $("occupancy-input-list");
-  const hint = $("occupancy-input-hint");
-  if (!root) return;
-  root.innerHTML = "";
-  const cache = occupancyState().sensorCache;
-  const devices = cache ? (cache.devices || cache.capabilities || []) : [];
-  if (hint) hint.textContent = devices.length ? `${devices.length} sensors` : (cache ? "none" : "loading…");
-  if (!devices.length) {
-    const empty = document.createElement("div");
-    empty.className = cache ? "empty-series" : "empty-series is-loading";
-    empty.textContent = cache ? "No sensors" : "Loading sensors…";
-    root.appendChild(empty);
-    return;
-  }
-  const cols = (cache && cache.columns) || {};
-  devices.forEach((dev, index) => {
-    const item = document.createElement("div");
-    item.className = "series-item";
-    const swatch = document.createElement("span");
-    swatch.className = "series-swatch";
-    swatch.style.background = seriesColor(index);
-    const label = document.createElement("div");
-    label.className = "series-label";
-    const title = document.createElement("div");
-    title.className = "series-title";
-    title.textContent = dev;
-    const meta = document.createElement("div");
-    meta.className = "series-meta";
-    const col = cols[dev];
-    const n = Array.isArray(col) ? col.length : 0;
-    meta.textContent = `${String(dev).replace(/_\d+$/, "")} · ${n} pts`;
-    label.append(title, meta);
-    item.append(swatch, label);   // read-only 2-col row (occupancy CSS overrides the shared 4-col grid)
-    root.appendChild(item);
-  });
-}
-
-// A compact STATIC Plotly preview of the sensors feeding the model (mirrors #input-chart). Reuses the same
-// standalone builders as the unified figure's rows; NO playback registration -- the live cursor stays below.
-function ensureOccupancyInputPreview() {
-  const cache = occupancyState().sensorCache;
-  if (cache) { plotOccupancyInputPreview(cache); return; }
-  if (occupancyState().sensorFetchFailed) return;   // already failed -> don't re-trigger (infinite-loop guard)
-  ensureOccupancySensorCache();   // lazily fetch /sensors (guarded); it re-runs this panel when it lands
-}
-
-function plotOccupancyInputPreview(data) {
-  if (!window.TSFMOccupancyUtils || !data || !$("occupancy-input-chart")) return;
-  const rows = data.devices && data.devices.length ? data.devices : data.capabilities || [];
-  if (!rows.length) return;
-  const devCap = data.device_capability || {};
-  const cursor = getCssVar("--accent", "#2866cc");
-  plot(
-    "occupancy-input-chart",
-    window.TSFMOccupancyUtils.buildSensorTraces(data.columns, rows, devCap),
-    "",
-    window.TSFMOccupancyUtils.buildSensorLayout(data.columns, rows, cursor, devCap),
-  );
-}
-
-// Fetch the committed /sensors payload ONCE (guarded), then refresh BOTH the unified chart (if 입력 센서 is on)
-// and the Input-Series panel. Shared by renderOccupancySensors + ensureOccupancyInputPreview (no duplicate GET).
+// Fetch the committed /sensors payload ONCE (guarded), then refresh the unified chart (if 입력 센서 is on).
 function ensureOccupancySensorCache() {
   const occState = occupancyState();
   if (occState.sensorCache || occState.sensorFetching || occState.sensorFetchFailed) return;
@@ -5712,7 +5887,12 @@ function ensureOccupancySensorCache() {
       occupancyState().sensorCache = data;
       if (!occupancyActive()) return;
       if (occupancyState().showSensors) rerenderUnifiedOccupancy();
-      updateOccupancyInputPanel();
+      const fc = $("occupancy-follow-card");
+      if (fc && !fc.hidden) {
+        buildFollowSensorRows();
+        const pbn = occupancyPlaybackState();
+        updateFollowCardFrame(pbn.lastFollowIdx >= 0 ? pbn.lastFollowIdx : 0);
+      }
     })
     .catch(() => {
       occupancyState().sensorFetching = false;
@@ -5722,80 +5902,8 @@ function ensureOccupancySensorCache() {
       if (occupancyActive()) {
         if (state.lastUsecaseResponse) renderOccupancyControls(state.lastUsecaseResponse);  // un-check 입력 센서
         rerenderUnifiedOccupancy();
-        renderOccupancyInputList();
       }
-      // NB: do NOT call updateOccupancyInputPanel here -> it would re-enter ensureOccupancyInputPreview -> refetch
     });
-}
-
-// Wrap the typed OccupancyInferenceResponse from /infer-with-upload into a UsecaseResponse-shaped object so
-// the SAME occupancy renderers (controls + unified chart + sensor rows) light up, and feed the uploaded
-// sensors into occState.sensorCache so the device rows come from the attachment (not the committed replay).
-function renderUploadedOccupancy(occ) {
-  const wrapped = {
-    usecase_id: "occupancy_classification", kind: "classification", status: "ok",
-    label: occ.label, confidence: occ.confidence, metrics: [], events: [],
-    raw: { occupancy: occ },
-  };
-  state.lastUsecaseResponse = wrapped;
-  const devices = (occ.sensors || []).flatMap((s) => s.devices || []);
-  occupancyState().sensorCache = {
-    house_id: occ.house_id, devices, capabilities: devices,
-    device_capability: occ.device_capability || {}, columns: occ.sensor_columns || {},
-  };
-  occupancyState().showSensors = true;   // show the uploaded device rows in the unified figure
-  renderOccupancyControls(wrapped);
-  renderOccupancyChart(wrapped);
-  renderOccupancySensors();
-  updateOccupancyInputPanel();
-}
-
-async function uploadOccupancyFile(file) {
-  const occState = occupancyState();
-  state.isUploading = true;
-  disableBusyControls(true);
-  setStatus("parsing occupancy file...");
-  try {
-    const form = new FormData();
-    form.append("file", file);
-    form.append("decode_mode", occState.decodeMode || "door_reset");
-    const resp = await fetch("/api/usecases/occupancy_classification/infer-with-upload", {
-      method: "POST", body: form,
-    });
-    if (!resp.ok) {
-      const detail = (await resp.json().catch(() => ({}))).detail || resp.statusText;
-      throw new Error(detail);
-    }
-    const occ = await resp.json();
-    occState.source = "upload";
-    occState.uploadName = file.name;
-    occState.uploadResponse = occ;
-    occState.uploadedSeries = (occ.sensors || []).flatMap(
-      (s) => (s.devices || []).map((d) => ({ name: d, capability: s.capability }))
-    );
-    const tail = occ.has_predictions ? "live inference" : "parsed (prediction needs the live model)";
-    setStatus(`${file.name}: ${occState.uploadedSeries.length} series — ${tail}`, "ok");
-    renderUploadedOccupancy(occ);
-  } catch (err) {
-    // keep the prior source/cache unchanged -> the panel reflects the real current state (no stale mismatch)
-    setStatus(`upload failed: ${err.message}`, "err");
-    updateOccupancyInputPanel();
-  } finally {
-    state.isUploading = false;
-    disableBusyControls(false);
-  }
-}
-
-function resetOccupancyToReplay() {
-  const occState = occupancyState();
-  occState.source = "replay";
-  occState.uploadResponse = null;
-  occState.uploadName = null;
-  occState.uploadedSeries = [];
-  occState.sensorCache = null;
-  occState.sensorFetchFailed = false;   // drop the uploaded sensors; replay refetches the committed ones on toggle
-  updateOccupancyInputPanel();
-  runSelectedUsecase();          // back to the committed model-free replay
 }
 
 function occupancyActive() {
@@ -5824,7 +5932,6 @@ function render() {
   updateContextControls();
   updateTemperatureEventControls();
   updateOccupancyUiScope();
-  updateOccupancyInputPanel();
   updateSeriesFormControls();
   updateEditorModeControls();
   updateForecastButton();
@@ -6696,8 +6803,8 @@ function occupancyState() {
   if (!state.occupancy) {
     state.occupancy = {
       decodeMode: "door_reset", sensorTypeIds: null, showSensors: true, sensorCache: null,
+      sensorPanelOpen: false, timelineOpen: false,
       showGroundTruth: true,
-      source: "replay", uploadedSeries: [], uploadName: null, uploadResponse: null,
     };
   }
   return state.occupancy;
@@ -6720,15 +6827,6 @@ async function runSelectedUsecase() {
   if (!usecase) {
     setStatus("No usecase selected.", "err");
     return;
-  }
-  // Upload mode is a one-shot attachment (the stub timeline is combo-invariant); a device/decode change just
-  // re-renders the cached upload response -- NEVER silently re-fetch the committed replay over uploaded data.
-  if (usecase.id === "occupancy_classification") {
-    const occState = occupancyState();
-    if (occState.source === "upload" && occState.uploadResponse) {
-      renderUploadedOccupancy(occState.uploadResponse);
-      return;
-    }
   }
   // P15-M3: a new run (incl. a decode-mode / sensor-combo switch, which re-enters here) must ABORT
   // any stream still in flight -> the server sees the disconnect and stops the previous LIVE decode.
@@ -7321,30 +7419,29 @@ function wireControls() {
     await uploadFiles(files);
     $("file-input").value = "";
   });
-  if ($("occupancy-upload-btn")) {
-    $("occupancy-upload-btn").addEventListener("click", () => $("occupancy-file-input").click());
-  }
-  if ($("occupancy-file-input")) {
-    $("occupancy-file-input").addEventListener("change", async () => {
-      const files = Array.from($("occupancy-file-input").files || []);
-      $("occupancy-file-input").value = "";
-      if (files.length) await uploadOccupancyFile(files[0]);
+  $("forecast-btn").addEventListener("click", runPrimaryAction);
+  if ($("occupancy-follow-toggle")) {
+    $("occupancy-follow-toggle").addEventListener("click", () => {
+      const pb = occupancyPlaybackState();
+      pb.follow = !pb.follow;
+      const btn = $("occupancy-follow-toggle");
+      btn.setAttribute("aria-pressed", pb.follow ? "true" : "false");
+      btn.classList.toggle("is-on", pb.follow);
+      const lbl = btn.querySelector(".occ-ftoggle-label");
+      if (lbl) lbl.textContent = pb.follow ? "따라가기" : "전체 보기";
+      applyOccupancyFrame();
     });
   }
-  if ($("occupancy-reset-input-btn")) {
-    $("occupancy-reset-input-btn").addEventListener("click", resetOccupancyToReplay);
+  if ($("occupancy-timeline-toggle")) {
+    $("occupancy-timeline-toggle").addEventListener("click", () => {
+      const open = !occupancyState().timelineOpen;
+      occupancyState().timelineOpen = open;
+      const chartEl = $("occupancy-chart");
+      if (chartEl) chartEl.hidden = !open;
+      syncTimelineToggle();
+      if (open) resizeOccupancyCharts();   // size + re-pin the chart now that it is visible
+    });
   }
-  document.querySelectorAll(".occupancy-source-input").forEach((inp) =>
-    inp.addEventListener("change", () => {
-      if (!inp.checked) return;
-      if (inp.value === "upload") {
-        if (occupancyState().uploadResponse) renderUploadedOccupancy(occupancyState().uploadResponse);
-        else $("occupancy-file-input").click();
-      } else {
-        resetOccupancyToReplay();
-      }
-    }));
-  $("forecast-btn").addEventListener("click", runPrimaryAction);
   $("copy-json-btn").addEventListener("click", async () => {
     const payload = currentJsonPayload();
     if (!payload) return;

@@ -46,9 +46,9 @@ from .ts_parsing import FileParseError, parse_occupancy_upload, parse_upload
 from .usecases import (
     forecast_request_for_usecase,
     list_usecases,
-    temperature_anomaly_forecast_comparison,
     run_temperature_anomaly_usecase,
     run_usecase,
+    temperature_anomaly_forecast_comparison,
     temperature_anomaly_forecast_request,
     usecase_exists,
     usecase_requires_forecast,

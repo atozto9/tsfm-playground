@@ -16,14 +16,14 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260609-power-balanced-layout" />
+  <link rel="stylesheet" href="app.css?v=20260610-occupancy-hero" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260609-power-balanced-layout" defer></script>
-  <script src="occupancy_utils.js?v=20260609-power-balanced-layout" defer></script>
-  <script src="occupancy_playback_utils.js?v=20260609-power-balanced-layout" defer></script>
-  <script src="app.js?v=20260609-power-balanced-layout" defer></script>
+  <script src="forecast_utils.js?v=20260610-occupancy-hero" defer></script>
+  <script src="occupancy_utils.js?v=20260610-occupancy-hero" defer></script>
+  <script src="occupancy_playback_utils.js?v=20260610-occupancy-hero" defer></script>
+  <script src="app.js?v=20260610-occupancy-hero" defer></script>
 </head>
 <body>
   <header class="header">
@@ -99,50 +99,64 @@
         </div>
         <div class="occupancy-topgrid">
           <div id="occupancy-status-card" class="occupancy-status-card" hidden></div>
-          <section id="occupancy-input" class="occupancy-input" hidden>
-          <div class="section-head input-head">
-            <div class="title-stack">
-              <h2>Input Series</h2>
-              <span id="occupancy-input-count" class="hint">replay · house_0000</span>
-            </div>
-            <div class="input-toolbar">
-              <div class="occupancy-source-segmented editor-mode-segmented" role="radiogroup" aria-label="Occupancy data source">
-                <input class="editor-mode-input occupancy-source-input" id="occupancy-source-replay" type="radio"
-                       name="occupancy-source" value="replay" checked />
-                <label class="editor-mode-chip" for="occupancy-source-replay">Replay</label>
-                <input class="editor-mode-input occupancy-source-input" id="occupancy-source-upload" type="radio"
-                       name="occupancy-source" value="upload" />
-                <label class="editor-mode-chip" for="occupancy-source-upload">Upload</label>
+          <section id="occupancy-follow-card" class="occupancy-follow-card" hidden
+                   aria-label="TSFM 기반 재실 예측">
+            <div class="occupancy-follow-head">
+              <div class="occupancy-follow-titles">
+                <h3 class="occupancy-follow-title">TSFM 기반 재실 예측</h3>
+                <span class="occupancy-follow-sub">실시간 재실/비재실 모델 예측</span>
               </div>
-              <button type="button" id="occupancy-upload-btn">Attach file</button>
-              <button type="button" id="occupancy-reset-input-btn" hidden>Reset to replay</button>
-              <input id="occupancy-file-input" type="file" hidden accept=".csv,.tsv" />
+              <span id="occupancy-follow-pill" class="occupancy-follow-pill is-idle">◌ 대기</span>
             </div>
-          </div>
-          <p id="occupancy-input-note" class="occupancy-input-note">
-            Pre-filled with the committed example sensors. Attach an anonymized merged sensor file
-            (long <code>time,device,capability,value</code> or wide <code>timestamp_unix,&lt;cap&gt;_&lt;n&gt;</code>)
-            to run on your own data.
-          </p>
-          <div class="input-section series-manager">
-            <div class="subsection-head">
-              <h3>Sensors</h3>
-              <span id="occupancy-input-hint" class="hint">none</span>
+            <div class="occupancy-follow-toolbar">
+              <button type="button" id="occupancy-follow-toggle" class="occupancy-follow-toggle"
+                      aria-pressed="false" title="재생 커서 주변만 따라가며 보기 ⟷ 전체 구간 보기">
+                <span class="occ-ftoggle-dot"></span><span class="occ-ftoggle-label">전체 보기</span>
+              </button>
+              <label class="occupancy-follow-gt" title="초록 음영 = 예측이 정답과 일치, 빨강 음영 = 오답">
+                <input type="checkbox" id="occupancy-follow-gt" checked /><span>정답 표시</span>
+              </label>
             </div>
-            <div id="occupancy-input-list" class="series-list occupancy-input-list"></div>
-          </div>
-          <div class="input-section preview-panel">
-            <div class="subsection-head preview-head">
-              <h3>Preview</h3>
-              <span id="occupancy-input-preview-chip" class="context-summary">sensors</span>
+            <div class="occupancy-follow-windows">
+              <div class="occupancy-follow-win">
+                <div class="occupancy-follow-win-head">
+                  <span>재실 확률</span>
+                  <span id="occ-follow-prob-val" class="occupancy-follow-val">--</span>
+                </div>
+                <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
+                  <g id="occ-follow-prob-gt" class="occ-spark-gt"></g>
+                  <line class="occ-spark-guide" x1="0" y1="15" x2="100" y2="15" />
+                  <path id="occ-follow-prob-path" class="occ-spark-path occ-spark-prob" />
+                </svg>
+              </div>
+              <div class="occupancy-follow-win">
+                <div class="occupancy-follow-win-head">
+                  <span>이벤트 확률</span>
+                  <span class="occupancy-follow-legend"><i class="occ-lg-enter"></i>입실<i class="occ-lg-leave"></i>퇴실</span>
+                </div>
+                <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
+                  <g id="occ-follow-event-gt" class="occ-spark-gt"></g>
+                  <path id="occ-follow-enter-path" class="occ-spark-path occ-spark-enter" />
+                  <path id="occ-follow-leave-path" class="occ-spark-path occ-spark-leave" />
+                </svg>
+              </div>
+              <div class="occupancy-follow-win occupancy-follow-sensorwin">
+                <div class="occupancy-follow-win-head">
+                  <span>입력 센서 값</span>
+                  <span id="occ-follow-sensor-count" class="occupancy-follow-legend">--</span>
+                </div>
+                <div id="occ-follow-sensor-rows" class="occupancy-follow-sensor-rows"></div>
+              </div>
             </div>
-            <div id="occupancy-input-chart" class="chart chart-small occupancy-input-chart"></div>
-          </div>
-        </section>
+          </section>
         </div>
         <div id="occupancy-description" class="usecase-description occupancy-description" hidden></div>
         <div id="occupancy-controls-host" class="occupancy-controls-host"></div>
-        <div id="occupancy-chart" class="occupancy-chart chart"></div>
+        <button type="button" id="occupancy-timeline-toggle" class="occupancy-timeline-toggle"
+                aria-expanded="false" aria-controls="occupancy-chart">
+          <span class="occ-tl-caret" aria-hidden="true">▸</span><span>전체 타임라인 보기</span>
+        </button>
+        <div id="occupancy-chart" class="occupancy-chart chart" hidden></div>
         <div id="occupancy-inspect" class="occupancy-inspect" hidden></div>
       </div>
     </section>

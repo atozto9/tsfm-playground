@@ -66,15 +66,26 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260609-power-balanced-layout" in resp.text
-    assert "forecast_utils.js?v=20260609-power-balanced-layout" in resp.text
-    assert "app.js?v=20260609-power-balanced-layout" in resp.text
+    assert "app.css?v=20260610-occupancy-hero" in resp.text
+    assert "forecast_utils.js?v=20260610-occupancy-hero" in resp.text
+    assert "app.js?v=20260610-occupancy-hero" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260609-power-balanced-layout" in resp.text
+    assert "occupancy_utils.js?v=20260610-occupancy-hero" in resp.text
+    assert 'id="occupancy-region"' in resp.text
+    assert 'id="occupancy-status-card"' in resp.text
+    assert 'id="occupancy-follow-card"' in resp.text
+    assert 'id="occupancy-follow-toggle"' in resp.text
+    assert 'id="occupancy-follow-gt"' in resp.text
+    assert 'id="occ-follow-prob-path"' in resp.text
+    assert 'id="occ-follow-sensor-rows"' in resp.text
+    assert 'id="occupancy-timeline-toggle"' in resp.text
+    assert 'id="occupancy-chart"' in resp.text
+    assert 'id="occupancy-upload"' not in resp.text
+    assert 'id="occupancy-sensor-panel"' not in resp.text
 
 
 def test_favicon_is_served(client):
@@ -167,6 +178,13 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "state.lastResponse.backend" not in resp.text
     assert "state.lastResponse.model_id" not in resp.text
     assert "state.lastResponse.forecasts || []" not in resp.text
+
+
+def test_app_js_unhides_occupancy_ready_preview(client):
+    resp = client.get("/app.js")
+    assert resp.status_code == 200
+    assert "function renderOccupancyReadyState()" in resp.text
+    assert "gd.hidden = false;" in resp.text
 
 
 def test_power_usecase_summary_kpi_layout_css(client):
