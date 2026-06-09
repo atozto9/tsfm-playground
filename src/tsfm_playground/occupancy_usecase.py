@@ -23,8 +23,8 @@ from .schemas import (
 )
 
 USECASE_ID = "occupancy_classification"
-OCCUPANCY_USECASE_TITLE = "재실/비재실 분류"
-OCCUPANCY_USECASE_SUMMARY = "다중 센서 임베딩을 기반으로 재실/비재실과 귀가/외출 여부를 추정합니다."
+OCCUPANCY_USECASE_TITLE = "재실/부재 분류"
+OCCUPANCY_USECASE_SUMMARY = "다중 센서 임베딩을 기반으로 재실/부재과 귀가/외출 여부를 추정합니다."
 _EVENT_DISPLAY = {"enter": "귀가", "leave": "외출"}
 
 
@@ -79,7 +79,7 @@ def _build_usecase_response(result: Any) -> UsecaseResponse:
     regardless of which path produced ``result``."""
     occupied = result.label == "occupied"
     status = "ok" if occupied else "warning"
-    status_label = "재실" if occupied else "비재실"
+    status_label = "재실" if occupied else "부재"
     metrics_raw = result.metrics
     auroc = metrics_raw.get("auroc")
     auroc_text = "없음" if auroc is None else f"{auroc:.3f}"

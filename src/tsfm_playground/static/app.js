@@ -4042,7 +4042,7 @@ function renderOccupancyReadyState() {
     xaxis: { visible: false, fixedrange: true },
     yaxis: { visible: false, fixedrange: true },
     annotations: [{
-      text: "Run Usecase 를 누르면 재실/비재실 타임라인이 재생됩니다",
+      text: "Run Usecase 를 누르면 재실/부재 타임라인이 재생됩니다",
       showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5,
       font: { color: muted, size: 13 },
     }],
@@ -4539,7 +4539,7 @@ function updateOccupancyReadout(index) {
   const n = (sc.p_occupy || []).length;
   const ts = sc.timestamp && sc.timestamp[index] != null ? sc.timestamp[index] : `step ${index}`;
   const p = sc.p_occupy && sc.p_occupy[index] != null ? sc.p_occupy[index] : null;
-  const label = p != null && p >= 0.5 ? "재실" : "비재실";
+  const label = p != null && p >= 0.5 ? "재실" : "부재";
   const pText = p == null ? "--" : p.toFixed(2);
   readout.textContent = `${ts} · ${index + 1}/${n} · ${label} (p=${pText})`;
 }
@@ -5491,7 +5491,7 @@ function displayUsecaseLabel(response) {
     return segmentCount > 0 ? `${segmentCount}개 이상온도 구간` : "정상 온도";
   }
   if (response.usecase_id === "occupancy_classification") {
-    return response.label === "occupied" ? "재실" : "비재실";
+    return response.label === "occupied" ? "재실" : "부재";
   }
   return response.label;
 }
