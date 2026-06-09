@@ -64,6 +64,55 @@ class LlmSettings:
 
 
 @dataclass
+class OccupancySettings:
+    # Replay (default) needs only artifacts_dir (None -> packaged example artifacts).
+    # The live (torch) path is config-gated: set ckpt_path + a LOCAL Chronos-2 snapshot.
+    artifacts_dir: str | None = None
+    default_house_id: str = "house_0000"
+    ckpt_path: str | None = None
+    chronos_model_path: str | None = None
+    device: str | None = None
+    cache_dir: str | None = None
+    # Live-only: a config-NAMED module ("pkg.mod" or "pkg.mod:factory") implementing the
+    # OccupancyLiveAdapter contract (predict()/sensors()). Imported lazily by LiveBackend. The repo
+    # now SHIPS a committed, anonymized, config-driven adapter (occupancy_live_adapter); point this
+    # at it and supply live_binding to run live. Default None keeps the replay path the committed
+    # default. (occupancy_adapter_example stays as the documented NotImplementedError contract.)
+    adapter_module: str | None = None
+    # Live-only: the opaque BINDING the committed occupancy_live_adapter reads to discover every
+    # model/data symbol (model module+class, config dataclasses, infer/builder fns, sys.path root,
+    # the config YAML, data files, the test split window). Values live ONLY in a gitignored
+    # *.local.yaml -- NOTHING here is parsed by the committed code; LiveBackend threads the dict
+    # verbatim to the adapter under data_paths["binding"]. Default empty keeps replay the default.
+    live_binding: dict[str, Any] = field(default_factory=dict)
+    # Live data inputs (the per-house merged/occupancy/door CSVs + the split file). Opaque strings
+    # handed to the adapter; never parsed by the committed code.
+    data_dir: str | None = None
+    split_result_path: str | None = None
+    house_id: str | None = None
+    # Run the adapter in an ISOLATED subprocess (OCCUPANCY_ADAPTER_PYTHON) instead of importing it
+    # in-process -- the live analog of backend `chronos2-isolated`. Default False = direct import
+    # (recommended: keeps the GPU model warm across requests). live_timeout_s bounds a worker call.
+    adapter_isolated: bool = False
+    live_timeout_s: float = 600.0
+
+    def __post_init__(self) -> None:
+        # Env overrides win over YAML/defaults so a checkpoint or dataset swaps without editing any
+        # file: TSFM_OCC_<FIELD> (e.g. TSFM_OCC_CKPT_PATH, TSFM_OCC_DATA_DIR, TSFM_OCC_DEVICE).
+        # This fires last on the final OccupancySettings(**merged) instance, so env beats YAML.
+        import os
+
+        for field_name in (
+            "artifacts_dir", "adapter_module", "ckpt_path", "chronos_model_path",
+            "device", "cache_dir", "data_dir", "split_result_path", "house_id",
+            "default_house_id",
+        ):
+            val = os.environ.get("TSFM_OCC_" + field_name.upper())
+            if val:
+                setattr(self, field_name, val)
+
+
+@dataclass
 class UiSettings:
     initial_demo: str = "power_real"
 
@@ -103,6 +152,7 @@ class Settings:
     serving: ServingSettings = field(default_factory=ServingSettings)
     llm: LlmSettings = field(default_factory=LlmSettings)
     ui: UiSettings = field(default_factory=UiSettings)
+    occupancy: OccupancySettings = field(default_factory=OccupancySettings)
     models: list[ModelEntry] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -206,6 +256,16 @@ def _coerce_ui(raw: Any) -> UiSettings:
     if not isinstance(raw, dict):
         raise ValueError("ui config must be a mapping.")
     return UiSettings(**_merge_section(asdict(UiSettings()), dict(raw)))
+
+
+def _coerce_occupancy(raw: Any) -> OccupancySettings:
+    if raw is None:
+        return OccupancySettings()
+    if isinstance(raw, OccupancySettings):
+        return raw
+    if not isinstance(raw, dict):
+        raise ValueError("occupancy config must be a mapping.")
+    return OccupancySettings(**_merge_section(asdict(OccupancySettings()), dict(raw)))
 
 
 def _coerce_model_entry(raw: Any) -> ModelEntry:
@@ -326,6 +386,7 @@ def settings_from_args(argv: list[str] | None = None) -> Settings:
     serving = _coerce_serving(raw.get("serving"))
     llm = _coerce_llm(raw.get("llm"))
     ui = _coerce_ui(raw.get("ui"))
+    occupancy = _coerce_occupancy(raw.get("occupancy"))
     models = _coerce_models(raw.get("models"))
 
     server = ServerSettings(
@@ -359,5 +420,6 @@ def settings_from_args(argv: list[str] | None = None) -> Settings:
         serving=serving,
         llm=llm,
         ui=ui,
+        occupancy=occupancy,
         models=models,
     )

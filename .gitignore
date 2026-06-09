@@ -9,3 +9,30 @@ __pycache__/
 
 logs/
 tsllm-playground/
+
+# Local harness config (machine-local; not for the external PR)
+.claude/
+
+# Local-only handoff / reference docs — contain internal-only context; NEVER commit.
+docs/reference/tsfm_integration/
+
+# Local-only CLAUDE override (internal working context) — never commit.
+CLAUDE.local.md
+
+# Local scratch (internal-word-bearing) -- never commit.
+question.txt
+
+# Real (anonymized house_0000) source data — LOCAL ONLY, NEVER commit (used to generate example artifacts)
+docs/reference/data/
+
+# Copied SPACE/internal source files used only for local diagnosis (carry internal tokens) — NEVER commit.
+docs/reference/check_files/
+
+# Live occupancy path (internal serving host) — NEVER commit; these carry real paths / internal symbols.
+#   *.local.yaml : the real-paths config (ckpt + data dir + Chronos-2 snapshot), per-host
+#   occupancy_adapter_space.py : the internal OccupancyLiveAdapter impl (names the internal model pkg)
+#   INTERNAL_*.md : internal handoffs
+configs/*.local.yaml
+src/tsfm_playground/occupancy_adapter_space.py
+docs/INTERNAL_*.md
+

@@ -2,21 +2,20 @@ version = 1
 revision = 3
 requires-python = ">=3.10"
 resolution-markers = [
-    "python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm'",
-    "python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11'",
 ]
 conflicts = [[
     { package = "tsfm-playground", extra = "chronos2" },
     { package = "tsfm-playground", extra = "llm" },
+], [
+    { package = "tsfm-playground", extra = "llm" },
+    { package = "tsfm-playground", extra = "occupancy" },
 ]]
 
 [[package]]
@@ -25,8 +24,8 @@ version = "1.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub", version = "0.36.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "packaging" },
     { name = "psutil" },
     { name = "pyyaml" },
@@ -61,9 +60,9 @@ name = "anyio"
 version = "4.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "exceptiongroup", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "exceptiongroup", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "idna" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/19/14/2c5dd9f512b66549ae92767a9c7b330ae88e1932ca57876909410251fe13/anyio-4.13.0.tar.gz", hash = "sha256:334b70e641fd2221c1505b3890c69882fe4a2df910cba14d97019b90b24439dc", size = 231622, upload-time = "2026-03-24T12:59:09.671Z" }
 wheels = [
@@ -191,10 +190,10 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accelerate" },
     { name = "einops" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "scikit-learn", version = "1.8.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "scikit-learn", version = "1.8.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "torch" },
     { name = "transformers", version = "4.57.6", source = { registry = "https://pypi.org/simple" } },
 ]
@@ -208,7 +207,7 @@ name = "click"
 version = "8.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/23/e4/796662cd90cf80e3a363c99db2b88e0e394b988a575f60a17e16440cd011/click-8.4.0.tar.gz", hash = "sha256:638f1338fe1235c8f4e008e4a8a254fb5c5fbdcbb40ece3c9142ebb78e792973", size = 350843, upload-time = "2026-05-17T00:47:58.425Z" }
 wheels = [
@@ -229,7 +228,7 @@ name = "cuda-bindings"
 version = "13.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "cuda-pathfinder", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/fe/7351d7e586a8b4c9f89731bfe4cf0148223e8f9903ff09571f78b3fb0682/cuda_bindings-13.2.0-cp310-cp310-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:08b395f79cb89ce0cd8effff07c4a1e20101b873c256a1aeb286e8fd7bd0f556", size = 5744254, upload-time = "2026-03-11T00:12:29.798Z" },
@@ -270,34 +269,34 @@ wheels = [
 
 [package.optional-dependencies]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cuda-runtime", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cufft", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 cufile = [
     { name = "nvidia-cufile", marker = "sys_platform == 'linux'" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cuda-cupti", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 curand = [
-    { name = "nvidia-curand", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-curand", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 cusolver = [
-    { name = "nvidia-cusolver", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cusolver", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cusparse", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "(python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-nvtx", marker = "(python_full_version < '3.11' and sys_platform == 'win32') or sys_platform == 'linux'" },
 ]
 
 [[package]]
@@ -314,7 +313,7 @@ name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/79/66800aadf48771f6b62f7eb014e352e5d06856655206165d775e675a02c9/exceptiongroup-1.3.1.tar.gz", hash = "sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219", size = 30371, upload-time = "2025-11-21T23:01:54.787Z" }
 wheels = [
@@ -481,14 +480,14 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "filelock", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "fsspec", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "hf-xet", marker = "(platform_machine == 'aarch64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'amd64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'arm64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'x86_64' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "packaging", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "pyyaml", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "requests", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "tqdm", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "typing-extensions", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
+    { name = "filelock", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "fsspec", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "hf-xet", marker = "(platform_machine == 'aarch64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'aarch64' and extra != 'extra-15-tsfm-playground-llm') or (platform_machine == 'amd64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'amd64' and extra != 'extra-15-tsfm-playground-llm') or (platform_machine == 'arm64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'arm64' and extra != 'extra-15-tsfm-playground-llm') or (platform_machine == 'x86_64' and extra == 'extra-15-tsfm-playground-chronos2') or (platform_machine == 'x86_64' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "packaging", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "pyyaml", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "requests", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "tqdm", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "typing-extensions", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7c/b7/8cb61d2eece5fb05a83271da168186721c450eb74e3c31f7ef3169fa475b/huggingface_hub-0.36.2.tar.gz", hash = "sha256:1934304d2fb224f8afa3b87007d58501acfda9215b334eed53072dd5e815ff7a", size = 649782, upload-time = "2026-02-06T09:24:13.098Z" }
 wheels = [
@@ -500,14 +499,19 @@ name = "huggingface-hub"
 version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11'",
 ]
 dependencies = [
     { name = "click", marker = "extra == 'extra-15-tsfm-playground-llm'" },
     { name = "filelock", marker = "extra == 'extra-15-tsfm-playground-llm'" },
     { name = "fsspec", marker = "extra == 'extra-15-tsfm-playground-llm'" },
-    { name = "hf-xet", marker = "(platform_machine == 'AMD64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'aarch64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'amd64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'arm64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'x86_64' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "hf-xet", marker = "(platform_machine == 'AMD64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'aarch64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'amd64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'arm64' and extra == 'extra-15-tsfm-playground-llm') or (platform_machine == 'x86_64' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "httpx", marker = "extra == 'extra-15-tsfm-playground-llm'" },
     { name = "packaging", marker = "extra == 'extra-15-tsfm-playground-llm'" },
     { name = "pyyaml", marker = "extra == 'extra-15-tsfm-playground-llm'" },
@@ -691,13 +695,12 @@ name = "networkx"
 version = "3.6.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6a/51/63fe664f3908c97be9d2e4f1158eb633317598cfa6e1fc14af5383f17512/networkx-3.6.1.tar.gz", hash = "sha256:26b7c357accc0c8cde558ad486283728b65b6a95d85ee1cd66bafab4c8168509", size = 2517025, upload-time = "2025-12-08T17:02:39.908Z" }
 wheels = [
@@ -774,14 +777,12 @@ name = "numpy"
 version = "2.4.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
-    "python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-chronos2' and extra != 'extra-15-tsfm-playground-llm'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/8e/b8041bc719f056afd864478029d52214789341ac6583437b0ee5031e9530/numpy-2.4.5.tar.gz", hash = "sha256:ca670567a5683b7c1670ec03e0ddd5862e10934e92a70751d68d7b7b74ca7f9f", size = 20735669, upload-time = "2026-05-15T20:25:19.492Z" }
 wheels = [
@@ -863,7 +864,7 @@ name = "nvidia-cublas"
 version = "13.1.1.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-nvrtc", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/a1/0bd24ee8c8d03adac032fd2909426a00c88f8c57961b1277ded97f91119f/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:b7a210458267ac818974c53038fbec2e969d5c99f305ab15c72522fa9f001dd5", size = 542848918, upload-time = "2026-04-08T18:46:22.985Z" },
@@ -906,7 +907,7 @@ name = "nvidia-cudnn-cu13"
 version = "9.20.0.48"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cublas", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/56/c5/83384d846b2fd17c44bd499b36c75a45ed4f095fbbb2252294e89cea5c5c/nvidia_cudnn_cu13-9.20.0.48-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:e31454ae00094b0c55319d9d15b6fa2fc50a9e1c0f5c8c80fb75258234e731e1", size = 444574296, upload-time = "2026-03-09T19:28:27.751Z" },
@@ -919,7 +920,7 @@ name = "nvidia-cufft"
 version = "12.0.0.61"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8b/ae/f417a75c0259e85c1d2f83ca4e960289a5f814ed0cea74d18c353d3e989d/nvidia_cufft-12.0.0.61-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:2708c852ef8cd89d1d2068bdbece0aa188813a0c934db3779b9b1faa8442e5f5", size = 214053554, upload-time = "2025-09-04T08:31:38.196Z" },
@@ -951,9 +952,9 @@ name = "nvidia-cusolver"
 version = "12.0.4.66"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "nvidia-cusparse", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-cublas", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
+    { name = "nvidia-cusparse", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
+    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c8/c3/b30c9e935fc01e3da443ec0116ed1b2a009bb867f5324d3f2d7e533e776b/nvidia_cusolver-12.0.4.66-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:02c2457eaa9e39de20f880f4bd8820e6a1cfb9f9a34f820eb12a155aa5bc92d2", size = 223467760, upload-time = "2025-09-04T08:33:04.222Z" },
@@ -966,7 +967,7 @@ name = "nvidia-cusparse"
 version = "12.6.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm') or (python_full_version < '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra != 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "nvidia-nvjitlink", marker = "(python_full_version < '3.11' and sys_platform == 'emscripten') or (python_full_version < '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f8/94/5c26f33738ae35276672f12615a64bd008ed5be6d1ebcb23579285d960a9/nvidia_cusparse-12.6.3.3-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:80bcc4662f23f1054ee334a15c72b8940402975e0eab63178fc7e670aa59472c", size = 162155568, upload-time = "2025-09-04T08:33:42.864Z" },
@@ -1039,10 +1040,10 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "python-dateutil", marker = "python_full_version < '3.11'" },
-    { name = "pytz", marker = "python_full_version < '3.11'" },
-    { name = "tzdata", marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "python-dateutil", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "pytz", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "tzdata", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/33/01/d40b85317f86cf08d853a4f495195c73815fdf205eef3993821720274518/pandas-2.3.3.tar.gz", hash = "sha256:e05e1af93b977f7eafa636d043f9f94c7ee3ac81af99c13508215942e64c993b", size = 4495223, upload-time = "2025-09-29T23:34:51.853Z" }
 wheels = [
@@ -1097,7 +1098,7 @@ wheels = [
 
 [package.optional-dependencies]
 pyarrow = [
-    { name = "pyarrow", marker = "python_full_version < '3.11'" },
+    { name = "pyarrow", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 
 [[package]]
@@ -1113,9 +1114,9 @@ resolution-markers = [
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "python-dateutil", marker = "python_full_version >= '3.11'" },
-    { name = "tzdata", marker = "(python_full_version >= '3.11' and sys_platform == 'emscripten') or (python_full_version >= '3.11' and sys_platform == 'win32')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "python-dateutil", marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "tzdata", marker = "(python_full_version >= '3.11' and sys_platform == 'emscripten') or (python_full_version >= '3.11' and sys_platform == 'win32') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform != 'emscripten' and sys_platform != 'win32' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy') or (sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'emscripten' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy') or (sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f8/87/4341c6252d1c47b08768c3d25ac487362bf403f0313ddae4a2a26c9b1b4c/pandas-3.0.3.tar.gz", hash = "sha256:696a4a00a2a2a35d4e5deb3fc946641b96c944f02230e4f76137fe35d806c4fc", size = 4651414, upload-time = "2026-05-11T18:54:29.21Z" }
 wheels = [
@@ -1170,7 +1171,7 @@ wheels = [
 
 [package.optional-dependencies]
 pyarrow = [
-    { name = "pyarrow", marker = "python_full_version >= '3.11'" },
+    { name = "pyarrow", marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 
 [[package]]
@@ -1510,13 +1511,13 @@ name = "pytest"
 version = "9.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "exceptiongroup", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "exceptiongroup", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "iniconfig" },
     { name = "packaging" },
     { name = "pluggy" },
     { name = "pygments" },
-    { name = "tomli", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "tomli", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7d/0d/549bd94f1a0a402dc8cf64563a117c0f3765662e2e668477624baeec44d5/pytest-9.0.3.tar.gz", hash = "sha256:b86ada508af81d19edeb213c681b1d48246c1a91d304c6c81a427674c17eb91c", size = 1572165, upload-time = "2026-04-07T17:16:18.027Z" }
 wheels = [
@@ -1752,10 +1753,10 @@ name = "requests"
 version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "certifi", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "charset-normalizer", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "idna", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
-    { name = "urllib3", marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
+    { name = "certifi", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "charset-normalizer", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "idna", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "urllib3", marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
@@ -2102,7 +2103,7 @@ version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/81/69/17425771797c36cded50b7fe44e850315d039f28b15901ab44839e70b593/starlette-1.0.0.tar.gz", hash = "sha256:6a4beaf1f81bb472fd19ea9b918b50dc3a77a6f2e190a12954b25e6ed5eea149", size = 2655289, upload-time = "2026-03-22T18:29:46.779Z" }
 wheels = [
@@ -2135,7 +2136,7 @@ name = "tokenizers"
 version = "0.22.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "huggingface-hub", version = "0.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-15-tsfm-playground-chronos2'" },
+    { name = "huggingface-hub", version = "0.36.2", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-15-tsfm-playground-chronos2' or extra != 'extra-15-tsfm-playground-llm' or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "huggingface-hub", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-15-tsfm-playground-llm'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/73/6f/f80cfef4a312e1fb34baf7d85c72d4411afde10978d4657f8cdd811d3ccc/tokenizers-0.22.2.tar.gz", hash = "sha256:473b83b915e547aa366d1eee11806deaf419e17be16310ac0a14077f1e28f917", size = 372115, upload-time = "2026-01-05T10:45:15.988Z" }
@@ -2221,12 +2222,12 @@ version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cuda-bindings", marker = "sys_platform == 'linux'" },
-    { name = "cuda-toolkit", extra = ["cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-chronos2') or (sys_platform == 'linux' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "cuda-toolkit", extra = ["cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "sys_platform == 'linux' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "filelock" },
     { name = "fsspec" },
     { name = "jinja2" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "nvidia-cublas", marker = "sys_platform == 'linux'" },
     { name = "nvidia-cudnn-cu13", marker = "sys_platform == 'linux'" },
     { name = "nvidia-cusparselt-cu13", marker = "sys_platform == 'linux'" },
@@ -2273,8 +2274,8 @@ name = "torchvision"
 version = "0.27.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "pillow" },
     { name = "torch" },
 ]
@@ -2337,8 +2338,8 @@ resolution-markers = [
 dependencies = [
     { name = "filelock" },
     { name = "huggingface-hub", version = "0.36.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version < '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (python_full_version >= '3.11' and extra != 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "regex" },
@@ -2357,13 +2358,18 @@ name = "transformers"
 version = "5.2.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
-    "python_full_version >= '3.11'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.11'",
 ]
 dependencies = [
     { name = "huggingface-hub", version = "1.17.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "regex" },
@@ -2404,8 +2410,10 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "numpy", version = "2.4.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "pandas", version = "3.0.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "python_full_version >= '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "pydantic" },
     { name = "python-multipart" },
     { name = "pyyaml" },
@@ -2415,8 +2423,8 @@ dependencies = [
 [package.optional-dependencies]
 chronos2 = [
     { name = "chronos-forecasting" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
-    { name = "pandas", version = "3.0.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "(python_full_version < '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
+    { name = "pandas", version = "3.0.3", source = { registry = "https://pypi.org/simple" }, extra = ["pyarrow"], marker = "(python_full_version >= '3.11' and extra == 'extra-15-tsfm-playground-chronos2') or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 dev = [
     { name = "httpx" },
@@ -2429,13 +2437,19 @@ llm = [
     { name = "torchvision" },
     { name = "transformers", version = "5.2.0", source = { registry = "https://pypi.org/simple" } },
 ]
+occupancy = [
+    { name = "chronos-forecasting" },
+    { name = "torch" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "chronos-forecasting", marker = "extra == 'chronos2'", specifier = ">=2.2.2" },
+    { name = "chronos-forecasting", marker = "extra == 'occupancy'", specifier = ">=2.2.2" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "pandas", extras = ["pyarrow"], specifier = ">=2.2" },
     { name = "pandas", extras = ["pyarrow"], marker = "extra == 'chronos2'", specifier = ">=2.2" },
     { name = "pillow", marker = "extra == 'llm'", specifier = ">=10" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -2444,11 +2458,12 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "torch", marker = "extra == 'llm'", specifier = ">=2.0" },
+    { name = "torch", marker = "extra == 'occupancy'", specifier = ">=2.0" },
     { name = "torchvision", marker = "extra == 'llm'", specifier = ">=0.17" },
     { name = "transformers", marker = "extra == 'llm'", specifier = ">=5.2,<5.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
-provides-extras = ["chronos2", "llm", "dev"]
+provides-extras = ["chronos2", "llm", "occupancy", "dev"]
 
 [[package]]
 name = "typer"
@@ -2523,7 +2538,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "h11" },
-    { name = "typing-extensions", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f6/b1/8e7077a8641086aea449e1b5752a570f1b5906c64e0a33cd6d93b63a066b/uvicorn-0.47.0.tar.gz", hash = "sha256:7c9a0ea1a9414106bbab7324609c162d8fa0cdcdcb703060987269d77c7bb533", size = 90582, upload-time = "2026-05-14T18:16:54.455Z" }
 wheels = [
@@ -2532,11 +2547,11 @@ wheels = [
 
 [package.optional-dependencies]
 standard = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "httptools" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "uvloop", marker = "(platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32') or (platform_python_implementation == 'PyPy' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'cygwin' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm')" },
+    { name = "uvloop", marker = "(platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32') or (platform_python_implementation == 'PyPy' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (platform_python_implementation == 'PyPy' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy') or (sys_platform == 'cygwin' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'cygwin' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy') or (sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-chronos2' and extra == 'extra-15-tsfm-playground-llm') or (sys_platform == 'win32' and extra == 'extra-15-tsfm-playground-llm' and extra == 'extra-15-tsfm-playground-occupancy')" },
     { name = "watchfiles" },
     { name = "websockets" },
 ]

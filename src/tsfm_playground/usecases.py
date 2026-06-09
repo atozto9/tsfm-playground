@@ -8,6 +8,9 @@ from datetime import datetime
 from typing import Any
 
 from .forecast import build_input_echo
+from .occupancy_usecase import (
+    run_occupancy_from_usecase_request,
+)
 from .power_usecase import run_power_tax
 from .schemas import (
     ForecastContext,
@@ -30,12 +33,22 @@ USECASES = [
         id="occupancy_classification",
         title="재실/비재실 판단",
         kind="classification",
-        summary="전력, CO2, Wi-Fi activity 신호로 현재 공간 점유 상태를 분류합니다.",
-        required_series=["plug_load", "co2_ppm", "wifi_clients"],
+        summary="다중 센서 임베딩과 소형 순환 점유 헤드로 재실/비재실과 귀가·외출을 추정합니다.",
+        required_series=[
+            "motion",
+            "contact",
+            "temperature",
+            "power",
+            "energy",
+            "humidity",
+            "switch",
+        ],
         text_description=(
-            "classification 모델 슬롯입니다. 데모에서는 최근 구간의 전력/CO2/네트워크 "
-            "활동 수준을 결합해 재실 확률과 근거 설명을 만듭니다."
+            "frozen 시계열 인코더 임베딩과 소형 순환 점유/이벤트 헤드를 결합한 classification "
+            "슬롯입니다. door_reset 디코드로 재실 확률과 귀가·외출 이벤트를 추정하고, 예시 "
+            "아티팩트로 모델 없이도 실행됩니다."
         ),
+        llm_description=True,
     ),
     UsecaseInfo(
         id="power_tax_forecast",
@@ -485,6 +498,13 @@ def _temperature_response_status_reason(
 
 
 def _run_occupancy(req: UsecaseRequest) -> UsecaseResponse:
+    response = run_occupancy_from_usecase_request(req)
+    if response is not None:
+        return response
+    return _run_occupancy_legacy(req)
+
+
+def _run_occupancy_legacy(req: UsecaseRequest) -> UsecaseResponse:
     power = _series_by_tokens(req, ("power", "load", "kwh", "plug"))
     co2 = _series_by_tokens(req, ("co2", "carbon"))
     wifi = _series_by_tokens(req, ("wifi", "client", "network"))

@@ -11,6 +11,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "numpy>=1.26",
     "PyYAML>=6.0",
+    "pandas[pyarrow]>=2.2",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +24,10 @@ llm = [
     "torch>=2.0",
     "torchvision>=0.17",
     "transformers>=5.2,<5.3",
+]
+occupancy = [
+    "torch>=2.0",
+    "chronos-forecasting>=2.2.2",
 ]
 dev = [
     "httpx>=0.27",
@@ -43,11 +48,19 @@ packages = ["src/tsfm_playground"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+# space_live/ holds the SPACE-only live-inference runtime glue (the occupancy live bindings + the
+# real-data ingest). It imports the offline model training repo + torch, so it cannot be imported or
+# linted in the torch-free playground env; it is pulled and run on the GPU host, not part of the package.
+extend-exclude = ["space_live"]
 
 [tool.uv]
 conflicts = [
     [
         { extra = "chronos2" },
+        { extra = "llm" },
+    ],
+    [
+        { extra = "occupancy" },
         { extra = "llm" },
     ],
 ]

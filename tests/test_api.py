@@ -64,6 +64,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
+
     assert "app.css?v=20260609-power-balanced-layout" in resp.text
     assert "forecast_utils.js?v=20260609-power-balanced-layout" in resp.text
     assert "app.js?v=20260609-power-balanced-layout" in resp.text
@@ -72,6 +73,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
+    assert "occupancy_utils.js?v=20260609-power-balanced-layout" in resp.text
 
 
 def test_favicon_is_served(client):
@@ -137,7 +139,9 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text
     assert "POWER_DEMO_CONTEXT_END = 231" in resp.text
-    assert "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
+    assert (
+        "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
+    )
     assert "POWER_DEMO_HORIZON = 12" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
     assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text
@@ -384,7 +388,7 @@ def test_usecases_lists_demo_scenarios(client):
     ]
     capabilities = {item["id"]: item for item in body["usecases"]}
     assert capabilities["occupancy_classification"]["requires_forecast"] is False
-    assert capabilities["occupancy_classification"]["llm_description"] is False
+    assert capabilities["occupancy_classification"]["llm_description"] is True
     assert capabilities["power_tax_forecast"]["requires_forecast"] is True
     assert capabilities["power_tax_forecast"]["llm_description"] is True
     assert capabilities["temperature_anomaly"]["requires_forecast"] is False

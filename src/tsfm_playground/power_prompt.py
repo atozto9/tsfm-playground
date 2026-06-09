@@ -359,7 +359,9 @@ def _savings_recommendation(
     )
     reduced_bill_krw = int(reduced_bill["estimated_bill_krw"])
     savings_krw = max(0, current_bill_krw - reduced_bill_krw)
-    savings_percent = round((savings_krw / current_bill_krw) * 100.0, 1) if current_bill_krw else 0.0
+    savings_percent = (
+        round((savings_krw / current_bill_krw) * 100.0, 1) if current_bill_krw else 0.0
+    )
     tier_change = (
         "same_tier"
         if reduced_bill["active_tier"] == bill["active_tier"]
@@ -378,7 +380,10 @@ def _savings_recommendation(
             "계산상 예상 요금 절감 폭은 제한적입니다."
         )
     if tier_change == "lower_tier":
-        tip = f"{tip} 누진 구간은 {bill['active_tier']}에서 {reduced_bill['active_tier']}로 낮아집니다."
+        tip = (
+            f"{tip} 누진 구간은 {bill['active_tier']}에서 "
+            f"{reduced_bill['active_tier']}로 낮아집니다."
+        )
     else:
         tip = f"{tip} 누진 구간은 {bill['active_tier']}로 유지됩니다."
     return {

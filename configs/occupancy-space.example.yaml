@@ -1,0 +1,52 @@
+# COMMITTED EXAMPLE (anonymized) for the occupancy LIVE GPU path (Mode A).
+#
+# Copy this to a gitignored real-paths file and fill in YOUR values:
+#     cp configs/occupancy-space.example.yaml configs/occupancy-space.local.yaml   # *.local.yaml is gitignored
+#     # ...edit the real ckpt / data / model-source paths + the binding...
+#
+# Setting `ckpt_path` is the gate -> LiveBackend -> the committed `occupancy_live_adapter`, which resolves every
+# model/data symbol from `occupancy.live_binding` (opaque strings; no model code is named in the committed repo).
+#
+# IMPORTANT — run it with a python env that HAS torch + the model deps (the same env that runs your model export),
+# NOT a torch-free `uv run` venv. e.g.:
+#     python -c "import torch; print(torch.cuda.is_available())"   # must print True
+#     python -m pip install -e .                                   # install the playground into THAT env
+#     tsfm-playground --config configs/occupancy-space.local.yaml  # NOT `uv run` (that venv has no torch)
+#
+# The real-paths file is NOT committed (its paths/module names are internal). Share it via an internal channel.
+
+server:  { host: "0.0.0.0", port: 7860 }
+backend: { name: fake }           # occupancy bypasses the forecast backend
+serving: { session_timeout_s: 1800 }
+
+occupancy:
+  adapter_module:     "tsfm_playground.occupancy_live_adapter"
+  ckpt_path:          "/abs/path/to/checkpoint.pt"            # the trained checkpoint (the live gate)
+  cache_dir:          "/abs/path/to/embedding_cache/test"     # pre-extracted embeddings (test split) -> cache hit
+  chronos_model_path: "/abs/path/to/embeddings-snapshot"      # only touched on a cache MISS
+  device:             "cuda"
+  default_house_id:   "house_0000"
+  house_id:           "house_0000"
+
+  # Everything model-specific is read ONLY by the committed adapter (ignored by core code):
+  live_binding:
+    model_src:          "/abs/path/to/model_source_root"      # dir prepended to sys.path
+    model_module:       "pkg.model"                           # the nn.Module's module
+    model_class:        "TheModelClass"
+    model_config_class: "pkg.model:TheModelConfig"            # a dataclass
+    data_config_class:  "pkg.data:TheDataConfig"              # a dataclass
+    dataset_builder:    "pkg.data:build_dataset"              # -> a torch Dataset
+    infer_fn:           "pkg.eval.submodule:run_decode_mode"  # FULL dotted path incl. the submodule
+    model_config_yaml:  "/abs/path/to/train_config.yaml"      # has {model: {...}, data: {...}} sections
+    batch_size:         256
+    data:                                                     # data-config overrides (the per-house inputs)
+      sensor_csv:    "/abs/.../house_0000_merged.csv"
+      occupancy_csv: "/abs/.../house_0000_occupancy.csv"
+      event_csv:     "/abs/.../house_0000_door_event.csv"
+    split_start_time:   "YYYY-MM-DD"                          # the TEST window (drives the embedding-cache hit)
+    split_end_time:     "YYYY-MM-DD"
+    # OPTIONAL:
+    # ingest:           "pkg.data:rebuild_sample_table"       # gives the real date x-axis (a 'time' column)
+    # sensors_fn:       "pkg.data:per_device_sensor_frame"    # enables the sensor sub-panel (else it 422s)
+    # columns:          { p_occupy: "occ_prob", ... }         # rename the infer payload's columns if needed
+    # sensor_ids_kwarg: "allowed_sensor_type_ids"             # if the model can mask per sensor combo

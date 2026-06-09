@@ -54,3 +54,12 @@ ui:
 #     adapter_class: "my_model.playground:Adapter"
 #     model_path: "/models/custom"
 #     preload: false
+
+# Occupancy usecase (재실/비재실): runs model-free via the packaged example artifacts (replay path).
+# Install the `occupancy` extra and uncomment to wire the live (torch + Chronos-2) path:
+#
+# occupancy:
+#   artifacts_dir: null          # default: packaged example artifacts
+#   ckpt_path: null
+#   chronos_model_path: null
+#   device: null

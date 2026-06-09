@@ -1,0 +1,34 @@
+# Occupancy REPLAY config (pre-extracted predictions — NO GPU, NO torch, instant).
+#
+# This is the SAFE/default path: with no `occupancy.ckpt_path` the server serves PRE-EXTRACTED
+# predictions through ReplayBackend instead of running the model per request. It is torch-free, so
+# run it with the plain venv:
+#     uv run tsfm-playground --config configs/occupancy-replay.yaml --host 127.0.0.1 --port 7860
+#     bash scripts/check_occupancy_live.sh        # [2/3] should report  mode='replay'  + 2026 dates
+#
+# Which predictions does it serve?
+#   - artifacts_dir UNSET (below)  -> the COMMITTED example artifacts
+#     (src/tsfm_playground/occupancy_demo_artifacts/house_0000 — real-checkpoint, test window,
+#      door_reset AUROC ~0.968). Nothing else to do: this already IS "pre-extracted predictions".
+#   - artifacts_dir SET            -> YOUR OWN built artifacts. Build them from your export CSVs once:
+#       uv run python scripts/gen_example_occupancy_artifacts.py \
+#         --from-real-preds <DIR with predictions_door_reset.csv / _rolling.csv / _uniform.csv> \
+#         --from-real       <DIR with house_0000_merged.csv / _occupancy.csv / _door_event.csv> \
+#         --real-module     space_live/occupancy_real_ingest.py \
+#         --quantize uint8 --combos powerset \
+#         --out <ARTIFACTS_DIR>/house_0000
+#     then point artifacts_dir at <ARTIFACTS_DIR>/house_0000 (still NO ckpt_path -> replay).
+#
+# Switching live <-> replay is purely whether occupancy.ckpt_path is set (live) or not (replay);
+# everything else (UI, sensor panel, date axis) is identical.
+
+server:  { host: "127.0.0.1", port: 7860 }
+backend: { name: fake }            # occupancy bypasses the forecast backend
+serving: { session_timeout_s: 1800 }
+
+occupancy:
+  default_house_id: "house_0000"
+  house_id:         "house_0000"
+  # No ckpt_path -> ReplayBackend (pre-extracted predictions; no GPU, no torch).
+  # artifacts_dir None -> the committed example artifacts. Uncomment to serve YOUR built artifacts:
+  # artifacts_dir: "/abs/path/to/your/built/artifacts/house_0000"

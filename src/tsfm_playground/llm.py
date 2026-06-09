@@ -133,6 +133,8 @@ class FakeTextGenerator:
             return self._generate_temperature_anomaly(facts)
         if facts.get("scenario") == "monthly_power_bill_forecast":
             return self._generate_power_bill(facts)
+        if facts.get("scenario") == "home_occupancy_classification":
+            return self._generate_occupancy(facts)
         usage = facts.get("monthly_usage_kwh") or facts.get("usage", {})
         tariff = facts.get("progressive_tariff") or facts.get("tariff", {})
         bill = facts.get("estimated_bill_krw") or facts.get("estimated_bill", {})
@@ -208,6 +210,24 @@ class FakeTextGenerator:
             f"{time}에 {observed}가 {band} 밖으로 벗어난 {direction} 이상온도입니다. "
             f"{detection_sentence}{context_text} {cause}은 {certainty}이며, "
             "확정 원인으로 단정하지 않습니다."
+        )
+
+    def _generate_occupancy(self, facts: dict[str, Any]) -> str:
+        exact = facts.get("exact_output_values", {})
+        status = exact.get("status_label", "재실")
+        confidence = exact.get("confidence", "")
+        decode_mode = exact.get("decode_mode", "door_reset")
+        note = exact.get("decode_mode_note", "")
+        accuracy = exact.get("accuracy", "")
+        auroc = exact.get("auroc", "")
+        enter = exact.get("enter_events", "0회")
+        leave = exact.get("leave_events", "0회")
+        sensors = exact.get("active_sensor_count", "")
+        mode_text = f"{decode_mode}({note}) 기준" if note else f"{decode_mode} 디코드 기준"
+        return (
+            f"현재 {status} 상태로 판단했습니다(재실 확률 {confidence}). "
+            f"{mode_text} 정확도 {accuracy}, AUROC {auroc}입니다. "
+            f"활성 센서 {sensors}, 귀가 {enter}, 외출 {leave}을 확인했습니다."
         )
 
     def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:

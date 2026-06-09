@@ -1,0 +1,49 @@
+# Occupancy usecase opt-in config.
+# The occupancy demo runs MODEL-FREE by default: the replay path reads the packaged example artifacts
+# (src/tsfm_playground/occupancy_demo_artifacts/house_0000/) with pure pandas -- no torch, no network.
+#
+# Run (no extra install needed for the replay demo):
+#   uv run tsfm-playground --config configs/occupancy-local.yaml --host 127.0.0.1 --port 7860
+# Then open the SPA and pick the "재실/비재실 판단" usecase card.
+
+server:
+  host: "0.0.0.0"
+  port: 7860
+
+backend:
+  name: fake          # occupancy bypasses the forecast backend (it has its own inference module)
+
+serving:
+  session_timeout_s: 1800
+
+occupancy:
+  artifacts_dir: null         # null -> packaged example artifacts (replay; the committed default)
+  default_house_id: "house_0000"
+
+# ----------------------------------------------------------------------------------------------------
+# LIVE (real-data, GPU) path -- OFF by default. Flip it on exactly like the forecasting side flips to a
+# real model via configs/chronos2-local.yaml: copy this file (e.g. to configs/occupancy-space.local.yaml,
+# which is gitignored), fill in your REAL paths there, and run with `--config` that file.
+#
+# Setting `ckpt_path` is the gate: a non-null ckpt_path selects the LiveBackend (torch); otherwise the
+# replay path above runs. The model + data wiring lives behind a config-NAMED adapter module
+# (`adapter_module`) implementing the OccupancyLiveAdapter contract (predict()/sensors()) -- the
+# committed repo ships NO adapter; it is provided on the (internal) serving host (on PYTHONPATH).
+#
+# Every path below is ALSO overridable by env (env WINS over YAML), so a checkpoint or dataset swaps
+# without editing any file:
+#   TSFM_OCC_CKPT_PATH=/models/occupancy/other.pt \
+#   TSFM_OCC_DATA_DIR=/data/occupancy/house_0001/ \
+#   uv run tsfm-playground --config configs/occupancy-local.yaml
+#
+# occupancy:
+#   artifacts_dir: null
+#   default_house_id: "house_0000"
+#   house_id: "house_0000"
+#   adapter_module: "occupancy_live_adapter"            # the internal adapter module (on PYTHONPATH)
+#   ckpt_path: "/models/occupancy/checkpoint.pt"        # the occupancy checkpoint
+#   chronos_model_path: "/models/chronos-2-snapshot"    # LOCAL Chronos-2 snapshot dir (HF_HUB_OFFLINE=1)
+#   device: "cuda"                                      # "cpu" off a GPU host
+#   cache_dir: "/models/occupancy/embedding_cache"      # pre-extracted Chronos-2 .npz cache
+#   data_dir: "/data/occupancy/house_0000/"            # the per-house merged/occupancy/door CSVs
+#   split_result_path: "/data/occupancy/house_0000/split_result.json"

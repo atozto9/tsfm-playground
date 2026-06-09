@@ -1,0 +1,71 @@
+# SPACE live-inference config (Mode A — GPU). Committed by explicit owner decision so the team can
+# pull-and-run; paths point at the current (temporary) SPACE staging layout under /group-volume/model.
+#
+# RUN IT WITH A python env THAT HAS torch (the same env that runs the model export), NOT a torch-free
+# `uv run` venv (that fails with "No module named 'torch'"). Full run from the repo root:
+#     python -c "import torch; print(torch.cuda.is_available())"      # must print True
+#     python -m pip install -e .                                      # install the playground into THAT env
+#     export HF_HOME=/group-volume/workspace/sunghwan.mun/hf_cache    # Chronos-2 loads OFFLINE (cache hit)
+#     export HF_HUB_OFFLINE=1
+#     export PYTHONPATH="$PWD/space_live:$PYTHONPATH"                 # the live bindings (real x-axis + sensors)
+#     tsfm-playground --config configs/occupancy-space.yaml           # NOT `uv run`
+#
+# Verify: bash scripts/check_occupancy_live.sh        # raw.mode==live, real 2026-04 dates, /sensors 200 devices
+#         nvidia-smi -> GPU mem > 0 ; door_reset AUROC ~0.968 over 1849 test steps.
+# Sensor combos: with the masked infer_fn below (available_combos: powerset) the UI offers all 127
+# capability subsets in live mode; toggling a capability runs a REAL masked forward (~35s, cached per
+# combo). A full-set toggle (or no toggle) is the unchanged full-combo path. See docs/occupancy.md
+# "Sensor combinations (capability-level)".
+
+server:  { host: "0.0.0.0", port: 7860 }
+backend: { name: fake }
+serving: { session_timeout_s: 1800 }
+
+occupancy:
+  adapter_module:   "tsfm_playground.occupancy_live_adapter"
+  ckpt_path:        "/group-volume/model/tsfm-playground/occupancy/models/model_best.pt"
+  cache_dir:        "/group-volume/model/tsfm-playground/occupancy/models/embedding_cache/test"
+  device:           "cuda"
+  default_house_id: "house_0000"
+  house_id:         "house_0000"
+
+  live_binding:
+    model_src:          "/group-volume/workspace/sunghwan.mun/mygit3/tsm-trainer/examples/classification/apc_occupancy"
+    model_module:       "models.neural_hmm"
+    model_class:        "DurationAwareOccupancyEventModel"
+    model_config_class: "models.neural_hmm:NeuralHMMConfig"
+    data_config_class:  "data.neural_hmm_csv:NeuralHMMCSVConfig"
+    dataset_builder:    "data.neural_hmm_csv:build_neural_hmm_dataset_from_csv"
+    # Per-combo MASKED inference (live). The wrapper (space_live/occupancy_live_bindings.py) runs the
+    # SAME masked path the per-combo export uses: it maps the playground sensor ids the UI toggles
+    # (allowed_sensor_type_ids, 0..6) into the model's id space (humidity 5->6, switch 6->10, ...) and
+    # calls inference_modes._evaluate_parallel with the mask. With allowed_sensor_type_ids=None it is
+    # byte-for-byte the old full-combo behavior. To bypass masking entirely (full combo only), point
+    # infer_fn back at "ctx_ablation.inference_modes:predict_and_collect" and drop sensor_ids_kwarg.
+    infer_fn:           "occupancy_live_bindings:masked_predict_and_collect"
+    # P15 LIVE STREAMING: the per-step generator the /infer/stream endpoint drives so the UI fills in
+    # real-time (the streaming sibling of infer_fn). Same masked path, but yields one decision step at a
+    # time + honors should_cancel. Without this, /infer/stream raises "stream_fn is required". (For the
+    # full-combo-only / no-mask variant, point it at "occupancy_stream_decode:stream_predict_and_collect".)
+    stream_fn:          "occupancy_stream_decode:stream_masked_predict_and_collect"
+    sensor_ids_kwarg:   "allowed_sensor_type_ids"
+    # "powerset" => the adapter advertises all 2^7-1 = 127 capability subsets, so the UI offers every
+    # combo in live mode and each toggle triggers a real masked inference. PERF: each combo is a full
+    # masked forward over the test window (~the same cost as one door_reset run, ~35s on the staging
+    # GPU); results are cached per (decode_mode, combo) in LiveBackend so re-selecting a combo is
+    # instant. List explicit subsets instead if you want to restrict which combos the UI offers.
+    available_combos:   "powerset"
+    model_config_yaml:  "/group-volume/model/tsfm-playground/occupancy/models/_base_train-apc_test-apc.yaml"
+    batch_size:         256
+    data:
+      sensor_csv:    "/group-volume/model/tsfm-playground/occupancy/data/house_0000_merged/data/house_0000_merged.csv"
+      occupancy_csv: "/group-volume/model/tsfm-playground/occupancy/data/house_0000_merged/data/house_0000_occupancy.csv"
+      event_csv:     "/group-volume/model/tsfm-playground/occupancy/data/house_0000_merged/data/house_0000_door_event.csv"
+    # The TEST window drives the embedding-cache hit. Verify against split_result.json (set split_name:
+    # "test" + split_result_path under data: instead, if the dataset builder reads the split file).
+    split_start_time: "2026-04-20"
+    split_end_time:   "2026-04-26"
+    # Live-render bindings (resolved from PYTHONPATH=$PWD/space_live). ingest -> the real date x-axis
+    # (the per-decision-step 'time' column); sensors_fn -> the input-sensor sub-panel (anonymized <cap>_<n>).
+    ingest:     "occupancy_live_bindings:rebuild_sample_table"
+    sensors_fn: "occupancy_live_bindings:live_sensor_panel"

@@ -182,9 +182,26 @@ Forecast UI는 입력 시계열 전체(`Full`), 마지막 N개(`Last N`), 또는
 
 상단 `Usecase Scenario` 패널은 데모용으로 세 가지 시나리오를 제공한다.
 
-- `재실/비재실 판단`: 전력, CO2, Wi-Fi activity를 이용한 classification
+- `재실/비재실 판단`: frozen 시계열 인코더 임베딩 + 소형 순환 점유/이벤트 헤드로 재실/비재실과 입실·퇴실을 추정하는 classification
 - `전력 사용량 및 누진세 리스크`: 기존 forecast backend 결과, 주택용 누진 구간 계산, 예상 청구액, LLM 설명용 JSON prompt를 결합한 forecasting
 - `이상온도 탐지`: 온도 시계열의 robust anomaly detection
+
+### 재실/비재실 (occupancy) usecase
+
+`재실/비재실 판단`은 frozen 시계열 인코더(Chronos-2) 임베딩과 소형 순환 점유/이벤트 헤드를 결합해
+재실 확률(`p_occupy`)과 입실·퇴실 이벤트를 추정한다. 디코드 모드는 `door_reset`(기본, 배포-정합),
+`rolling`, `uniform`이며 `teacher`/`trivial`은 GT를 누설하는 참고용이라 기본값이나 품질 근거로 쓰지
+않는다 -- 체크포인트 품질은 항상 honest `door_reset` AUROC로 판단한다.
+
+- **replay (기본, 모델 불필요):** 패키지된 예시 아티팩트(`occupancy_demo_artifacts/house_0000/`)의
+  precomputed `.parquet`를 pure-pandas로 읽는다. torch/네트워크/모델 파일이 필요 없어
+  `uv sync --extra dev`만으로 실행되고 테스트가 통과한다.
+- **live (config-gated):** `uv sync --extra dev --extra occupancy`로 extra를 설치하고 config의
+  `occupancy.ckpt_path` + 로컬 Chronos-2 스냅샷(`HF_HUB_OFFLINE=1`)을 지정하면 실데이터로 실행된다.
+  센서 capability 토글은 캐시된 임베딩을 재풀링할 뿐 Chronos를 재임베드하지 않는다.
+
+UI에서 capability 체크박스와 decode 셀렉트를 바꾸면 `/api/usecases/occupancy_classification/infer`로
+다시 요청해 차트(GT 배경 밴드 + `p_occupy` 라인 + 이벤트 패널)를 갱신한다.
 
 각 시나리오는 `Load Data`로 demo series를 주입하고 `Run Usecase`로 실행한다.
 결과는 label, confidence, metrics, events, text description, raw JSON으로 표시된다.

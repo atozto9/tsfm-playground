@@ -188,3 +188,74 @@ def _parse_txt(data: bytes) -> list[dict[str, Any]]:
     except ValueError as exc:
         raise FileParseError(f"Non-numeric token in TXT: {exc}") from exc
     return [{"name": "series_0", "values": _ensure_finite_values(values)}]
+
+
+# === Occupancy Input-Series upload (ANONYMIZED long/wide sensor format -> a sensor frame) ===
+import re as _re  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+_OCC_DEVICE_RE = _re.compile(r"^[a-z]+_[0-9]+$")
+_OCC_UUID_RE = _re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def parse_occupancy_upload(filename: str, data: bytes) -> dict:
+    """Parse an ANONYMIZED occupancy sensor file -> {format, sensor_frame}. Accepts long
+    (time,device,capability,value) or wide (timestamp_unix + one <cap>_<n> column per device).
+    Rejects un-anonymized input (vendor tokens / UUIDs / unknown capabilities / bad device labels)
+    loudly via FileParseError so platform strings never enter the committed pipeline."""
+    import pandas as pd
+
+    from .occupancy_artifacts import (
+        CAPABILITY_DISPLAY,
+        sensor_frame_from_long,
+        validate_sensor_frame,
+    )
+
+    suffix = _Path(filename or "").suffix.lower()
+    if suffix not in {".csv", ".tsv", ".json"}:
+        raise FileParseError(f"Unsupported occupancy file extension: {suffix or '<none>'}")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FileParseError(f"Could not decode occupancy file as UTF-8: {exc}") from exc
+    if _OCC_UUID_RE.search(text):   # a UUID is a hard anonymization-failure signal
+        raise FileParseError(
+            "File contains a UUID; convert it to the anonymized <capability>_<n> format first."
+        )
+    delim = "\t" if suffix == ".tsv" else ","
+    try:
+        df = pd.read_csv(io.StringIO(text), sep=delim)
+    except Exception as exc:  # noqa: BLE001 (surface any pandas parse failure as a 422)
+        raise FileParseError(f"Could not parse occupancy CSV: {exc}") from exc
+    caps = set(CAPABILITY_DISPLAY)
+    cols = set(map(str, df.columns))
+
+    if {"time", "device", "capability", "value"} <= cols:  # LONG format
+        bad_caps = set(df["capability"].astype(str).unique()) - caps
+        if bad_caps:
+            raise FileParseError(
+                f"Unknown capabilities {sorted(bad_caps)}; allowed: {sorted(caps)}."
+            )
+        for dev in df["device"].astype(str).unique():
+            if not _OCC_DEVICE_RE.match(dev) or dev.rsplit("_", 1)[0] not in caps:
+                raise FileParseError(
+                    f"Bad device label '{dev}'; expected <capability>_<n> with a known capability."
+                )
+        return {"format": "long", "sensor_frame": validate_sensor_frame(sensor_frame_from_long(df))}
+
+    if "timestamp_unix" in cols:  # WIDE format (already a sensor frame)
+        dev_cols = [c for c in df.columns if str(c) != "timestamp_unix"]
+        if not dev_cols:
+            raise FileParseError("Wide occupancy file has no <cap>_<n> device columns.")
+        for dev in dev_cols:
+            if not _OCC_DEVICE_RE.match(str(dev)) or str(dev).rsplit("_", 1)[0] not in caps:
+                raise FileParseError(f"Bad device column '{dev}'; expected <capability>_<n>.")
+        frame = df[["timestamp_unix", *map(str, dev_cols)]].copy()
+        return {"format": "wide", "sensor_frame": validate_sensor_frame(frame)}
+
+    raise FileParseError(
+        "Unrecognized occupancy format: need long (time,device,capability,value) or "
+        "wide (timestamp_unix + <cap>_<n> columns)."
+    )

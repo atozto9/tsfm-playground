@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class TimeSeriesStats(BaseModel):
@@ -85,6 +85,8 @@ class ForecastContext(BaseModel):
 
 
 class ForecastRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     series: list[TimeSeriesIn] = Field(default_factory=list)
     horizon: int = Field(gt=0, le=10000)
     quantiles: list[float] = Field(default_factory=lambda: [0.1, 0.5, 0.9])
@@ -154,6 +156,8 @@ class TimeSeriesEcho(BaseModel):
 
 
 class ForecastResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     forecasts: list[ForecastSeriesOut]
     input_echo: list[TimeSeriesEcho]
     backend: str
@@ -220,6 +224,8 @@ class TemperatureAnomalyInferenceResponse(BaseModel):
 
 
 class TemperatureAnomalyUsecaseRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     series: list[TimeSeriesIn] = Field(default_factory=list)
     target_start_index: int = Field(ge=0)
     target_end_index: int = Field(ge=0)
@@ -249,6 +255,92 @@ class TemperatureAnomalyUsecaseRequest(BaseModel):
         if self.target_start_index >= self.target_end_index:
             raise ValueError("target range requires target_start_index < target_end_index.")
         return self
+
+
+_OCCUPANCY_DECODE_MODES = ("door_reset", "rolling", "uniform", "teacher", "trivial")
+
+
+class OccupancyInferenceRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    series: list[TimeSeriesIn] = Field(default_factory=list)  # advisory; replay ignores uploads
+    sensor_type_ids: list[int] | None = None
+    decode_mode: str = "door_reset"
+    x_range: tuple[int, int] | None = None
+    house_id: str | None = None
+    model_options: dict[str, Any] = Field(default_factory=dict)
+    model_id: str | None = None
+
+    @field_validator("decode_mode")
+    @classmethod
+    def decode_mode_must_be_known(cls, value: str) -> str:
+        if value not in _OCCUPANCY_DECODE_MODES:
+            raise ValueError(f"decode_mode must be one of {_OCCUPANCY_DECODE_MODES}.")
+        return value
+
+    @model_validator(mode="after")
+    def sensor_type_ids_must_not_be_empty(self) -> OccupancyInferenceRequest:
+        if self.sensor_type_ids is not None and len(self.sensor_type_ids) == 0:
+            raise ValueError("sensor_type_ids must not be empty (keep at least one capability).")
+        return self
+
+
+class OccupancyInferenceResponse(BaseModel):
+    label: str
+    confidence: float
+    decode_mode: str
+    house_id: str
+    mode: str
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    steps_columns: dict[str, list] = Field(default_factory=dict)
+    sensors: list[dict[str, Any]] = Field(default_factory=list)
+    available_decode_modes: list[str] = Field(default_factory=list)
+    available_combos: list[list[int]] = Field(default_factory=list)
+    active_combo: list[int] = Field(default_factory=list)
+    # Input-Series upload extras: "replay" / "live" (config-gated) / "stub" (parsed, no model).
+    prediction_source: str = "replay"
+    has_predictions: bool = True
+    sensor_columns: dict[str, list] = Field(default_factory=dict)  # uploaded sensor frame
+    device_capability: dict[str, int] = Field(default_factory=dict)
+
+
+class OccupancyUsecaseRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    series: list[TimeSeriesIn] = Field(default_factory=list)
+    sensor_type_ids: list[int] | None = None
+    decode_mode: str = "door_reset"
+    x_range: tuple[int, int] | None = None
+    house_id: str | None = None
+    model_options: dict[str, Any] = Field(default_factory=dict)
+    model_id: str | None = None
+
+    @field_validator("decode_mode")
+    @classmethod
+    def decode_mode_must_be_known(cls, value: str) -> str:
+        return OccupancyInferenceRequest.decode_mode_must_be_known(value)
+
+    @model_validator(mode="after")
+    def sensor_type_ids_must_not_be_empty(self) -> OccupancyUsecaseRequest:
+        if self.sensor_type_ids is not None and len(self.sensor_type_ids) == 0:
+            raise ValueError("sensor_type_ids must not be empty (keep at least one capability).")
+        return self
+
+
+class OccupancySensorsResponse(BaseModel):
+    """Shared per-house input-sensor signals for the (default-hidden) sensor sub-panel. Mode/combo-
+    invariant: fetched ONCE when the panel is toggled on."""
+
+    house_id: str
+    capabilities: list[str] = Field(default_factory=list)  # back-compat alias of `devices`
+    # `devices` = ordered per-device labels (row order); `device_capability` = label -> type_id
+    devices: list[str] = Field(default_factory=list)
+    device_capability: dict[str, int] = Field(default_factory=dict)
+    # columns = timestamp_unix + one series per DEVICE (e.g. motion_1, motion_2)
+    columns: dict[str, list] = Field(default_factory=dict)
+    sensor_stats: dict[str, Any] = Field(default_factory=dict)
+    step_count: int = 0
 
 
 class UsecaseInfo(BaseModel):
@@ -316,6 +408,8 @@ class BackendCapabilities(BaseModel):
 
 
 class InfoResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     backend: str
     model_id: str | None = None
     source_ref: str | None = None
@@ -353,10 +447,14 @@ class ModelsResponse(BaseModel):
 
 
 class SwitchRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     model_id: str
 
 
 class SwitchResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     model_id: str
     label: str
     backend: str

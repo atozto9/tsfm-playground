@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Annotated
 
 import anyio
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -17,12 +18,17 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .backends import BackendLoadError, ModelManager
 from .config import Settings, settings_from_args
 from .llm import LlmManager, apply_llm_description, response_with_llm_result
+from .occupancy_inference import run_occupancy_sensors, run_occupancy_upload
+from .occupancy_usecase import run_occupancy_usecase, run_occupancy_usecase_stream
 from .schemas import (
     ForecastRequest,
     ForecastResponse,
     HealthResponse,
     InfoResponse,
     ModelsResponse,
+    OccupancyInferenceResponse,
+    OccupancySensorsResponse,
+    OccupancyUsecaseRequest,
     ParseFileResponse,
     SwitchRequest,
     SwitchResponse,
@@ -35,7 +41,7 @@ from .schemas import (
 )
 from .sessions import Session, SessionManager
 from .temperature_inference import run_temperature_anomaly_inference
-from .ts_parsing import FileParseError, parse_upload
+from .ts_parsing import FileParseError, parse_occupancy_upload, parse_upload
 from .usecases import (
     forecast_request_for_usecase,
     list_usecases,
@@ -51,6 +57,12 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SESSION_COOKIE = "tsfm_session"
+
+# Single-concurrency for LIVE occupancy decodes on the shared GPU. An asyncio lock (not a
+# threading one) so waiters AWAIT the event loop rather than block AnyIO worker threads -> no
+# threadpool deadlock. It also gives single-flight: a 2nd same-(mode,combo) request acquires after
+# the 1st cached, so it is a cache hit. REPLAY never takes it. (3.10+ binds the lock lazily.)
+_LIVE_DECODE_LOCK = asyncio.Lock()
 
 
 class SessionCookieMiddleware(BaseHTTPMiddleware):
@@ -138,6 +150,58 @@ def _forecast_defaults(settings: Settings) -> dict[str, object]:
             "task": settings.llm.llm_options.get("task"),
         },
     }
+
+
+def _occupancy_settings_kwargs(settings: Settings) -> dict:
+    occ = getattr(settings, "occupancy", None)
+    if occ is None:
+        return {}
+    return {
+        "artifacts_dir": occ.artifacts_dir,
+        "ckpt_path": occ.ckpt_path,
+        "chronos_model_path": occ.chronos_model_path,
+        "device": occ.device,
+        "cache_dir": occ.cache_dir,
+        # live-only; replay ignores these (ckpt_path None -> ReplayBackend)
+        "adapter_module": occ.adapter_module,
+        "data_dir": occ.data_dir,
+        "split_result_path": occ.split_result_path,
+        "house_id": occ.house_id or occ.default_house_id,
+        "adapter_isolated": occ.adapter_isolated,
+        "live_timeout_s": occ.live_timeout_s,
+        "live_binding": occ.live_binding,
+    }
+
+
+def _occupancy_structured_to_wire(kind: str, body: dict):
+    """Translate one ``run_occupancy_usecase_stream`` tuple event -> an NDJSON wire line, keeping
+    the M1 wire shape (``ready`` -> ``step``(*N) -> ``summary``). The ("final", {response}) event is
+    NOT emitted here -- the endpoint owns the ``done`` after the LLM pass. Returns None for events
+    that carry no wire line of their own (``final``)."""
+    if kind == "ready":
+        return _json_stream_event(
+            "ready",
+            n_total=body.get("n_total", -1),
+            x0=body.get("x0", 0.0),
+            x1=body.get("x1", 0.0),
+            has_ts=bool(body.get("has_ts", False)),
+            decode_mode=body.get("decode_mode"),
+        )
+    if kind == "step":
+        return _json_stream_event(
+            "step", i0=body.get("i0", 0), n=body.get("n", 0), columns=body.get("columns", {})
+        )
+    if kind == "summary":
+        return _json_stream_event(
+            "summary",
+            label=body.get("label"),
+            confidence=body.get("confidence"),
+            metrics=body.get("metrics"),
+            events=body.get("events"),
+            decode_mode=body.get("decode_mode"),
+            text_description=body.get("text_description"),
+        )
+    return None
 
 
 def create_app(
@@ -339,6 +403,211 @@ def create_app(
                 yield _json_stream_event("error", detail=str(exc), status_code=422)
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    @app.get(
+        "/api/usecases/occupancy_classification/sensors",
+        response_model=OccupancySensorsResponse,
+    )
+    async def occupancy_sensors_endpoint() -> OccupancySensorsResponse:
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: run_occupancy_sensors(**_occupancy_settings_kwargs(settings))
+            )
+        except (KeyError, FileNotFoundError) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (RuntimeError, ValueError, TypeError, NotImplementedError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post(
+        "/api/usecases/occupancy_classification/infer",
+        response_model=UsecaseResponse,
+    )
+    async def run_occupancy_infer_usecase_endpoint(
+        request: Request,
+        body: OccupancyUsecaseRequest,
+    ) -> UsecaseResponse:
+        session = _get_session(request)
+        body = body.model_copy(update={"model_id": body.model_id or session.model_id})
+        try:
+            result = await anyio.to_thread.run_sync(
+                lambda: run_occupancy_usecase(body, **_occupancy_settings_kwargs(settings))
+            )
+            result = await anyio.to_thread.run_sync(
+                apply_llm_description,
+                result,
+                _llm_manager(request),
+            )
+            return result
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (RuntimeError, ValueError, TypeError, NotImplementedError, ImportError) as exc:
+            # live path unavailable (adapter unset/absent) or a backend error -> 422 (not 500)
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post(
+        "/api/usecases/occupancy_classification/infer-with-upload",
+        response_model=OccupancyInferenceResponse,
+    )
+    async def run_occupancy_infer_with_upload(
+        file: Annotated[UploadFile, File(...)],
+        decode_mode: Annotated[str, Form()] = "door_reset",
+        sensor_type_ids: Annotated[str | None, Form()] = None,
+    ) -> OccupancyInferenceResponse:
+        """Inference on an ATTACHED (anonymized) sensor file: parse -> resample -> infer.
+        Torch-free by default (Tier 1 stub); Tier 3 (config-gated ckpt) runs the live model."""
+        if not file.filename:
+            raise HTTPException(400, "Missing filename")
+        data = await file.read()
+        if not data:
+            raise HTTPException(400, "Empty upload")
+        try:
+            parsed = parse_occupancy_upload(file.filename, data)
+            ids = (
+                [int(x) for x in sensor_type_ids.split(",") if x.strip()]
+                if sensor_type_ids else None
+            )
+            kw = _occupancy_settings_kwargs(settings)
+            result = await anyio.to_thread.run_sync(
+                lambda: run_occupancy_upload(
+                    parsed["sensor_frame"],
+                    decode_mode=decode_mode,
+                    sensor_type_ids=ids,
+                    ckpt_path=kw.get("ckpt_path"),
+                    chronos_model_path=kw.get("chronos_model_path"),
+                    device=kw.get("device"),
+                    cache_dir=kw.get("cache_dir"),
+                    adapter_module=kw.get("adapter_module"),
+                    data_dir=kw.get("data_dir"),
+                    split_result_path=kw.get("split_result_path"),
+                    house_id=kw.get("house_id"),
+                    adapter_isolated=kw.get("adapter_isolated", False),
+                    live_timeout_s=kw.get("live_timeout_s", 600.0),
+                    live_binding=kw.get("live_binding"),
+                )
+            )
+            return result
+        except FileParseError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (NotImplementedError, ImportError) as exc:
+            raise HTTPException(422, f"live inference unavailable: {exc}") from exc
+        except (KeyError, ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/usecases/occupancy_classification/infer/stream")
+    async def run_occupancy_infer_usecase_stream_endpoint(
+        request: Request,
+        body: OccupancyUsecaseRequest,
+    ) -> StreamingResponse:
+        session = _get_session(request)
+        body = body.model_copy(update={"model_id": body.model_id or session.model_id})
+        llm_manager = _llm_manager(request)
+
+        # Cooperative cancel: the LIVE decode polls this between steps. The async wrapper flips it
+        # on client disconnect (the frontend's AbortController closes the reader -> the socket drops
+        # -> is_disconnected() goes true), so the bound stream_fn stops mid-decode, not runs on.
+        cancel = {"flag": False}
+        is_live = bool(_occupancy_settings_kwargs(settings).get("ckpt_path"))
+
+        def should_cancel() -> bool:
+            return cancel["flag"]
+
+        def events():
+            """Sync NDJSON generator. REPLAY chunks an in-memory frame; LIVE streams TRUE per-step
+            from the bound stream_fn (run_occupancy_usecase_stream picks the path off ckpt_path)."""
+            try:
+                yield _json_stream_event("stage", message="Loading occupancy artifacts")
+                # P15-M5: a LIVE first run loads embeddings before the first step streams (the
+                # latency-to-first-token wall); name that wait so the UI shows progress, not a hang.
+                yield _json_stream_event(
+                    "stage",
+                    message=(
+                        f"Preparing model + features for {body.decode_mode}…"
+                        if is_live else f"Running {body.decode_mode} decode"
+                    ),
+                )
+                result = None
+                for kind, payload in run_occupancy_usecase_stream(
+                    body, should_cancel=should_cancel, chunk_size=128,
+                    **_occupancy_settings_kwargs(settings),
+                ):
+                    if kind == "final":
+                        result = payload["response"]
+                    else:
+                        line = _occupancy_structured_to_wire(kind, payload)
+                        if line is not None:
+                            yield line
+                if result is None:  # cancelled before a final frame -> stop quietly (no done)
+                    return
+                prompt = result.raw.get("llm_prompt")
+                if isinstance(prompt, dict) and not should_cancel():
+                    yield _json_stream_event("llm_start", message="Generating LLM description")
+                    final_llm = None
+                    for llm_result in llm_manager.stream(prompt):
+                        if llm_result.status == "delta":
+                            yield _json_stream_event("llm_delta", text=llm_result.text or "")
+                        else:
+                            final_llm = llm_result
+                    if final_llm is not None:
+                        result = response_with_llm_result(result, final_llm)
+                        yield _json_stream_event(
+                            "llm_done",
+                            llm=result.raw.get("llm", final_llm.to_raw()),
+                            text_description=result.text_description,
+                        )
+
+                yield _json_stream_event("done", response=_model_payload(result))
+            except KeyError as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=404)
+            except (RuntimeError, ValueError, TypeError, NotImplementedError, ImportError) as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=422)
+
+        async def cancel_aware_events():
+            """Pump the sync generator from a worker thread, polling client-disconnect via a
+            plain asyncio watcher. NOT an anyio task group: yielding inside a task-group /
+            cancel-scope raises an ExceptionGroup on aclose() — the client-abort path the
+            AbortController triggers. The watcher flips the cancel flag even while a line is
+            being produced, so a disconnect during a long step (e.g. the embedding load before
+            the first chunk) stops the LIVE decode promptly."""
+            _SENTINEL = object()
+            it = events()
+
+            def _next():
+                try:
+                    return next(it)
+                except StopIteration:
+                    return _SENTINEL
+
+            async def _watch_disconnect():
+                try:
+                    while True:
+                        if await request.is_disconnected():
+                            cancel["flag"] = True
+                            return
+                        await asyncio.sleep(0.4)
+                except asyncio.CancelledError:
+                    return
+
+            watcher = asyncio.create_task(_watch_disconnect())
+            # LIVE only: serialize the GPU decode under the async lock (deadlock-free; gives
+            # single-flight so a concurrent same-(mode,combo) request becomes a cache hit). An
+            # asyncio.Lock is safe across these yields (unlike a task group); finally releases it.
+            held_lock = False
+            try:
+                if is_live:
+                    await _LIVE_DECODE_LOCK.acquire()
+                    held_lock = True
+                while True:
+                    line = await anyio.to_thread.run_sync(_next)
+                    if line is _SENTINEL:
+                        break
+                    yield line
+            finally:
+                cancel["flag"] = True  # a partial-consume/abort must also stop the decode
+                watcher.cancel()  # fire-and-forget; awaiting here during aclose() can deadlock
+                if held_lock:
+                    _LIVE_DECODE_LOCK.release()
+
+        return StreamingResponse(cancel_aware_events(), media_type="application/x-ndjson")
 
     @app.post("/api/usecases/{usecase_id}/run", response_model=UsecaseResponse)
     async def run_usecase_endpoint(

@@ -20,6 +20,8 @@ const state = {
   usecaseLiveStage: "",
   usecaseLiveDescription: "",
   usecaseStreamingLlm: false,
+  occStream: null,
+  usecaseStreamAbort: null,  // AbortController for the in-flight usecase stream (occupancy live-cancel)
   isForecasting: false,
   isRunningUsecase: false,
   isSwitching: false,
@@ -822,11 +824,25 @@ async function api(path, opts = {}) {
   return resp.json();
 }
 
+// An AbortController.abort() we triggered (new run / decode-mode / combo switch) is a deliberate
+// stop, not a failure: fetch + reader.read() reject with a DOMException name==="AbortError". We
+// swallow exactly that so the in-flight stream closes (dropping the socket -> the server's
+// is_disconnected() flips the cancel flag, stopping the LIVE decode) WITHOUT a spurious error toast.
+function isAbortError(err) {
+  return !!err && (err.name === "AbortError" || err.code === 20);
+}
+
 async function apiStream(path, opts = {}, onEvent = () => {}) {
-  const resp = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-    ...opts,
-  });
+  let resp;
+  try {
+    resp = await fetch(path, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts,
+    });
+  } catch (err) {
+    if (isAbortError(err)) return;  // aborted before/while connecting -> nothing streamed
+    throw err;
+  }
   if (!resp.ok) {
     let detail = resp.statusText;
     try {
@@ -844,16 +860,21 @@ async function apiStream(path, opts = {}, onEvent = () => {}) {
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-    lines.forEach((line) => {
-      const trimmed = line.trim();
-      if (trimmed) onEvent(JSON.parse(trimmed));
-    });
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      lines.forEach((line) => {
+        const trimmed = line.trim();
+        if (trimmed) onEvent(JSON.parse(trimmed));
+      });
+    }
+  } catch (err) {
+    if (isAbortError(err)) return;  // mid-stream abort -> stop cleanly, server sees the disconnect
+    throw err;
   }
   buffer += decoder.decode();
   const trailing = buffer.trim();
@@ -2399,6 +2420,11 @@ function renderResultChart() {
 function renderCharts() {
   renderInputChart();
   renderResultChart();
+  renderOccupancyChart(state.lastUsecaseResponse);
+  renderOccupancySensors();
+  if (occupancyActive() && occupancyState().sensorCache) {
+    plotOccupancyInputPreview(occupancyState().sensorCache);   // recolor the static preview on theme change
+  }
 }
 
 function statusClass(status) {
@@ -3442,6 +3468,1078 @@ function renderTemperatureAnomalyPanel(response) {
   return panel;
 }
 
+function setupOccupancyExpand() {
+  const btn = $("occupancy-expand-btn");
+  const region = $("occupancy-region");
+  if (!btn || !region || btn.dataset.wired) return;
+  btn.dataset.wired = "1";
+  const setExpanded = (on) => {
+    region.classList.toggle("occupancy-region--expanded", on);
+    if (on) {
+      region.setAttribute("role", "region");
+      region.setAttribute("aria-label", "\uc7ac\uc2e4/\ube44\uc7ac\uc2e4 \ud0c0\uc784\ub77c\uc778 \ud655\ub300");
+    } else {
+      region.removeAttribute("role");
+      region.removeAttribute("aria-label");
+    }
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.textContent = on ? "\u2935 \uCD95\uC18C" : "\u2934 \uD655\uB300";
+    const chart = $("occupancy-chart");
+    if (chart) {
+      // expand: let the CSS flex own the chart height (clear the P7-M1 row-count inline min-height that would
+      // otherwise pin the chart short + overflow the fixed column); collapse: restore the saved inline floor.
+      if (on) {
+        chart.dataset.savedMinHeight = chart.style.minHeight || "";
+        chart.style.minHeight = "";
+      } else {
+        chart.style.minHeight = chart.dataset.savedMinHeight || "";
+      }
+    }
+    if (window.Plotly && chart && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {   // measure the new flex height before resizing, then re-pin the cursor
+        if ($("occupancy-chart")) window.Plotly.Plots.resize($("occupancy-chart"));
+        applyOccupancyFrame();
+      });
+    }
+  };
+  btn.addEventListener("click", () => {
+    setExpanded(!region.classList.contains("occupancy-region--expanded"));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && region.classList.contains("occupancy-region--expanded")) {
+      setExpanded(false);
+    }
+  });
+}
+
+function renderOccupancyControls(response) {
+  const host = $("occupancy-controls-host");
+  const occ = response && response.raw ? response.raw.occupancy : null;
+  if (!host || !occ) return;
+  setupOccupancyExpand();
+  host.innerHTML = "";
+  const occState = occupancyState();
+
+  const decodeWrap = document.createElement("label");
+  decodeWrap.className = "occupancy-decode-select";
+  decodeWrap.append(document.createTextNode("decode"));
+  const select = document.createElement("select");
+  (occ.available_decode_modes || ["door_reset"]).forEach((mode) => {
+    const option = document.createElement("option");
+    option.value = mode;
+    const leak = mode === "teacher" || mode === "trivial";
+    option.textContent = leak ? `${mode} (GT-leak \uCC38\uACE0\uC6A9, \uBC30\uD3EC \uAE08\uC9C0)` : mode;
+    if (mode === occ.decode_mode) option.selected = true;
+    select.appendChild(option);
+  });
+  select.disabled = isBusy();
+  select.addEventListener("change", () => {
+    occState.decodeMode = select.value;
+    runSelectedUsecase();
+  });
+  decodeWrap.appendChild(select);
+  host.appendChild(decodeWrap);
+
+  const sensors = occ.sensors || [];
+  const allIds = sensors.map((s) => s.type_id).sort((a, b) => a - b);
+  const availableCombos = occ.available_combos || [];
+  const deviceState = occState.deviceState || (occState.deviceState = {});
+  const toggles = document.createElement("div");
+  toggles.className = "occupancy-sensor-toggles";
+  // One group per capability; per-DEVICE checkboxes (anonymized channel labels). The model masks at the
+  // capability level, so device toggles fold down: a capability drops only when ALL its devices are off.
+  sensors.forEach((sensor) => {
+    const group = document.createElement("div");
+    group.className = "occupancy-device-group";
+    const cap = document.createElement("span");
+    cap.className = "occupancy-device-cap";
+    cap.textContent = sensor.display_name || sensor.capability;
+    group.appendChild(cap);
+    const devices = sensor.devices && sensor.devices.length ? sensor.devices : [sensor.capability];
+    devices.forEach((label) => {
+      if (deviceState[label] === undefined) deviceState[label] = true;
+      const item = document.createElement("label");
+      item.className = "occupancy-device-toggle";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = deviceState[label] !== false;
+      box.disabled = isBusy();
+      box.addEventListener("change", () => {
+        const prev = deviceState[label];
+        deviceState[label] = box.checked;
+        const ids = window.TSFMOccupancyUtils.activeCapabilityIds(sensors, deviceState);
+        if (!ids.length) {
+          box.checked = true;
+          deviceState[label] = true;
+          return;
+        }
+        // upload mode is combo-invariant (the Tier-1 stub timeline doesn't depend on the combo), so skip
+        // the committed-artifact combo gate -- a device toggle there just filters the row in the figure.
+        if (occState.source !== "upload"
+            && !window.TSFMOccupancyUtils.isComboAvailable(ids, allIds, availableCombos)) {
+          setStatus("이 센서 조합은 예시 아티팩트에 없습니다.", "warn");
+          box.checked = prev !== false;
+          deviceState[label] = prev;
+          return;
+        }
+        occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
+        renderOccupancySensors();  // re-plot the panel so this device's ROW appears/disappears live
+        runSelectedUsecase();
+      });
+      const txt = document.createElement("span");
+      txt.textContent = label;
+      item.append(box, txt);
+      group.appendChild(item);
+    });
+    toggles.appendChild(group);
+  });
+  host.appendChild(toggles);
+
+  const pbState = occupancyPlaybackState();
+  const stepCount = (occ.steps_columns.p_occupy || []).length;
+  const pbRow = document.createElement("div");
+  pbRow.className = "occupancy-playback";
+
+  const playBtn = document.createElement("button");
+  playBtn.type = "button";
+  playBtn.id = "occupancy-play-btn";
+  playBtn.className = "occupancy-play-btn";
+  playBtn.textContent = pbState.playing ? "⏸ 일시정지" : "▶ 재생";
+  playBtn.disabled = isBusy();
+  playBtn.addEventListener("click", () => {
+    const pb = occupancyPlaybackState();
+    if (pb.playing) {
+      teardownOccupancyPlayback();
+    } else {
+      if (pb.timeline && pb.frac >= pb.timeline.n - 1) pb.frac = 0;
+      pb.revealActive = true;     // stream-reveal mode: clip prediction traces to the cursor
+      pb.lastRevealIdx = -1;
+      pb.playing = true;
+      pb.lastTs = window.performance ? performance.now() : 0;
+      applyOccupancyFrame();      // immediate feedback before the rAF loop
+      pb.rafId = requestAnimationFrame(occupancyPlaybackTick);
+      syncOccupancyPlayButton();
+    }
+  });
+  pbRow.appendChild(playBtn);
+
+  const speedSel = document.createElement("select");
+  speedSel.className = "occupancy-speed-select";
+  OCCUPANCY_SPEEDS.forEach((s) => {
+    const opt = document.createElement("option");
+    opt.value = String(s);
+    opt.textContent = `${s}x`;
+    if (s === pbState.speed) opt.selected = true;
+    speedSel.appendChild(opt);
+  });
+  speedSel.addEventListener("change", () => {
+    occupancyPlaybackState().speed = Number(speedSel.value);
+  });
+  const speedWrap = document.createElement("label");
+  speedWrap.className = "occupancy-speed-wrap";
+  speedWrap.append(document.createTextNode("배속"), speedSel);
+  pbRow.appendChild(speedWrap);
+
+
+  const scrub = document.createElement("input");
+  scrub.type = "range";
+  scrub.id = "occupancy-scrub";
+  scrub.className = "occupancy-playback-scrub";
+  scrub.setAttribute("aria-label", "\uc7ac\uc0dd \uc704\uce58");
+  scrub.min = "0";
+  scrub.max = String(Math.max(0, stepCount - 1));
+  scrub.step = "1";
+  scrub.value = String(Math.round(pbState.frac));
+  scrub.addEventListener("input", () => {
+    const pb = occupancyPlaybackState();
+    pb.revealActive = true;   // scrubbing reveals up to the chosen point
+    pb.frac = Number(scrub.value);
+    applyOccupancyFrame();
+  });
+  pbRow.appendChild(scrub);
+
+  const readout = document.createElement("span");
+  readout.id = "occupancy-playback-time";
+  readout.className = "occupancy-playback-time";
+  pbRow.appendChild(readout);
+
+  host.appendChild(pbRow);
+
+  // --- Unified "\ubcf4\uae30 \uc635\uc158" (view options) box: 3 orthogonal toggles (sensors / GT / follow) ---
+  const opts = document.createElement("div");
+  opts.className = "occupancy-options";
+  opts.setAttribute("role", "group");
+  opts.setAttribute("aria-label", "\ubcf4\uae30 \uc635\uc158");
+  const optsTitle = document.createElement("span");
+  optsTitle.className = "occupancy-options-title";
+  optsTitle.textContent = "\ubcf4\uae30 \uc635\uc158";
+  opts.appendChild(optsTitle);
+  const optsGrid = document.createElement("div");
+  optsGrid.className = "occupancy-options-grid";
+  const makeOccOption = (labelText, checked, onChange) => {
+    const lab = document.createElement("label");
+    lab.className = "occupancy-option";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = checked;
+    box.disabled = isBusy();
+    box.addEventListener("change", () => onChange(box.checked));
+    const span = document.createElement("span");
+    span.textContent = labelText;
+    lab.append(box, span);
+    return lab;
+  };
+  // (1) \uc785\ub825 \uc13c\uc11c (input sensors) default ON -> collapses the per-device rows when off
+  optsGrid.appendChild(makeOccOption("\uc785\ub825 \uc13c\uc11c", occState.showSensors, (on) => {
+    occupancyState().showSensors = on;
+    renderOccupancySensors();
+  }));
+  // (2) \uc815\ub2f5 \ud45c\uc2dc (show GT) default ON -> occupancy band + door 3-class GT, all at once
+  optsGrid.appendChild(makeOccOption("\uc815\ub2f5 \ud45c\uc2dc", occState.showGroundTruth !== false, (on) => {
+    occupancyState().showGroundTruth = on;
+    applyOccupancyGtVisibility();
+  }));
+  // (3) \ub530\ub77c\uac00\uae30 (follow) default OFF -> moving real-time window; INDEPENDENT of GT
+  optsGrid.appendChild(makeOccOption("\ub530\ub77c\uac00\uae30", pbState.follow, (on) => {
+    occupancyPlaybackState().follow = on;
+    applyOccupancyFrame();   // re-asserts the range + window ticks (works paused or playing)
+  }));
+  opts.appendChild(optsGrid);
+  host.appendChild(opts);
+}
+
+// Show/hide ALL ground-truth overlays at once: the occupancy GT shading band (layout rect shapes, layer
+// "below") + the event-GT traces (door verticals + GT enter/leave marks). Uses per-shape `visible` (NEVER
+// splices shapes) so the cursor=shapes[len-1] / pulse=len-2 / glow=len-3 indices + the name-keyed reveal
+// (disjoint from GT) stay valid -- no plot()/init/rAF churn.
+function applyOccupancyGtVisibility() {
+  const gd = $("occupancy-chart");
+  if (!gd || !window.Plotly || !gd.data || !gd.layout) return;
+  const show = occupancyState().showGroundTruth !== false;
+  const idxs = [];
+  gd.data.forEach((tr, i) => { if (OCC_GT_TRACE_NAMES.has(tr.name)) idxs.push(i); });
+  if (idxs.length) window.Plotly.restyle(gd, { visible: !!show }, idxs);
+  const shapes = gd.layout.shapes || [];
+  const patch = {};
+  shapes.forEach((sh, i) => {
+    if (sh && sh.type === "rect" && sh.layer === "below") patch[`shapes[${i}].visible`] = show;
+  });
+  if (Object.keys(patch).length) window.Plotly.relayout(gd, patch);
+}
+
+function setupOccupancyClickInspect() {
+  // Click a point -> show ALL values at that step. Map click->step by x->nearest timestamp_unix (NOT
+  // pointIndex: the continuous curves are decimated, so pointIndex is a strided index).
+  const gd = $("occupancy-chart");
+  if (!gd || !gd.on || gd.dataset.clickWired) return;
+  gd.dataset.clickWired = "1";
+  const toMs = (v) => (typeof v === "number" ? v : Date.parse(v));
+  gd.on("plotly_click", (ev) => {
+    if (!ev || !ev.points || !ev.points.length || !window.TSFMOccupancyUtils) return;
+    const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+      ? state.lastUsecaseResponse.raw.occupancy : null;
+    if (!occ || !occ.steps_columns || !occ.steps_columns.timestamp_unix) return;
+    const idx = window.TSFMOccupancyUtils.nearestIndex(occ.steps_columns.timestamp_unix, toMs(ev.points[0].x));
+    renderOccupancyInspect(idx);
+    const pb = occupancyPlaybackState();
+    if (!pb.playing && pb.timeline) {  // snap the cursor to the inspected step when paused
+      pb.frac = idx;
+      applyOccupancyFrame();
+    }
+  });
+  gd.on("plotly_doubleclick", () => {
+    const card = $("occupancy-inspect");
+    if (card) {
+      card.hidden = true;
+      delete card.dataset.stepIdx;
+    }
+  });
+}
+
+function renderOccupancyInspect(idx) {
+  // F5: a premium "\uc608\uce21 \uc0c1\uc138" card -- GT vs prediction face-off with confidence + a segmented
+  // event-probability bar. Click maps to idx via nearestIndex (curves are decimated); refreshes on decode/combo.
+  const card = $("occupancy-inspect");
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  if (!card || !occ || !occ.steps_columns) return;
+  const sc = occ.steps_columns;
+  const n = (sc.p_occupy || []).length;
+  if (!(idx >= 0 && idx < n)) { card.hidden = true; return; }
+  const at = (col) => (col && col[idx] != null ? col[idx] : null);
+  const num = (v, d) => (v == null ? "--" : Number(v).toFixed(d == null ? 3 : d));
+  const occWord = (v) => (v != null && v >= 0.5 ? "\uc7ac\uc2e4" : "\ube44\uc7ac\uc2e4");
+  const EVKO = { stay: "\uc815\uc801", enter: "\uadc0\uac00", leave: "\uc678\ucd9c" };
+  const evName = (s) => (s == null ? "--" : (EVKO[String(s)] || String(s)));
+  const el = (tag, cls, txt) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  };
+  const verdictChip = (ok) => el("span", `occupancy-chip ${ok ? "is-ok" : "is-err"}`, ok ? "\u2713" : "\u2717");
+
+  const pOcc = at(sc.p_occupy);
+  const occupied = pOcc != null && pOcc >= 0.5;
+  const occCorrect = at(sc.correct_occupancy);
+  card.hidden = false;
+  card.dataset.stepIdx = String(idx);
+  card.classList.toggle("is-correct", occCorrect != null && occCorrect >= 0.5);
+  card.classList.toggle("is-wrong", occCorrect != null && occCorrect < 0.5);
+  card.innerHTML = "";
+
+  // --- header: title + timestamp + step badge + overall verdict + close ---
+  // Header is deliberately DISTINCT from the live status card: a "\uc120\ud0dd \uc2dc\uc810 \ubd84\uc11d" kicker + a big
+  // mono timestamp (a FROZEN step T) + a "live\uc640\uc758 \ucc28\uc774" delta chip so it never reads as "now".
+  const head = el("div", "occupancy-inspect-head");
+  const idblk = el("div", "occupancy-inspect-idblk");
+  idblk.append(el("span", "occupancy-inspect-kicker", "\ud83d\udd0d \uc120\ud0dd \uc2dc\uc810 \ubd84\uc11d"));
+  idblk.append(el("span", "occupancy-inspect-bigts",
+    sc.timestamp && sc.timestamp[idx] != null ? String(sc.timestamp[idx]) : `step ${idx}`));
+  head.append(idblk);
+  head.append(el("span", "occ-pred__step", `${idx + 1}/${n}`));
+  const nowIdx = Math.round(occupancyPlaybackState().frac || 0);
+  const tu = sc.timestamp_unix;
+  if (tu && tu[idx] != null && tu[nowIdx] != null && idx !== nowIdx) {
+    const dMin = Math.round((Number(tu[nowIdx]) - Number(tu[idx])) / 60);
+    head.append(el("span", "occupancy-inspect-delta",
+      dMin > 0 ? `live\ubcf4\ub2e4 ${dMin}\ubd84 \uc804` : `live\ubcf4\ub2e4 ${-dMin}\ubd84 \ud6c4`));
+  } else {
+    head.append(el("span", "occupancy-inspect-delta is-now", "\uc9c0\uae08\uacfc \ub3d9\uc77c"));
+  }
+  if (occCorrect != null) {
+    head.append(el("span", `occ-pred__verdict ${occCorrect >= 0.5 ? "is-ok" : "is-err"}`,
+      occCorrect >= 0.5 ? "\uc815\ub2f5 \uc77c\uce58" : "\uc815\ub2f5 \ubd88\uc77c\uce58"));
+  }
+  const close = el("button", "occupancy-inspect-close", "\u00d7");
+  close.type = "button";
+  close.addEventListener("click", () => { card.hidden = true; delete card.dataset.stepIdx; });
+  head.append(close);
+  card.appendChild(head);
+
+  // --- occupancy face-off: GT vs prediction + confidence bar ---
+  const occBlk = el("div", "occ-pred__occ");
+  const gtCol = el("div", "occ-pred__col occ-pred__col--gt");
+  gtCol.append(el("span", "occ-pred__coltag", "\uc815\ub2f5(GT)"));
+  gtCol.append(el("span", "occ-pred__big", occWord(at(sc.y_state))));
+  const prCol = el("div", "occ-pred__col occ-pred__col--pred");
+  const prTop = el("div", "occ-pred__predtop");
+  prTop.append(el("span", "occ-pred__coltag", "\uc608\uce21"));
+  prTop.append(el("span", `occ-pred__big ${occupied ? "is-occ" : "is-vac"}`, occWord(pOcc)));
+  if (occCorrect != null) prTop.append(verdictChip(occCorrect >= 0.5));
+  prCol.append(prTop);
+  const bar = el("div", "occ-pred__bar");
+  const fill = el("i", occupied ? "is-occ" : "is-vac");
+  fill.style.width = `${Math.round((pOcc == null ? 0 : pOcc) * 100)}%`;
+  bar.append(fill, el("b", "occ-pred__bartick"));   // <b> = the 50% threshold marker
+  prCol.append(bar);
+  prCol.append(el("span", "occ-pred__barnote", `\ud655\uc2e0\ub3c4 p=${num(pOcc, 2)}`));
+  occBlk.append(gtCol, prCol);
+  card.appendChild(occBlk);
+
+  // --- event face-off: GT vs predicted + segmented stay/enter/leave probability bar ---
+  const evBlk = el("div", "occ-pred__event");
+  const evHead = el("div", "occ-pred__evhead");
+  evHead.append(el("span", "occ-pred__evlabel",
+    `\uc774\ubca4\ud2b8 \u00b7 \uc815\ub2f5 ${evName(at(sc.y_event_name))} \u2192 \uc608\uce21 ${evName(at(sc.pred_event_name))}`));
+  const evCorrect = at(sc.correct_event);
+  if (evCorrect != null) evHead.append(verdictChip(evCorrect >= 0.5));
+  evBlk.append(evHead);
+  const seg = el("div", "occ-pred__segbar");
+  const mkSeg = (cls, v, label) => {
+    const s = el("i", cls);
+    s.style.flex = String(Math.max(0, v == null ? 0 : v));
+    s.title = `${label} ${num(v, 2)}`;
+    return s;
+  };
+  seg.append(
+    mkSeg("seg-stay", at(sc.p_stay), "\uc815\uc801"),
+    mkSeg("seg-enter", at(sc.p_enter), "\uadc0\uac00"),
+    mkSeg("seg-leave", at(sc.p_leave), "\uc678\ucd9c"),
+  );
+  evBlk.append(seg);
+  const segLegend = el("div", "occ-pred__seglegend",
+    `\uc815\uc801 ${num(at(sc.p_stay), 2)} \u00b7 \uadc0\uac00 ${num(at(sc.p_enter), 2)} \u00b7 \uc678\ucd9c ${num(at(sc.p_leave), 2)}`);
+  evBlk.append(segLegend);
+  card.appendChild(evBlk);
+
+  // --- sensors at this step (per-device, via nearestIndex on the sensor grid) ---
+  const sensBlk = el("div", "occ-pred__sensors");
+  const cache = occupancyState().sensorCache;
+  if (cache && cache.columns && cache.columns.timestamp_unix && window.TSFMOccupancyUtils) {
+    const tMs = (sc.timestamp_unix && window.TSFMOccupancyUtils.isIndexSurrogate(sc.timestamp_unix))
+      ? idx   // surrogate: the step IS its own index; match the sensor grid 1:1 (no *1000)
+      : (sc.timestamp_unix ? Number(sc.timestamp_unix[idx]) : idx) * 1000;
+    const j = window.TSFMOccupancyUtils.nearestIndex(cache.columns.timestamp_unix, tMs);
+    (cache.devices || cache.capabilities || []).forEach((dev) => {
+      const col = cache.columns[dev];
+      const chipEl = el("span", "occ-pred__senschip");
+      chipEl.append(el("b", null, dev), document.createTextNode(" " + (col && col[j] != null ? num(col[j], 2) : "--")));
+      sensBlk.append(chipEl);
+    });
+  } else {
+    sensBlk.append(el("span", "occ-pred__senshint",
+      "(\uc13c\uc11c \ubbf8\ub85c\ub4dc \u2014 '\uc785\ub825 \uc13c\uc11c \ubcf4\uae30'\ub97c \ucf1c\uc138\uc694)"));
+  }
+  card.appendChild(sensBlk);
+}
+
+function occupancyChartColors() {
+  return {
+    band: getCssVar("--occ-band", "rgba(168, 192, 224, 0.55)"),
+    line: getCssVar("--chart-line", "#1f4e79"),
+    enter: getCssVar("--ok", "#2e7d32"),
+    leave: getCssVar("--err", "#c62828"),
+    other: getCssVar("--accent", "#7f3f98"),
+    stayLine: getCssVar("--muted", "#9e9e9e"),
+    stayFill: "rgba(158, 158, 158, 0.20)",
+  };
+}
+
+const OCCUPANCY_MS_PER_STEP = 600;  // display cadence at 1x speed (decoupled from the data's 300s grid)
+const OCCUPANCY_SPEEDS = [1, 2, 4, 8, 16, 32];
+// Streaming reveal: the prediction traces are progressively shown up to the cursor; GT band/door/marks
+// stay full. Registered per Plotly div so M5's per-sensor panel plugs into the SAME clock.
+const OCCUPANCY_REVEAL_NAMES = ["p_occupy", "stay", "enter", "leave"];
+// ground-truth overlays hidden when the GT toggle is off: the door-event verticals + the event GT marks.
+const OCC_GT_TRACE_NAMES = new Set(["door\u00b7enter", "door\u00b7leave", "door", "GT enter", "GT leave"]);
+// prefers-reduced-motion (read LIVE each frame so a mid-session preference change is honored): drives the
+// sensor leading-edge glow (static when reduced) + the conf-number tween.
+const OCC_RM_MQ = (typeof window !== "undefined" && window.matchMedia)
+  ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+function occReducedMotion() { return !!(OCC_RM_MQ && OCC_RM_MQ.matches); }
+
+function registerOccupancyReveal(gd, names) {
+  const traces = [];
+  const data = gd && gd.data ? gd.data : [];
+  data.forEach((tr, i) => {
+    if (names.includes(tr.name) && Array.isArray(tr.x) && Array.isArray(tr.y)) {
+      traces.push({ index: i, x: tr.x.slice(), y: tr.y.slice() });  // store the FULL arrays
+    }
+  });
+  return { gd, traces };
+}
+
+function revealOccupancyUpTo(idx) {
+  const pb = occupancyPlaybackState();
+  const n = pb.timeline ? pb.timeline.n : 0;
+  (pb.reveals || []).forEach((reg) => {
+    if (!reg.gd || !reg.traces.length || !window.Plotly) return;
+    const xs = [];
+    const ys = [];
+    const tis = [];
+    reg.traces.forEach((t) => {
+      const len = t.x.length;
+      const s = n > 1 ? Math.ceil((idx / (n - 1)) * (len - 1)) : len - 1; // ceil: never behind the cursor
+      const cut = Math.max(0, Math.min(len - 1, s)) + 1;
+      xs.push(t.x.slice(0, cut));
+      ys.push(t.y.slice(0, cut));
+      tis.push(t.index);
+    });
+    window.Plotly.restyle(reg.gd, { x: xs, y: ys }, tis);
+  });
+}
+
+function occupancyPlaybackState() {
+  if (!state.occupancyPlayback) {
+    state.occupancyPlayback = {
+      playing: false, speed: 8, frac: 0, follow: false, windowSteps: 288,
+      rafId: null, lastTs: 0, timeline: null, cursors: [],
+      revealActive: false, lastRevealIdx: -1, reveals: [],
+      pulse: null, pulseIdx: -1, doorIdxs: [], doorEvent: {},
+      lastStatusIdx: -1, lastStatusState: null,
+      sensorGd: null, sensorGlowIdx: -1, sensorRowNames: [],
+      confShown: null, confLast: null,
+    };
+  }
+  return state.occupancyPlayback;
+}
+
+function cancelOccupancyRaf() {
+  const pb = occupancyPlaybackState();
+  if (pb.rafId != null) {
+    cancelAnimationFrame(pb.rafId);
+    pb.rafId = null;
+  }
+}
+
+function teardownOccupancyPlayback() {
+  cancelOccupancyRaf();
+  const pb = occupancyPlaybackState();
+  pb.playing = false;
+  pb.pulse = null;
+  applyOccupancyFrame();  // clear the pulse + re-assert the cursor at the paused position
+  syncOccupancyPlayButton();
+}
+
+function renderOccupancyChart(response) {
+  if (!window.TSFMOccupancyUtils) return;
+  const occ = response && response.raw ? response.raw.occupancy : null;
+  const region = $("occupancy-region");
+  if (!occ || !occ.steps_columns || !$("occupancy-chart")) return;
+  if (region && region.hidden) return;  // don't plot into a hidden (0-width) region
+  cancelOccupancyRaf();  // re-render (decode/theme): drop the old rAF; re-armed in init below
+  const colors = occupancyChartColors();
+  const steps = occ.steps_columns;
+  const pb = occupancyPlaybackState();
+  const PB = window.TSFMOccupancyPlayback;
+  let playback = null;
+  if (PB) {
+    pb.timeline = PB.playbackTimeline(steps);
+    if (pb.frac > pb.timeline.n - 1) pb.frac = pb.timeline.n - 1;
+    if (pb.frac < 0) pb.frac = 0;
+    pb.doorIdxs = [];          // door/contact step indices (+ GT event code) for the playback pulse
+    pb.doorEvent = {};
+    const doorCol = steps.door_event_exists || [];
+    const yevCol = steps.y_event || [];
+    for (let di = 0; di < doorCol.length; di += 1) {
+      if (Number(doorCol[di]) > 0.5) {
+        pb.doorIdxs.push(di);
+        pb.doorEvent[di] = Number(yevCol[di]) || 0;
+      }
+    }
+    playback = {
+      // not actively revealing (fresh render): park the cursor at the end so the FULL curve shows
+      x: pb.revealActive ? PB.frameAt(pb.timeline, pb.frac).x : pb.timeline.t1,
+      cursorColor: getCssVar("--accent", "#2866cc"),
+    };
+  }
+  const sensorArg = occupancySensorArg();   // the SELECTED device rows render INSIDE the unified figure
+  pb.sensorRowNames = sensorArg ? sensorArg.devices.slice() : [];
+  const chartEl = $("occupancy-chart");
+  const nRows = pb.sensorRowNames.length;
+  if (chartEl) {
+    // Plotly.react can leave ghost y-axes when the row COUNT changes (toggle sensors / device on-off); purge
+    // so the next react starts clean. Same-count re-renders (decode/theme) skip the purge -> react preserves.
+    if (chartEl.dataset.occRows != null && Number(chartEl.dataset.occRows) !== nRows && window.Plotly) {
+      window.Plotly.purge(chartEl);                 // purge drops Plotly event handlers -> clear the wiring
+      delete chartEl.dataset.clickWired;            // flags so click-inspect + region-select REATTACH below
+      delete chartEl.dataset.regionWired;
+    }
+    chartEl.dataset.occRows = String(nRows);
+    const wouldBe = nRows ? `${window.TSFMOccupancyUtils.occChartMinHeight(nRows)}px` : "";  // occ+event fixed; rows grow
+    if (chartEl.closest(".occupancy-region--expanded")) {
+      chartEl.dataset.savedMinHeight = wouldBe;   // expanded: CSS flex owns the height; just track for collapse
+    } else {
+      chartEl.style.minHeight = wouldBe;
+    }
+  }
+  plot(
+    "occupancy-chart",
+    window.TSFMOccupancyUtils.buildUnifiedTraces(steps, sensorArg, colors),
+    "",  // no in-chart title -> no overlap with the legend; the region header + decode badge name the panel
+    window.TSFMOccupancyUtils.buildUnifiedLayout(steps, sensorArg, colors, playback),
+  );
+  const badge = $("occupancy-decode-badge");
+  if (badge) {  // cross-fade + a one-shot pop so a decode-mode change is SEEN
+    badge.textContent = occ.decode_mode;
+    badge.classList.remove("is-updated");
+    void badge.offsetWidth;
+    badge.classList.add("is-updated");
+  }
+  initOccupancyPlayback();
+  applyOccupancyGtVisibility();   // re-assert the GT on/off toggle after any rebuild
+  buildOccupancyStatusCard();
+  setupOccupancyRegionSelect();
+  setupOccupancyClickInspect();
+  const inspectCard = $("occupancy-inspect");
+  if (inspectCard && !inspectCard.hidden && inspectCard.dataset.stepIdx) {
+    renderOccupancyInspect(Number(inspectCard.dataset.stepIdx));  // refresh open card on decode/combo change
+  }
+}
+
+// P15-M1: render the partial frame accumulated so far. We synthesize a minimal UsecaseResponse-shaped
+// object from the growing steps_columns (+ summary scalars once they arrive) and hand it to the normal
+// renderOccupancyChart, so the GROWING chart reuses the full unified-figure path. The fresh render parks
+// the cursor at the data END (revealActive false), so each re-render naturally shows the live edge with
+// NO auto-animation. We do NOT start playback. No-op when streaming was cleared (done/error).
+function renderOccupancyStreaming() {
+  const stream = state.occStream;
+  if (!stream) return;
+  const summary = stream.summary || {};
+  const partial = {
+    usecase_id: "occupancy_classification",
+    text_description: "",
+    raw: {
+      occupancy: {
+        decode_mode: summary.decode_mode || stream.meta.decode_mode,
+        steps_columns: stream.acc,
+        label: summary.label,
+        confidence: summary.confidence,
+        metrics: summary.metrics,
+        events: summary.events,
+      },
+    },
+  };
+  // Defensive: make sure the region is visible before we render (renderOccupancyChart early-returns on a
+  // hidden region). The visibility fix in renderUsecaseResult normally unhid it on `ready`, but guard the
+  // render-order here too so a partial frame always paints.
+  const reg = $("occupancy-region");
+  if (reg && reg.hidden) reg.hidden = false;
+  renderOccupancyChart(partial);
+}
+
+function setupOccupancyRegionSelect() {
+  // Team request: drag-select a region -> a readout of GT occupancy vs p_occupy for that window (GT stays
+  // SHADING on the chart). Only responds to a USER zoom to a sub-window when paused, not playback relayouts.
+  const gd = $("occupancy-chart");
+  if (!gd || !gd.on || gd.dataset.regionWired) return;
+  gd.dataset.regionWired = "1";
+  gd.on("plotly_relayout", (ev) => {
+    const out = $("occupancy-region-stats");
+    if (!out || !window.TSFMOccupancyUtils) return;
+    const pb = occupancyPlaybackState();
+    if (pb.playing) return;  // ignore programmatic relayouts while streaming
+    const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+      ? state.lastUsecaseResponse.raw.occupancy : null;
+    if (!occ || !occ.steps_columns) return;
+    const toMs = (v) => (typeof v === "number" ? v : Date.parse(v));
+    let x0 = ev["xaxis.range[0]"];
+    let x1 = ev["xaxis.range[1]"];
+    if (x0 == null && Array.isArray(ev["xaxis.range"])) {
+      x0 = ev["xaxis.range"][0];
+      x1 = ev["xaxis.range"][1];
+    }
+    const t0 = pb.timeline ? pb.timeline.t0 : null;
+    const t1 = pb.timeline ? pb.timeline.t1 : null;
+    if (ev["xaxis.autorange"] || x0 == null || x1 == null || t0 == null) {
+      out.textContent = "";
+      return;
+    }
+    const eps = (t1 - t0) * 0.005;
+    if (!(toMs(x0) > t0 + eps || toMs(x1) < t1 - eps)) {  // full window (not a user zoom)
+      out.textContent = "";
+      return;
+    }
+    const s = window.TSFMOccupancyUtils.regionStats(occ.steps_columns, toMs(x0), toMs(x1));
+    if (!s) {
+      out.textContent = "";
+      return;
+    }
+    const pct = (f) => (f == null ? "--" : `${Math.round(f * 100)}%`);
+    out.textContent = `선택 구간 · ${s.count} step · GT 재실 ${pct(s.gtOccupiedFrac)}`
+      + ` · 평균 p_occupy ${s.meanPOccupy.toFixed(2)} · 정확도 ${pct(s.accuracy)}`;
+  });
+}
+
+function initOccupancyPlayback() {
+  const gd = $("occupancy-chart");
+  const pb = occupancyPlaybackState();
+  if (!window.TSFMOccupancyPlayback || !gd || !gd.layout || !Array.isArray(gd.layout.shapes)) return;
+  pb.cursors = [{ gd, idx: gd.layout.shapes.length - 1 }];  // ONE gd: occupancy + event + device rows share it
+  pb.pulseIdx = gd.layout.shapes.length - 2;                // pulse = len-2; the leading glow (when device
+  pb.sensorGd = gd;                                         // rows exist) = len-3, both fold into the cursor
+  pb.sensorGlowIdx = (pb.sensorRowNames && pb.sensorRowNames.length) ? gd.layout.shapes.length - 3 : -1;
+  // ONE reveal registration over the unified figure: the occupancy prediction curves AND every selected row
+  pb.reveals = [registerOccupancyReveal(gd, OCCUPANCY_REVEAL_NAMES.concat(pb.sensorRowNames || []))];
+  pb.lastRevealIdx = -1;
+  pb.lastTickRange = null;   // a rebuild restored full-range ticks -> force the next frame to re-assert them
+  applyOccupancyFrame();
+  syncOccupancyPlayButton();
+  if (pb.playing) {
+    pb.lastTs = window.performance ? performance.now() : 0;
+    pb.rafId = requestAnimationFrame(occupancyPlaybackTick);
+  }
+}
+
+function doorPulseColor(code) {
+  const c = occupancyChartColors();
+  if (code === 2) return c.enter;
+  if (code === 1) return c.leave;
+  return c.other;
+}
+
+// One reserved pulse shape on the main chart; opacity decays over ~400ms. Folded into the cursor relayout.
+function occupancyPulsePatch(pb, now) {
+  if (pb.pulseIdx < 0) return null;
+  const k = `shapes[${pb.pulseIdx}]`;
+  if (!pb.pulse) return { [`${k}.opacity`]: 0 };
+  const age = now - pb.pulse.t0;
+  if (age >= 400) {
+    pb.pulse = null;
+    return { [`${k}.opacity`]: 0 };
+  }
+  return {
+    [`${k}.opacity`]: 0.55 * (1 - age / 400),
+    [`${k}.x0`]: pb.pulse.x,
+    [`${k}.x1`]: pb.pulse.x,
+    [`${k}.line.color`]: pb.pulse.color,
+  };
+}
+
+function applyOccupancyFrame() {
+  const PB = window.TSFMOccupancyPlayback;
+  const pb = occupancyPlaybackState();
+  if (!PB || !pb.timeline || !pb.cursors || !pb.cursors.length) return;
+  const fr = PB.frameAt(pb.timeline, pb.frac);
+  const now = window.performance ? performance.now() : 0;
+  // door/contact pulse: flash on the integer-step crossing while playing, then fade ~400ms
+  if (pb.playing && pb.lastRevealIdx >= 0 && fr.index !== pb.lastRevealIdx && PB.doorCrossing) {
+    const d = PB.doorCrossing(pb.doorIdxs, pb.lastRevealIdx, fr.index);
+    if (d >= 0) {
+      pb.pulse = { x: pb.timeline.xs[d], color: doorPulseColor(pb.doorEvent[d]), t0: now };
+      flashOccupancyToast(pb.doorEvent[d]);   // P5-M5: mirror the chart pulse as a status-card toast
+    }
+  }
+  const pulsePatch = occupancyPulsePatch(pb, now);
+  // window stays LOCKED to [t0,t1] (epoch ms): follow shows a sub-window clamped inside it, otherwise the
+  // full fixed window. Re-asserting every frame stops autorange from ever drifting (e.g. back to 1970).
+  const t0 = pb.timeline.t0;
+  const t1 = pb.timeline.t1;
+  const win = PB.windowRange(pb.timeline, fr.x, pb.follow, pb.windowSteps);
+  const range = win ? [Math.max(t0, win[0]), Math.min(t1, win[1])] : [t0, t1];
+  // Re-assert daily DATE ticks for the CURRENT range. The locked FULL-range array ticks (P6-M1 bulletproof
+  // axis) otherwise snap a follow sub-window back to full on the same relayout -> they must AGREE with `range`.
+  // Only recompute/re-apply when the range actually CHANGED (range key) so a constant range (paused, or
+  // follow-off playback) never re-draws ticks every frame; a follow window that slides updates each frame.
+  const U = window.TSFMOccupancyUtils;
+  // Date axis (+ daily ticks, + type:"date" pin) ONLY when steps carry REAL epoch timestamps. With the
+  // index surrogate (timestamp_unix 0..N-1) the axis is a plain linear index: forcing type:"date"/ticks
+  // over a 0..N-1 (1970) range thrashed the figure every frame (the flicker). Live mode emits real time,
+  // so this stays a date axis there; the guard only changes the no-timestamp fallback.
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  const realTime = !!(U && U.hasRealTimestamps && occ && U.hasRealTimestamps(occ.steps_columns));
+  const rangeKey = `${range[0]},${range[1]}`;
+  const dayTicks = (realTime && U.dailyDateTicks && rangeKey !== pb.lastTickRange)
+    ? U.dailyDateTicks(range) : null;
+  pb.lastTickRange = rangeKey;
+  pb.cursors.forEach((c, i) => {  // sync the "now" cursor + locked range on EVERY panel (main + sensor)
+    if (!c || !c.gd || c.idx < 0 || !window.Plotly) return;
+    const patch = {};
+    patch[`shapes[${c.idx}].x0`] = fr.x;
+    patch[`shapes[${c.idx}].x1`] = fr.x;
+    patch["xaxis.range"] = range;
+    patch["xaxis.autorange"] = false;  // pin: a range relayout must never re-enable autorange
+    if (realTime) {
+      patch["xaxis.type"] = "date";   // pin: a bare range relayout must never let autotype flip to linear
+      if (dayTicks) {                 // ticks AGREE with the window -> the follow sub-range survives the relayout
+        patch["xaxis.tickmode"] = "array";
+        patch["xaxis.tickvals"] = dayTicks.tickvals;
+        patch["xaxis.ticktext"] = dayTicks.ticktext;
+      }
+    }
+    if (i === 0 && pulsePatch) Object.assign(patch, pulsePatch);  // the pulse lives on the main chart only
+    if (c.gd === pb.sensorGd && pb.sensorGlowIdx >= 0 && PB.glowOpacity) {
+      const gi = pb.sensorGlowIdx;   // breathe the sensor "active now" leading-edge glow (O(1)/frame fold-in)
+      patch[`shapes[${gi}].x0`] = fr.x;
+      patch[`shapes[${gi}].x1`] = fr.x;
+      patch[`shapes[${gi}].opacity`] = PB.glowOpacity(now, pb.playing, occReducedMotion());
+      patch[`shapes[${gi}].line.color`] = getCssVar("--accent", "#2866cc");
+    }
+    window.Plotly.relayout(c.gd, patch);
+  });
+  if (pb.revealActive && fr.index !== pb.lastRevealIdx) {
+    pb.lastRevealIdx = fr.index;   // restyle only when the integer step changes (throttle)
+    revealOccupancyUpTo(fr.index);
+  }
+  updateOccupancyReadout(fr.index);
+  updateOccupancyStatusCard(fr.index);
+}
+
+function occupancyPlaybackTick(now) {
+  const PB = window.TSFMOccupancyPlayback;
+  const pb = occupancyPlaybackState();
+  if (!pb.playing || !pb.timeline || !PB) return;
+  const dt = Math.min(250, now - pb.lastTs);  // clamp so a backgrounded tab doesn't teleport the cursor
+  pb.lastTs = now;
+  pb.frac = PB.advanceFrac(pb.frac, dt, pb.speed, OCCUPANCY_MS_PER_STEP);
+  if (pb.frac >= pb.timeline.n - 1) {
+    pb.frac = pb.timeline.n - 1;
+    pb.playing = false;
+    applyOccupancyFrame();
+    syncOccupancyPlayButton();
+    return;
+  }
+  applyOccupancyFrame();
+  pb.rafId = requestAnimationFrame(occupancyPlaybackTick);
+}
+
+function syncOccupancyPlayButton() {
+  const btn = $("occupancy-play-btn");
+  if (!btn) return;
+  const pb = occupancyPlaybackState();
+  btn.textContent = pb.playing ? "⏸ 일시정지" : "▶ 재생";
+  btn.setAttribute("aria-pressed", pb.playing ? "true" : "false");
+  btn.classList.toggle("is-playing", pb.playing);
+}
+
+function updateOccupancyReadout(index) {
+  const scrub = $("occupancy-scrub");
+  const readout = $("occupancy-playback-time");
+  const pb = occupancyPlaybackState();
+  if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round(pb.frac));
+  if (scrub && pb.timeline) {  // gradient progress fill for the premium scrubber track
+    scrub.style.setProperty("--scrub-pct", String((pb.frac / Math.max(1, pb.timeline.n - 1)) * 100));
+  }
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  if (!readout || !occ || !occ.steps_columns) return;
+  const sc = occ.steps_columns;
+  const n = (sc.p_occupy || []).length;
+  const ts = sc.timestamp && sc.timestamp[index] != null ? sc.timestamp[index] : `step ${index}`;
+  const p = sc.p_occupy && sc.p_occupy[index] != null ? sc.p_occupy[index] : null;
+  const label = p != null && p >= 0.5 ? "재실" : "비재실";
+  const pText = p == null ? "--" : p.toFixed(2);
+  readout.textContent = `${ts} · ${index + 1}/${n} · ${label} (p=${pText})`;
+}
+
+// --- F6: Home-AI real-time status card. Built once; updated from the SAME playback clock as the cursor.
+const OCC_STATUS_CAP_NAME = { 0: "\uc6c0\uc9c1\uc784 \uac10\uc9c0", 1: "\ubb38 \uc5f4\ub9bc", 6: "\uc2a4\uc704\uce58 ON" };
+
+let occupancyToastTimer = null;
+
+// P5-M5 (F4): a slide-in toast in the status card when playback crosses a door event -- the moment is
+// felt, not just read. Triggered on the SAME doorCrossing detection that drives the chart's door pulse.
+function flashOccupancyToast(eventCode) {
+  const card = $("occupancy-status-card");
+  if (!card || card.hidden || card.dataset.built !== "1") return;
+  const toast = card.querySelector(".occ-status__toast");
+  if (!toast) return;
+  toast.textContent = eventCode === 2 ? "\ubc29\uae08 \ub204\uad70\uac00 \ub4e4\uc5b4\uc654\uc5b4\uc694"
+    : eventCode === 1 ? "\ubc29\uae08 \ub204\uad70\uac00 \ub098\uac14\uc5b4\uc694" : "\uc6c0\uc9c1\uc784 \uac10\uc9c0";
+  toast.classList.remove("occ-tick--2", "occ-tick--1");
+  if (eventCode === 2) toast.classList.add("occ-tick--2");
+  else if (eventCode === 1) toast.classList.add("occ-tick--1");
+  toast.hidden = false;
+  toast.classList.remove("is-show");
+  void toast.offsetWidth;          // restart the slide-in animation on a repeat crossing
+  toast.classList.add("is-show");
+  if (occupancyToastTimer) clearTimeout(occupancyToastTimer);
+  occupancyToastTimer = setTimeout(() => { toast.classList.remove("is-show"); }, 2600);
+}
+
+function buildOccupancyStatusCard() {
+  const card = $("occupancy-status-card");
+  if (!card) return;
+  if (card.dataset.built !== "1") {
+    card.innerHTML =
+      '<div class="occ-status__head">'
+      + '<span class="occ-status__live"><i class="occ-status__livedot"></i>LIVE \u00b7 \uc9c0\uae08</span>'
+      + '<span class="occ-status__clock">--</span></div>'
+      + '<span class="occ-status__sheen" aria-hidden="true"></span>'
+      + '<div class="occ-status__hero">'
+      + '<div class="occ-status__ring"><div class="occ-status__ring-fill"></div>'
+      + '<div class="occ-status__ring-hole"><span class="occ-status__ringpct">--</span></div></div>'
+      + '<div class="occ-status__herotext"><div class="occ-status__state"><span class="occ-status__dot"></span>'
+      + '<span class="occ-status__word">--</span><span class="occ-status__dwell"></span></div>'
+      + '<span class="occ-status__confnote">--</span></div>'
+      + '</div>'
+      + '<div class="occ-status__meta"><span class="occ-status__tod">--</span>'
+      + '<span class="occ-status__summary">--</span></div>'
+      + '<svg class="occ-status__spark" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">'
+      + '<line class="occ-status__spark-mid" x1="0" y1="14" x2="120" y2="14"></line>'
+      + '<polyline class="occ-status__spark-line" points=""></polyline>'
+      + '<circle class="occ-status__spark-dot" r="2.2"></circle></svg>'
+      + '<div class="occ-status__event" aria-live="polite">--</div>'
+      + '<div class="occ-status__chips"></div>'
+      + '<div class="occ-status__strip"></div>'
+      + '<div class="occ-status__foot"><span class="occ-status__badge">\uc77c\uc2dc\uc815\uc9c0</span></div>'
+      + '<div class="occ-status__toast" aria-live="assertive" hidden></div>';
+    card.dataset.built = "1";
+  }
+  card.hidden = false;
+  const pb = occupancyPlaybackState();
+  pb.lastStatusIdx = -1;
+  pb.lastStatusState = null;
+  pb.confShown = null;
+  pb.confLast = null;
+  updateOccupancyStatusCard(Math.round(pb.frac || 0));
+}
+
+const OCC_SPARK_WINDOW = 96;     // trailing p_occupy steps shown in the status-card sparkline
+const OCC_SUMMARY_HOURS = 6;     // trailing window for the "\uc9c0\ub09c N\uc2dc\uac04 \uc694\uc57d" line
+
+function updateOccupancyStatusCard(idx) {
+  const card = $("occupancy-status-card");
+  if (!card || card.hidden || card.dataset.built !== "1" || !window.TSFMOccupancyUtils) return;
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  if (!occ || !occ.steps_columns) return;
+  const sc = occ.steps_columns;
+  const U = window.TSFMOccupancyUtils;
+  const pb = occupancyPlaybackState();
+  const p = sc.p_occupy && sc.p_occupy[idx] != null ? Number(sc.p_occupy[idx]) : null;
+  const occupied = p != null && p >= 0.5;
+  const conf = p == null ? null : (occupied ? p : 1 - p);
+  // --- cheap (every frame): confidence RING, state word, live dot, clock, event line ---
+  card.classList.toggle("occ-home", p != null && occupied);   // drives ring color + left rail + spark hue
+  card.classList.toggle("occ-vacant", p != null && !occupied);
+  const targetPct = conf == null ? null : Math.round(conf * 100);
+  const ring = card.querySelector(".occ-status__ring");
+  if (ring) ring.style.setProperty("--p", String(targetPct == null ? 0 : targetPct)); // CSS @property eases --p
+  const ringpct = card.querySelector(".occ-status__ringpct");
+  if (ringpct) {
+    if (targetPct == null) { ringpct.textContent = "--"; pb.confShown = null; pb.confLast = null; }
+    else {
+      if (pb.confShown == null || occReducedMotion()) pb.confShown = targetPct;
+      else pb.confShown += (targetPct - pb.confShown) * 0.18;  // ease toward target (rides the tick; O(1))
+      const shown = Math.round(pb.confShown);
+      if (shown !== pb.confLast) { ringpct.textContent = `${shown}%`; pb.confLast = shown; }
+    }
+  }
+  const region = $("occupancy-region");
+  if (region) {
+    region.classList.toggle("occ-home", p != null && occupied);   // share the state hue across the region
+    region.classList.toggle("occ-vacant", p != null && !occupied);
+  }
+  const stateEl = card.querySelector(".occ-status__state");
+  if (stateEl) {
+    stateEl.classList.toggle("is-occupied", occupied);
+    stateEl.classList.toggle("is-vacant", !occupied);
+    const w = stateEl.querySelector(".occ-status__word");
+    if (w) w.textContent = p == null ? "--" : (occupied ? "\uc7ac\uc2e4" : "\ube44\uc7ac\uc2e4");
+  }
+  const note = card.querySelector(".occ-status__confnote");
+  if (note) note.textContent = conf == null ? "--" : `\ud655\uc2e0\ub3c4 ${U.confidenceLabel(conf)}`;
+  // latest door event at-or-before the cursor -> plain-Korean narration
+  let lastDoor = -1;
+  for (let k = pb.doorIdxs.length - 1; k >= 0; k -= 1) {
+    if (pb.doorIdxs[k] <= idx) { lastDoor = pb.doorIdxs[k]; break; }
+  }
+  let eventCode = 0;
+  let minutesSince = null;
+  if (lastDoor >= 0) {
+    eventCode = pb.doorEvent[lastDoor] || 0;
+    const tu = sc.timestamp_unix;
+    if (tu && tu[idx] != null && tu[lastDoor] != null) {
+      minutesSince = (Number(tu[idx]) - Number(tu[lastDoor])) / 60;
+    }
+  }
+  const evEl = card.querySelector(".occ-status__event");
+  if (evEl) evEl.textContent = U.occupancyStatusText(occupied, eventCode, minutesSince);
+  const clockEl = card.querySelector(".occ-status__clock");
+  if (clockEl) {
+    const ts = sc.timestamp && sc.timestamp[idx] != null ? String(sc.timestamp[idx]) : "";
+    clockEl.textContent = ts.length >= 16 ? ts.slice(11, 16) : ts;
+  }
+  const badge = card.querySelector(".occ-status__badge");
+  if (badge) {
+    badge.textContent = pb.playing ? "\uc7ac\uc0dd \uc911" : "\uc77c\uc2dc\uc815\uc9c0";
+    badge.classList.toggle("is-playing", !!pb.playing);
+  }
+  card.classList.toggle("is-live", !!pb.playing);   // breathing LIVE dot only while playing
+  // state-flip pulse (\uc7ac\uc2e4 <-> \ube44\uc7ac\uc2e4)
+  if (pb.lastStatusState !== null && pb.lastStatusState !== occupied) {
+    card.classList.remove("is-flip");
+    void card.offsetWidth;
+    card.classList.add("is-flip");
+  }
+  pb.lastStatusState = occupied;
+  // --- heavy (integer-step throttle): dwell, time-of-day, summary, sparkline, chips, strip ---
+  if (idx === pb.lastStatusIdx) return;
+  pb.lastStatusIdx = idx;
+  const stepMin = pb.timeline && pb.timeline.stepDt ? pb.timeline.stepDt / 60000 : 5;
+  const dwellEl = card.querySelector(".occ-status__dwell");
+  if (dwellEl) {
+    const run = U.dwellRun(sc.p_occupy || [], idx);
+    dwellEl.textContent = run.steps ? U.formatDwell(run.occupied, run.steps * stepMin) : "";
+  }
+  const todEl = card.querySelector(".occ-status__tod");
+  if (todEl) {
+    const hour = U.hourOf(sc.timestamp && sc.timestamp[idx] != null ? sc.timestamp[idx] : null);
+    todEl.textContent = hour == null ? "--" : `${U.timeOfDayKo(hour)} \u00b7 ${hour}\uc2dc`;
+  }
+  const sumEl = card.querySelector(".occ-status__summary");
+  if (sumEl) {
+    const win = Math.max(1, Math.round((OCC_SUMMARY_HOURS * 60) / stepMin));
+    sumEl.textContent = U.summaryTextKo(U.recentSummary(sc, idx, win), OCC_SUMMARY_HOURS);
+  }
+  const spark = card.querySelector(".occ-status__spark-line");
+  const sparkDot = card.querySelector(".occ-status__spark-dot");
+  if (spark) {
+    const pts = U.sparklinePoints(sc.p_occupy || [], idx, OCC_SPARK_WINDOW, { w: 120, h: 28 });
+    spark.setAttribute("points", pts.join(" "));
+    if (sparkDot && pts.length) {
+      const last = pts[pts.length - 1].split(",");
+      sparkDot.setAttribute("cx", last[0]);
+      sparkDot.setAttribute("cy", last[1]);
+    }
+  }
+  const chipsEl = card.querySelector(".occ-status__chips");
+  if (chipsEl) {
+    const cache = occupancyState().sensorCache;
+    let sIdx = idx;   // map the prediction step -> the nearest sensor-grid row by TIME (grids may not be 1:1)
+    if (cache && cache.columns && cache.columns.timestamp_unix && U.nearestIndex) {
+      const tMs = (sc.timestamp_unix && U.isIndexSurrogate(sc.timestamp_unix))
+        ? idx   // surrogate: the step IS its own index; match the sensor grid 1:1 (no *1000)
+        : (sc.timestamp_unix ? Number(sc.timestamp_unix[idx]) : idx) * 1000;
+      sIdx = U.nearestIndex(cache.columns.timestamp_unix, tMs);
+    }
+    const firing = [];
+    if (cache && cache.columns) {
+      const seen = {};
+      (cache.devices || []).forEach((dev) => {
+        const cap = cache.device_capability ? cache.device_capability[dev] : null;
+        if (cap !== 0 && cap !== 1 && cap !== 6) return;   // state caps only (motion/contact/switch)
+        const col = cache.columns[dev];
+        const v = col && col[sIdx] != null ? Number(col[sIdx]) : 0;
+        if (v > 0 && !seen[cap]) { seen[cap] = 1; firing.push(cap); }
+      });
+    }
+    chipsEl.innerHTML = firing.length
+      ? firing.map((c) => `<span class="occ-status__chip">${OCC_STATUS_CAP_NAME[c] || ("\uc13c\uc11c " + c)}</span>`).join("")
+      : '<span class="occ-status__chip is-quiet">\uc870\uc6a9\ud568</span>';
+  }
+  const stripEl = card.querySelector(".occ-status__strip");
+  if (stripEl) {
+    const recent = [];
+    for (let k = pb.doorIdxs.length - 1; k >= 0 && recent.length < 6; k -= 1) {
+      const d = pb.doorIdxs[k];
+      if (d > idx) continue;
+      const code = pb.doorEvent[d] || 0;
+      const ts = sc.timestamp && sc.timestamp[d] != null ? String(sc.timestamp[d]) : "";
+      const hm = ts.length >= 16 ? ts.slice(11, 16) : "";
+      const lab = code === 2 ? "\uadc0\uac00" : code === 1 ? "\uc678\ucd9c" : "\uc815\uc801";
+      const ce = sc.correct_event && sc.correct_event[d] != null ? Number(sc.correct_event[d]) : null;
+      const ccls = ce == null ? "" : (ce >= 0.5 ? " is-ok" : " is-bad");
+      const mark = ce == null ? "" : (ce >= 0.5 ? " \u2713" : " \u2717");
+      recent.push(`<span class="occ-status__tick occ-tick--${code}${ccls}">${hm} ${lab}${mark}</span>`);
+    }
+    stripEl.innerHTML = recent.length
+      ? recent.reverse().join("")
+      : '<span class="occ-status__tick is-quiet">\ucd5c\uadfc \ud65c\ub3d9 \uc5c6\uc74c</span>';
+  }
+}
+
+// The unified figure's "sensor" arg: the SELECTED device rows to render INSIDE #occupancy-chart (filtered by
+// the per-device checkboxes), or null when the input-sensor view is off. There is no second figure anymore.
+function occupancySensorArg() {
+  const occState = occupancyState();
+  if (!occState.showSensors || !occState.sensorCache) return null;
+  const cache = occState.sensorCache;
+  const allRows = cache.devices && cache.devices.length ? cache.devices : cache.capabilities || [];
+  const deviceState = occState.deviceState || {};
+  const selected = allRows.filter((label) => deviceState[label] !== false);
+  const rows = selected.length ? selected : allRows;
+  return { columns: cache.columns, devices: rows, deviceCapability: cache.device_capability || {} };
+}
+
+function rerenderUnifiedOccupancy() {  // re-react the SAME #occupancy-chart with the current device-row set
+  if (state.lastUsecaseResponse) renderOccupancyChart(state.lastUsecaseResponse);
+}
+
+// ONE figure now (occupancy + event + device rows). A toggle can change page height -> a scrollbar; resize
+// the single figure after the layout settles (rAF) then re-pin the cursor/range so the axis never drifts.
+function resizeOccupancyCharts() {
+  if (typeof requestAnimationFrame !== "function") return;
+  requestAnimationFrame(() => {
+    if (!window.Plotly) return;
+    const chart = $("occupancy-chart");
+    if (chart) window.Plotly.Plots.resize(chart);
+    applyOccupancyFrame();   // re-assert the locked range + cursor + glow at the new pixel width
+  });
+}
+
+function renderOccupancySensors() {
+  // device rows are MERGED into #occupancy-chart (the separate #occupancy-sensor-panel was removed in P10).
+  const occState = occupancyState();
+  const region = $("occupancy-region");
+  if (region && region.hidden) return;
+  if (occState.showSensors && !occState.sensorCache) { ensureOccupancySensorCache(); return; }
+  rerenderUnifiedOccupancy();
+}
+
 function formatKwh(value, maximumFractionDigits = 1) {
   return `${formatTooltipNumber(value, maximumFractionDigits)} kWh`;
 }
@@ -4114,6 +5212,9 @@ function displayUsecaseLabel(response) {
     ) || 0;
     return segmentCount > 0 ? `${segmentCount}개 이상온도 구간` : "정상 온도";
   }
+  if (response.usecase_id === "occupancy_classification") {
+    return response.label === "occupied" ? "재실" : "비재실";
+  }
   return response.label;
 }
 
@@ -4143,6 +5244,12 @@ function displayUsecaseScore(response) {
         .filter(Boolean)
       : [];
     return temperatureSegmentCountSummary(segmentCount, durations, pointCount);
+  }
+  if (response.usecase_id === "occupancy_classification") {
+    const occConfidence = numericValue(response.confidence);
+    return occConfidence == null
+      ? "재실 확률 --"
+      : `재실 확률 ${(occConfidence * 100).toFixed(1)}%`;
   }
   const confidenceValue = numericValue(response.confidence);
   return confidenceValue == null
@@ -4176,6 +5283,15 @@ function renderUsecaseResult() {
   metrics.innerHTML = "";
   metrics.hidden = false;
   events.innerHTML = "";
+  description.hidden = false;   // default visible EVERY render (incl. the no-response path); the occupancy
+                                // arm below hides the shared top one (the narrative is region-local there)
+  const occRegion = $("occupancy-region");
+  // P15-M1: while a frame is STREAMING (occStream live) lastUsecaseResponse is still null, so keep the
+  // region visible off the active stream too — else it hides and renderOccupancyChart early-returns,
+  // so the growing chart would not paint until the final `done`.
+  const isOccupancy =
+    (!!response && response.usecase_id === "occupancy_classification") || !!state.occStream;
+  if (occRegion) occRegion.hidden = !isOccupancy;
   if (!response) {
     metrics.hidden = true;
     kind.textContent = usecase ? usecase.kind : "idle";
@@ -4184,6 +5300,7 @@ function renderUsecaseResult() {
     let emptyScore = "confidence --";
     if (usecase?.id === "temperature_anomaly") emptyScore = "이상 구간 --";
     if (usecase?.id === "power_tax_forecast") emptyScore = "월말 계산 --";
+    if (usecase?.id === "occupancy_classification") emptyScore = "재실 확률 --";
     confidence.textContent = state.isRunningUsecase && state.usecaseLiveStage
       ? state.usecaseLiveStage
       : emptyScore;
@@ -4242,10 +5359,29 @@ function renderUsecaseResult() {
   if (powerMonthlyPanel) {
     events.appendChild(powerMonthlyPanel);
     if (powerTierPanel) events.appendChild(powerTierPanel);
-  } else {
-    if (temperatureAnomalyPanel) events.appendChild(temperatureAnomalyPanel);
+  } else if (temperatureAnomalyPanel) {
+    events.appendChild(temperatureAnomalyPanel);
+  } else if (isOccupancy) {
+    // the occupancy chart + controls live in the dedicated full-width #occupancy-region (not here).
+    // render the narrative REGION-LOCALLY (below the LIVE/Input pair) + hide the shared TOP description for
+    // occupancy, so the prose sits with the region hero and is ready for a future LLM-upgraded text_description.
+    const occDesc = $("occupancy-description");
+    const occText = (state.usecaseLiveDescription || response.text_description || "").trim();
+    if (occDesc) {
+      occDesc.hidden = occText === "";
+      if (occText !== "") {
+        renderUsecaseDescription(occDesc, state.usecaseLiveDescription || response.text_description);
+        occDesc.className = `usecase-description occupancy-description ${
+          state.usecaseStreamingLlm ? "streaming" : ""
+        }`.trim();
+      }
+    }
+    if (description) description.hidden = true;   // the shared top description is region-local for occupancy
+    renderOccupancyControls(response);
+    renderOccupancyChart(response);
+    renderOccupancySensors();
   }
-  if (!powerMonthlyPanel && response.events.length) {
+  if (!powerMonthlyPanel && !isOccupancy && response.events.length) {
     if (response.usecase_id === "temperature_anomaly") {
       const detectedEvents = response.events.filter((event) => event.source !== "input_context");
       const inputEvents = response.events.filter((event) => event.source === "input_context");
@@ -4255,7 +5391,7 @@ function renderUsecaseResult() {
     } else {
       response.events.forEach((event) => events.appendChild(renderEventItem(event)));
     }
-  } else if (!powerMonthlyPanel && !temperatureAnomalyPanel) {
+  } else if (!powerMonthlyPanel && !temperatureAnomalyPanel && !isOccupancy) {
     const empty = document.createElement("div");
     empty.className = "empty-series";
     empty.textContent = "No events";
@@ -4439,6 +5575,223 @@ function gtMetaSuffix(response) {
   return count > 0 ? ` · GT ${count} point(s)` : "";
 }
 
+// === Input-Series panel (P7-M4): default REPLAY (pre-filled) <-> UPLOAD (attach -> parse -> infer) ===
+function updateOccupancyInputPanel() {
+  const panel = $("occupancy-input");
+  if (!panel) return;
+  panel.hidden = !occupancyActive();
+  if (panel.hidden) return;
+  const occState = occupancyState();
+  const isUpload = occState.source === "upload" && occState.uploadResponse;
+  const rReplay = $("occupancy-source-replay");
+  const rUpload = $("occupancy-source-upload");
+  if (rReplay) rReplay.checked = !isUpload;
+  if (rUpload) rUpload.checked = !!isUpload;
+  const resetBtn = $("occupancy-reset-input-btn");
+  if (resetBtn) resetBtn.hidden = !isUpload;
+  const count = $("occupancy-input-count");
+  const note = $("occupancy-input-note");
+  const chip = $("occupancy-input-preview-chip");
+  if (isUpload) {
+    if (count) count.textContent = `${occState.uploadName} · ${occState.uploadedSeries.length} series`;
+    if (chip) chip.textContent = occState.uploadName || "uploaded";
+    if (note) {
+      note.textContent = occState.uploadResponse.has_predictions
+        ? "Running the live occupancy model on your uploaded sensors."
+        : "Uploaded sensors parsed + visualized. The neural prediction needs the live model "
+          + "(config-gated); the timeline shows a flat baseline until then.";
+    }
+  } else {
+    if (count) count.textContent = "replay · house_0000";
+    if (chip) chip.textContent = "example sensors";
+    if (note) {
+      note.textContent = "Pre-filled with the committed example sensors. Attach an anonymized merged "
+        + "sensor file (long time,device,capability,value or wide timestamp_unix,<cap>_<n>) to run on "
+        + "your own data.";
+    }
+  }
+  renderOccupancyInputList();
+  ensureOccupancyInputPreview();
+}
+
+// One .series-item per sensor device (swatch + name + "<cap> N pts" meta), reusing the shared .series-list
+// classes so the occupancy input list reads like power/temperature. Read-only (model inputs, not editable).
+function renderOccupancyInputList() {
+  const root = $("occupancy-input-list");
+  const hint = $("occupancy-input-hint");
+  if (!root) return;
+  root.innerHTML = "";
+  const cache = occupancyState().sensorCache;
+  const devices = cache ? (cache.devices || cache.capabilities || []) : [];
+  if (hint) hint.textContent = devices.length ? `${devices.length} sensors` : (cache ? "none" : "loading…");
+  if (!devices.length) {
+    const empty = document.createElement("div");
+    empty.className = cache ? "empty-series" : "empty-series is-loading";
+    empty.textContent = cache ? "No sensors" : "Loading sensors…";
+    root.appendChild(empty);
+    return;
+  }
+  const cols = (cache && cache.columns) || {};
+  devices.forEach((dev, index) => {
+    const item = document.createElement("div");
+    item.className = "series-item";
+    const swatch = document.createElement("span");
+    swatch.className = "series-swatch";
+    swatch.style.background = seriesColor(index);
+    const label = document.createElement("div");
+    label.className = "series-label";
+    const title = document.createElement("div");
+    title.className = "series-title";
+    title.textContent = dev;
+    const meta = document.createElement("div");
+    meta.className = "series-meta";
+    const col = cols[dev];
+    const n = Array.isArray(col) ? col.length : 0;
+    meta.textContent = `${String(dev).replace(/_\d+$/, "")} · ${n} pts`;
+    label.append(title, meta);
+    item.append(swatch, label);   // read-only 2-col row (occupancy CSS overrides the shared 4-col grid)
+    root.appendChild(item);
+  });
+}
+
+// A compact STATIC Plotly preview of the sensors feeding the model (mirrors #input-chart). Reuses the same
+// standalone builders as the unified figure's rows; NO playback registration -- the live cursor stays below.
+function ensureOccupancyInputPreview() {
+  const cache = occupancyState().sensorCache;
+  if (cache) { plotOccupancyInputPreview(cache); return; }
+  if (occupancyState().sensorFetchFailed) return;   // already failed -> don't re-trigger (infinite-loop guard)
+  ensureOccupancySensorCache();   // lazily fetch /sensors (guarded); it re-runs this panel when it lands
+}
+
+function plotOccupancyInputPreview(data) {
+  if (!window.TSFMOccupancyUtils || !data || !$("occupancy-input-chart")) return;
+  const rows = data.devices && data.devices.length ? data.devices : data.capabilities || [];
+  if (!rows.length) return;
+  const devCap = data.device_capability || {};
+  const cursor = getCssVar("--accent", "#2866cc");
+  plot(
+    "occupancy-input-chart",
+    window.TSFMOccupancyUtils.buildSensorTraces(data.columns, rows, devCap),
+    "",
+    window.TSFMOccupancyUtils.buildSensorLayout(data.columns, rows, cursor, devCap),
+  );
+}
+
+// Fetch the committed /sensors payload ONCE (guarded), then refresh BOTH the unified chart (if 입력 센서 is on)
+// and the Input-Series panel. Shared by renderOccupancySensors + ensureOccupancyInputPreview (no duplicate GET).
+function ensureOccupancySensorCache() {
+  const occState = occupancyState();
+  if (occState.sensorCache || occState.sensorFetching || occState.sensorFetchFailed) return;
+  occState.sensorFetching = true;
+  api("/api/usecases/occupancy_classification/sensors")
+    .then((data) => {
+      occupancyState().sensorFetching = false;
+      occupancyState().sensorCache = data;
+      if (!occupancyActive()) return;
+      if (occupancyState().showSensors) rerenderUnifiedOccupancy();
+      updateOccupancyInputPanel();
+    })
+    .catch(() => {
+      occupancyState().sensorFetching = false;
+      occupancyState().sensorFetchFailed = true;   // stop retrying (a reset/reactivate clears it)
+      occupancyState().showSensors = false;
+      setStatus("입력 센서 데이터를 불러오지 못했습니다.", "warn");
+      if (occupancyActive()) {
+        if (state.lastUsecaseResponse) renderOccupancyControls(state.lastUsecaseResponse);  // un-check 입력 센서
+        rerenderUnifiedOccupancy();
+        renderOccupancyInputList();
+      }
+      // NB: do NOT call updateOccupancyInputPanel here -> it would re-enter ensureOccupancyInputPreview -> refetch
+    });
+}
+
+// Wrap the typed OccupancyInferenceResponse from /infer-with-upload into a UsecaseResponse-shaped object so
+// the SAME occupancy renderers (controls + unified chart + sensor rows) light up, and feed the uploaded
+// sensors into occState.sensorCache so the device rows come from the attachment (not the committed replay).
+function renderUploadedOccupancy(occ) {
+  const wrapped = {
+    usecase_id: "occupancy_classification", kind: "classification", status: "ok",
+    label: occ.label, confidence: occ.confidence, metrics: [], events: [],
+    raw: { occupancy: occ },
+  };
+  state.lastUsecaseResponse = wrapped;
+  const devices = (occ.sensors || []).flatMap((s) => s.devices || []);
+  occupancyState().sensorCache = {
+    house_id: occ.house_id, devices, capabilities: devices,
+    device_capability: occ.device_capability || {}, columns: occ.sensor_columns || {},
+  };
+  occupancyState().showSensors = true;   // show the uploaded device rows in the unified figure
+  renderOccupancyControls(wrapped);
+  renderOccupancyChart(wrapped);
+  renderOccupancySensors();
+  updateOccupancyInputPanel();
+}
+
+async function uploadOccupancyFile(file) {
+  const occState = occupancyState();
+  state.isUploading = true;
+  disableBusyControls(true);
+  setStatus("parsing occupancy file...");
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("decode_mode", occState.decodeMode || "door_reset");
+    const resp = await fetch("/api/usecases/occupancy_classification/infer-with-upload", {
+      method: "POST", body: form,
+    });
+    if (!resp.ok) {
+      const detail = (await resp.json().catch(() => ({}))).detail || resp.statusText;
+      throw new Error(detail);
+    }
+    const occ = await resp.json();
+    occState.source = "upload";
+    occState.uploadName = file.name;
+    occState.uploadResponse = occ;
+    occState.uploadedSeries = (occ.sensors || []).flatMap(
+      (s) => (s.devices || []).map((d) => ({ name: d, capability: s.capability }))
+    );
+    const tail = occ.has_predictions ? "live inference" : "parsed (prediction needs the live model)";
+    setStatus(`${file.name}: ${occState.uploadedSeries.length} series — ${tail}`, "ok");
+    renderUploadedOccupancy(occ);
+  } catch (err) {
+    // keep the prior source/cache unchanged -> the panel reflects the real current state (no stale mismatch)
+    setStatus(`upload failed: ${err.message}`, "err");
+    updateOccupancyInputPanel();
+  } finally {
+    state.isUploading = false;
+    disableBusyControls(false);
+  }
+}
+
+function resetOccupancyToReplay() {
+  const occState = occupancyState();
+  occState.source = "replay";
+  occState.uploadResponse = null;
+  occState.uploadName = null;
+  occState.uploadedSeries = [];
+  occState.sensorCache = null;
+  occState.sensorFetchFailed = false;   // drop the uploaded sensors; replay refetches the committed ones on toggle
+  updateOccupancyInputPanel();
+  runSelectedUsecase();          // back to the committed model-free replay
+}
+
+function occupancyActive() {
+  const usecase = activeUsecase();
+  return !!usecase && usecase.id === "occupancy_classification";
+}
+
+function updateOccupancyUiScope() {
+  // Occupancy is classification (no forecasting): hide the shared Input / Forecast / Result panes for it
+  // ONLY -- toggle .hidden, never reset values, so power/temperature keep their inputs on switch-back.
+  // All occupancy UI (timeline, controls, playback, sensors) lives full-width in #occupancy-region.
+  const occ = occupancyActive();
+  if (!occ && occupancyPlaybackState().playing) teardownOccupancyPlayback();  // stop the rAF; don't relayout a hidden chart
+  [".input-pane", ".controls-pane", ".result-pane"].forEach((sel) => {
+    const pane = document.querySelector(sel);
+    if (pane) pane.hidden = occ;
+  });
+}
+
 function render() {
   renderSeriesList();
   renderUsecaseControls();
@@ -4447,6 +5800,8 @@ function render() {
   renderRawJson();
   updateContextControls();
   updateTemperatureEventControls();
+  updateOccupancyUiScope();
+  updateOccupancyInputPanel();
   updateSeriesFormControls();
   updateEditorModeControls();
   updateForecastButton();
@@ -4764,6 +6119,58 @@ function handleUsecaseStreamEvent(event) {
     render();
     return;
   }
+  if (event.event === "ready") {
+    // P15-M1: the occupancy frame starts streaming as length-K "step" chunks. Open an accumulator;
+    // each "step" appends + re-renders the GROWING chart (the fresh render parks the cursor at the
+    // live edge). NON-occupancy stream paths never emit "ready", so they are unaffected.
+    state.occStream = {
+      meta: {
+        n_total: event.n_total,
+        x0: event.x0,
+        x1: event.x1,
+        has_ts: event.has_ts,
+        decode_mode: event.decode_mode,
+      },
+      acc: {},
+      summary: null,
+      rafPending: false,
+    };
+    state.usecaseLiveStage = "Streaming occupancy frame";
+    setStatus(state.usecaseLiveStage);
+    renderUsecaseControls();
+    return;
+  }
+  if (event.event === "step") {
+    const stream = state.occStream;
+    if (!stream) return;  // a stray 'step' with no prior 'ready' -> no-op
+    window.TSFMOccupancyUtils.appendStepChunk(stream.acc, event.columns || {});
+    if (!stream.rafPending) {  // coalesce bursts: ONE render per animation frame, not one per chunk
+      stream.rafPending = true;
+      requestAnimationFrame(() => {
+        const live = state.occStream;
+        if (!live) return;        // 'done' cleared the stream before the frame fired
+        live.rafPending = false;
+        renderOccupancyStreaming();
+      });
+    }
+    return;
+  }
+  if (event.event === "summary") {
+    const stream = state.occStream;
+    if (!stream) return;  // a stray 'summary' with no prior 'ready' -> no-op
+    stream.summary = {
+      label: event.label,
+      confidence: event.confidence,
+      metrics: event.metrics,
+      events: event.events,
+      decode_mode: event.decode_mode,
+      text_description: event.text_description,
+    };
+    state.usecaseLiveStage = event.label || "Usecase ready";
+    setStatus(state.usecaseLiveStage);
+    renderUsecaseControls();
+    return;
+  }
   if (event.event === "llm_start") {
     state.usecaseStreamingLlm = true;
     state.usecaseLiveDescription = "";
@@ -4775,7 +6182,19 @@ function handleUsecaseStreamEvent(event) {
   if (event.event === "llm_delta") {
     state.usecaseStreamingLlm = true;
     state.usecaseLiveDescription += event.text || "";
-    renderUsecaseResult();
+    const description = $("usecase-description");
+    if (description && state.lastUsecaseResponse) {
+      const isOcc = state.lastUsecaseResponse.usecase_id === "occupancy_classification";
+      const target = isOcc ? ($("occupancy-description") || description) : description;
+      renderUsecaseDescription(
+        target,
+        state.usecaseLiveDescription || state.lastUsecaseResponse.text_description,
+      );
+      target.className = `usecase-description ${isOcc ? "occupancy-description " : ""}streaming`.trim();
+      if (isOcc) { target.hidden = false; description.hidden = true; }  // occupancy narrative is region-local
+    } else {
+      renderUsecaseResult();
+    }
     return;
   }
   if (event.event === "llm_done") {
@@ -4786,6 +6205,7 @@ function handleUsecaseStreamEvent(event) {
     return;
   }
   if (event.event === "done") {
+    state.occStream = null;  // stop streaming FIRST so the authoritative full render below owns the chart
     state.lastUsecaseResponse = event.response || state.lastUsecaseResponse;
     state.lastResponse = state.lastUsecaseResponse
       ? state.lastUsecaseResponse.forecast || null
@@ -4803,9 +6223,14 @@ function handleUsecaseStreamEvent(event) {
 }
 
 async function runUsecaseWithStream(usecaseId, body) {
-  const basePath = usecaseId === "temperature_anomaly"
-    ? "/api/usecases/temperature_anomaly/infer"
-    : `/api/usecases/${usecaseId}/run`;
+  let basePath;
+  if (usecaseId === "temperature_anomaly") {
+    basePath = "/api/usecases/temperature_anomaly/infer";
+  } else if (usecaseId === "occupancy_classification") {
+    basePath = "/api/usecases/occupancy_classification/infer";
+  } else {
+    basePath = `/api/usecases/${usecaseId}/run`;
+  }
   if (!window.ReadableStream || !window.TextDecoder) {
     state.lastUsecaseResponse = await api(basePath, {
       method: "POST",
@@ -4814,7 +6239,13 @@ async function runUsecaseWithStream(usecaseId, body) {
     state.lastResponse = state.lastUsecaseResponse.forecast || null;
     return { llmTimedOut: false };
   }
+  // P15-M3 + LLM idle-timeout: own an AbortController so starting a NEW run / switching decode-mode or
+  // combo can ABORT the in-flight stream (via state.usecaseStreamAbort -> abortUsecaseStream()), AND so
+  // an idle optional-LLM stream times out. Aborting closes the reader -> drops the socket -> the server's
+  // is_disconnected() flips the cancel flag -> the LIVE per-step decode stops mid-flight. REPLAY is fast
+  // + uncancellable server-side, so an abort there just discards the tail locally.
   const controller = window.AbortController ? new AbortController() : null;
+  state.usecaseStreamAbort = controller;
   let llmTimedOut = false;
   let streamCompleted = false;
   let llmTimer = null;
@@ -4863,8 +6294,21 @@ async function runUsecaseWithStream(usecaseId, body) {
     throw err;
   } finally {
     clearLlmTimer();
+    // Clear our abort registration only if WE are still the active controller (a newer run may have
+    // swapped it in already).
+    if (state.usecaseStreamAbort === controller) state.usecaseStreamAbort = null;
   }
   return { llmTimedOut, streamCompleted };
+}
+
+// Abort any in-flight usecase stream (a new run, a decode-mode change, or a combo change starts a
+// fresh stream and must not leave the previous server decode running). Safe to call when idle.
+function abortUsecaseStream() {
+  const controller = state.usecaseStreamAbort;
+  state.usecaseStreamAbort = null;
+  if (controller) {
+    try { controller.abort(); } catch (_err) { /* AbortController.abort never throws in practice */ }
+  }
 }
 
 function selectedTemperatureTargetSeries() {
@@ -5185,12 +6629,50 @@ function withPowerRangeTariffPeriod(usecaseId, body) {
   };
 }
 
+function occupancyState() {
+  if (!state.occupancy) {
+    state.occupancy = {
+      decodeMode: "door_reset", sensorTypeIds: null, showSensors: true, sensorCache: null,
+      showGroundTruth: true,
+      source: "replay", uploadedSeries: [], uploadName: null, uploadResponse: null,
+    };
+  }
+  return state.occupancy;
+}
+
+function buildOccupancyUsecaseRequest() {
+  const occ = occupancyState();
+  return {
+    decode_mode: occ.decodeMode,
+    sensor_type_ids: occ.sensorTypeIds,
+    house_id: "house_0000",
+    model_options: {
+      occupancy: { decode_mode: occ.decodeMode, sensor_type_ids: occ.sensorTypeIds },
+    },
+  };
+}
+
 async function runSelectedUsecase() {
   const usecase = activeUsecase();
   if (!usecase) {
     setStatus("No usecase selected.", "err");
     return;
   }
+  // Upload mode is a one-shot attachment (the stub timeline is combo-invariant); a device/decode change just
+  // re-renders the cached upload response -- NEVER silently re-fetch the committed replay over uploaded data.
+  if (usecase.id === "occupancy_classification") {
+    const occState = occupancyState();
+    if (occState.source === "upload" && occState.uploadResponse) {
+      renderUploadedOccupancy(occState.uploadResponse);
+      return;
+    }
+  }
+  // P15-M3: a new run (incl. a decode-mode / sensor-combo switch, which re-enters here) must ABORT
+  // any stream still in flight -> the server sees the disconnect and stops the previous LIVE decode.
+  abortUsecaseStream();
+  // P15-M3: a run token so an aborted PREVIOUS run (whose await rejects after we already started this
+  // one) cannot clobber the newer run's shared state in its catch/finally below.
+  const myRun = (state.usecaseRunToken = (state.usecaseRunToken || 0) + 1);
   state.isRunningUsecase = true;
   state.usecaseLiveStage = "Starting usecase";
   state.usecaseLiveDescription = "";
@@ -5200,17 +6682,23 @@ async function runSelectedUsecase() {
   updateForecastButton();
   renderUsecaseControls();
   try {
-    const body = usecase.id === "temperature_anomaly"
-      ? buildTemperatureAnomalyUsecaseRequest(readUsecaseOptions())
-      : withPowerRangeTariffPeriod(
+    let body;
+    if (usecase.id === "occupancy_classification") {
+      body = buildOccupancyUsecaseRequest();
+    } else if (usecase.id === "temperature_anomaly") {
+      body = buildTemperatureAnomalyUsecaseRequest(readUsecaseOptions());
+    } else {
+      body = withPowerRangeTariffPeriod(
         usecase.id,
         forecastUtils.buildForecastRequest(
           state.series,
           forecastOptionsForTarget(readForecastOptions(), usecase.id),
         ),
       );
+    }
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
+    state.occStream = null;  // P15-M1: drop any stale stream from a prior run before this one starts
     const streamResult = await runUsecaseWithStream(usecase.id, body);
     if (state.lastUsecaseResponse) {
       setStatus(
@@ -5219,15 +6707,24 @@ async function runSelectedUsecase() {
       );
     }
   } catch (err) {
-    state.usecaseStreamingLlm = false;
-    setStatus(err.message, "err");
+    // A newer run superseded this one (we aborted it) -> swallow its rejection; the active run owns state.
+    if (state.usecaseRunToken === myRun) {
+      state.usecaseStreamingLlm = false;
+      setStatus(err.message, "err");
+    }
   } finally {
-    state.isRunningUsecase = false;
-    disableBusyControls(false);
-    state.usecaseLiveStage = "";
-    state.usecaseLiveDescription = "";
-    state.usecaseStreamingLlm = false;
-    render();
+    // Only the CURRENT run cleans up; a stale run must not clobber the newer run's isRunningUsecase/occStream.
+    if (state.usecaseRunToken === myRun) {
+      state.isRunningUsecase = false;
+      disableBusyControls(false);
+      state.usecaseLiveStage = "";
+      state.usecaseLiveDescription = "";
+      state.usecaseStreamingLlm = false;
+      // P15-M1: ALWAYS clear the streaming accumulator (error/disconnect after `ready` would otherwise
+      // leave occStream set -> renderUsecaseResult keeps the app "occupancy-active" with a stale partial UI).
+      state.occStream = null;
+      render();
+    }
   }
 }
 
@@ -5761,6 +7258,29 @@ function wireControls() {
     await uploadFiles(files);
     $("file-input").value = "";
   });
+  if ($("occupancy-upload-btn")) {
+    $("occupancy-upload-btn").addEventListener("click", () => $("occupancy-file-input").click());
+  }
+  if ($("occupancy-file-input")) {
+    $("occupancy-file-input").addEventListener("change", async () => {
+      const files = Array.from($("occupancy-file-input").files || []);
+      $("occupancy-file-input").value = "";
+      if (files.length) await uploadOccupancyFile(files[0]);
+    });
+  }
+  if ($("occupancy-reset-input-btn")) {
+    $("occupancy-reset-input-btn").addEventListener("click", resetOccupancyToReplay);
+  }
+  document.querySelectorAll(".occupancy-source-input").forEach((inp) =>
+    inp.addEventListener("change", () => {
+      if (!inp.checked) return;
+      if (inp.value === "upload") {
+        if (occupancyState().uploadResponse) renderUploadedOccupancy(occupancyState().uploadResponse);
+        else $("occupancy-file-input").click();
+      } else {
+        resetOccupancyToReplay();
+      }
+    }));
   $("forecast-btn").addEventListener("click", runPrimaryAction);
   $("copy-json-btn").addEventListener("click", async () => {
     const payload = currentJsonPayload();
