@@ -4324,10 +4324,12 @@ function buildFollowSensorRows() {
     return;
   }
   const arg = occupancySensorArg();
-  const devices = (arg && arg.devices && arg.devices.length) ? arg.devices
+  const rawDevices = (arg && arg.devices && arg.devices.length) ? arg.devices
     : Object.keys(cache.columns).filter((k) => k !== "timestamp_unix");
   const U = window.TSFMOccupancyUtils || {};
   const deviceCapability = (arg && arg.deviceCapability) || cache.device_capability || {};
+  // team feedback: order contact > motion > power/energy(<=2) > temperature for the 입력 센서 값 window
+  const devices = U.orderFollowDevices ? U.orderFollowDevices(rawDevices, deviceCapability) : rawDevices;
   if (cnt) cnt.textContent = `${devices.length}개`;
   const NS = "http://www.w3.org/2000/svg";
   devices.forEach((dev) => {
