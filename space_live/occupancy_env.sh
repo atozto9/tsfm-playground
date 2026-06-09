@@ -28,3 +28,9 @@ export OCC_DATA_DIR=$OCC/data/house_0000_merged/data
 export OCC_INGEST=space_live/occupancy_real_ingest.py
 export OCC_ARTIFACTS_OUT=src/tsfm_playground/occupancy_demo_artifacts
 export OCC_QUANTIZE=float32
+
+# RUN (replay): the built artifacts the torch-free server SERVES. run_occupancy.sh sources this file, so
+# `bash scripts/run_occupancy.sh replay` auto-serves these (TSFM_OCC_ARTIFACTS_DIR overrides the config;
+# unset -> the packaged anonymized example). Same content as the build OUT, but kept OUTSIDE the git tree so
+# `git pull`/`checkout` never conflict with locally-built real predictions.
+export TSFM_OCC_ARTIFACTS_DIR=$OCC/occupancy_demo_artifacts/house_0000

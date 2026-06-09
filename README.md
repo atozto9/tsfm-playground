@@ -196,6 +196,11 @@ Forecast UI는 입력 시계열 전체(`Full`), 마지막 N개(`Last N`), 또는
 - **replay (기본, 모델 불필요):** 패키지된 예시 아티팩트(`occupancy_demo_artifacts/house_0000/`)의
   precomputed `.parquet`를 pure-pandas로 읽는다. torch/네트워크/모델 파일이 필요 없어
   `uv sync --extra dev`만으로 실행되고 테스트가 통과한다.
+  서버는 **`bash scripts/run_occupancy.sh replay`** 로 띄운다 — 런처가 `space_live/occupancy_env.sh`를
+  source 해 `TSFM_OCC_ARTIFACTS_DIR`(서빙할 빌드 아티팩트 `house_0000` 경로)와 인터프리터를 자동 설정한다.
+  런처 없이 직접 띄울 때는 `TSFM_OCC_ARTIFACTS_DIR=<house_0000 아티팩트 경로> PYTHONPATH=src python -m
+  tsfm_playground --config configs/occupancy-replay.yaml --host 0.0.0.0 --port 7860` 로 실행한다(이 변수를
+  설정하지 않으면 패키지된 익명 예시 아티팩트를 서빙한다).
 - **live (config-gated):** `uv sync --extra dev --extra occupancy`로 extra를 설치하고 config의
   `occupancy.ckpt_path` + 로컬 Chronos-2 스냅샷(`HF_HUB_OFFLINE=1`)을 지정하면 실데이터로 실행된다.
   센서 capability 토글은 캐시된 임베딩을 재풀링할 뿐 Chronos를 재임베드하지 않는다.
