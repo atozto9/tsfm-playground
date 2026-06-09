@@ -19,6 +19,21 @@ test("playbackTimeline falls back to step index when no timestamp_unix", () => {
   assert.equal(tl.realTime, false);
 });
 
+test("playbackTimeline treats ISO timestamps as real time when timestamp_unix is absent", () => {
+  const tl = pb.playbackTimeline({
+    timestamp: ["2026-04-20T00:00:00Z", "2026-04-20T00:05:00Z", "2026-04-20T00:10:00Z"],
+    p_occupy: [0.1, 0.2, 0.3],
+  });
+  assert.deepEqual(tl.xs, [
+    Date.parse("2026-04-20T00:00:00Z"),
+    Date.parse("2026-04-20T00:05:00Z"),
+    Date.parse("2026-04-20T00:10:00Z"),
+  ]);
+  assert.equal(tl.stepDt, 300000);
+  assert.equal(tl.realTime, true);
+  assert.equal(pb.playbackRateLabel(6, 500, tl), "1초 ≈ 1시간");
+});
+
 test("frameAt clamps to [0, n-1] and maps to x", () => {
   const tl = pb.playbackTimeline({ timestamp_unix: [0, 300, 600], p_occupy: [0, 0, 0] });
   assert.deepEqual(pb.frameAt(tl, -5), { index: 0, x: 0 });

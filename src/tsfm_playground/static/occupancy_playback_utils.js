@@ -19,23 +19,31 @@
 
   // Build the playback timeline from the chart x grid. REAL timestamp_unix is epoch SECONDS; convert to
   // MILLISECONDS so the cursor/mask/range share the chart's Plotly DATE axis (raw seconds would be read
-  // as ms -> ~1970). t0/t1 are the fixed-window bounds in ms. An INDEX-surrogate timestamp_unix (0..N-1,
-  // injected by validate_sample_frame when there are no real timestamps) is kept as a plain 0..N-1 index
-  // so the cursor sits on the SAME linear (non-date) axis the layout uses for the surrogate -> no 1970.
-  // Surrogate detection mirrors occupancy_utils.hasRealTimestamps: the array IS the row index (u[i]===i).
+  // as ms -> ~1970). An INDEX-surrogate timestamp_unix (0..N-1) stays a plain index. When timestamp_unix
+  // is absent, parse ISO timestamp strings the same way occupancy_utils.hasRealTimestamps accepts them.
   function isIndexSurrogate(u) {
     if (!Array.isArray(u) || u.length === 0) return false;
     for (let i = 0; i < u.length; i += 1) { if (Number(u[i]) !== i) return false; }
     return true;
   }
+  function parsedTimestampMs(values, expectedLength) {
+    if (!Array.isArray(values) || values.length === 0) return null;
+    if (expectedLength > 0 && values.length !== expectedLength) return null;
+    const xs = values.map((value) => Date.parse(value));
+    return xs.every((value) => !Number.isNaN(value)) ? xs : null;
+  }
   function playbackTimeline(steps) {
+    const seriesLength = steps && Array.isArray(steps.p_occupy) ? steps.p_occupy.length : 0;
     const ts = steps && steps.timestamp_unix;
     let xs;
+    let realTime = false;
     if (Array.isArray(ts) && ts.length && !isIndexSurrogate(ts)) {
       xs = ts.map((v) => Number(v) * 1000);
+      realTime = true;
     } else {
-      const n = steps && Array.isArray(steps.p_occupy) ? steps.p_occupy.length : 0;
-      xs = Array.from({ length: n }, (_v, i) => i);
+      xs = parsedTimestampMs(steps && steps.timestamp, seriesLength);
+      if (xs) realTime = true;
+      else xs = Array.from({ length: seriesLength }, (_v, i) => i);
     }
     const n = xs.length;
     const diffs = [];
@@ -46,7 +54,7 @@
       t0: n ? xs[0] : 0,
       t1: n ? xs[n - 1] : 0,
       stepDt: diffs.length ? median(diffs) : 1,
-      realTime: Array.isArray(ts) && ts.length > 0 && !isIndexSurrogate(ts),
+      realTime,
     };
   }
 

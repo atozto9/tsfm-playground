@@ -9,6 +9,8 @@ from typing import Any
 
 from .forecast import build_input_echo
 from .occupancy_usecase import (
+    OCCUPANCY_USECASE_SUMMARY,
+    OCCUPANCY_USECASE_TITLE,
     run_occupancy_from_usecase_request,
 )
 from .power_usecase import run_power_tax
@@ -31,9 +33,9 @@ from .temperature_prompt import build_temperature_llm_prompt
 USECASES = [
     UsecaseInfo(
         id="occupancy_classification",
-        title="재실/비재실 분류",
+        title=OCCUPANCY_USECASE_TITLE,
         kind="classification",
-        summary="다중 센서 임베딩을 기반으로 재실/비재실과 귀가/외출 여부를 추정합니다.",
+        summary=OCCUPANCY_USECASE_SUMMARY,
         required_series=[
             "motion",
             "contact",
