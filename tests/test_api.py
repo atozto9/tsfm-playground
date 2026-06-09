@@ -60,6 +60,7 @@ def test_index_serves_forecast_workbench(client):
         'id="controls-title"'
     )
     assert "TSFM Usecase Demo" in resp.text
+    assert "Classification · Forecasting · Anomaly Detection" in resp.text
     assert 'id="runtime-label"' in resp.text
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
