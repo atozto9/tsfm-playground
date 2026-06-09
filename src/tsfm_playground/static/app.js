@@ -3997,7 +3997,7 @@ function occupancyPlaybackState() {
       pulse: null, pulseIdx: -1, doorIdxs: [], doorEvent: {},
       lastStatusIdx: -1, lastStatusState: null,
       sensorGd: null, sensorGlowIdx: -1, sensorRowNames: [],
-      confShown: null, confLast: null,
+      confShown: null, confLast: null, lastAxisRangeKey: null,
     };
   }
   return state.occupancyPlayback;
@@ -4204,6 +4204,7 @@ function initOccupancyPlayback() {
   pb.reveals = [registerOccupancyReveal(gd, OCCUPANCY_REVEAL_NAMES.concat(pb.sensorRowNames || []))];
   pb.lastRevealIdx = -1;
   pb.lastTickRange = null;   // a rebuild restored full-range ticks -> force the next frame to re-assert them
+  pb.lastAxisRangeKey = null;
   applyOccupancyFrame();
   syncOccupancyPlayButton();
   if (pb.playing) {
@@ -4453,22 +4454,24 @@ function applyOccupancyFrame() {
     ? state.lastUsecaseResponse.raw.occupancy : null;
   const realTime = !!(U && U.hasRealTimestamps && occ && U.hasRealTimestamps(occ.steps_columns));
   const rangeKey = `${range[0]},${range[1]}`;
-  const dayTicks = (realTime && U.dailyDateTicks && rangeKey !== pb.lastTickRange)
+  const axisRangeChanged = rangeKey !== pb.lastAxisRangeKey;
+  const dayTicks = (axisRangeChanged && realTime && U.dailyDateTicks && rangeKey !== pb.lastTickRange)
     ? U.dailyDateTicks(range) : null;
-  pb.lastTickRange = rangeKey;
   pb.cursors.forEach((c, i) => {  // sync the "now" cursor + locked range on EVERY panel (main + sensor)
     if (!c || !c.gd || c.idx < 0 || !window.Plotly) return;
     const patch = {};
     patch[`shapes[${c.idx}].x0`] = fr.x;
     patch[`shapes[${c.idx}].x1`] = fr.x;
-    patch["xaxis.range"] = range;
-    patch["xaxis.autorange"] = false;  // pin: a range relayout must never re-enable autorange
-    if (realTime) {
-      patch["xaxis.type"] = "date";   // pin: a bare range relayout must never let autotype flip to linear
-      if (dayTicks) {                 // ticks AGREE with the window -> the follow sub-range survives the relayout
-        patch["xaxis.tickmode"] = "array";
-        patch["xaxis.tickvals"] = dayTicks.tickvals;
-        patch["xaxis.ticktext"] = dayTicks.ticktext;
+    if (axisRangeChanged) {
+      patch["xaxis.range"] = range;
+      patch["xaxis.autorange"] = false;  // pin: a range relayout must never re-enable autorange
+      if (realTime) {
+        patch["xaxis.type"] = "date";   // pin: a bare range relayout must never let autotype flip to linear
+        if (dayTicks) {                 // ticks AGREE with the window -> the follow sub-range survives the relayout
+          patch["xaxis.tickmode"] = "array";
+          patch["xaxis.tickvals"] = dayTicks.tickvals;
+          patch["xaxis.ticktext"] = dayTicks.ticktext;
+        }
       }
     }
     if (i === 0 && pulsePatch) Object.assign(patch, pulsePatch);  // the pulse lives on the main chart only
@@ -4481,6 +4484,10 @@ function applyOccupancyFrame() {
     }
     window.Plotly.relayout(c.gd, patch);
   });
+  if (axisRangeChanged) {
+    pb.lastAxisRangeKey = rangeKey;
+    pb.lastTickRange = rangeKey;
+  }
   if (pb.revealActive && fr.index !== pb.lastRevealIdx) {
     pb.lastRevealIdx = fr.index;   // restyle only when the integer step changes (throttle)
     revealOccupancyUpTo(fr.index);
@@ -4774,6 +4781,7 @@ function resizeOccupancyCharts() {
     if (!window.Plotly) return;
     const chart = $("occupancy-chart");
     if (chart) window.Plotly.Plots.resize(chart);
+    occupancyPlaybackState().lastAxisRangeKey = null;
     applyOccupancyFrame();   // re-assert the locked range + cursor + glow at the new pixel width
   });
 }

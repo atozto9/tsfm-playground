@@ -106,6 +106,11 @@ def test_app_css_preserves_hidden_controls(client):
     assert ".usecase-card" in resp.text
     assert "white-space: normal" in resp.text
     assert "@media (max-width: 1120px)" in resp.text
+    assert ".occupancy-chart {\n  width: 100%;\n  max-width: 100%;\n  min-width: 0;" in resp.text
+    assert (
+        ".occupancy-region {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n"
+        "  min-width: 0;\n  max-width: 100%;\n  overflow: hidden;"
+    ) in resp.text
 
 
 def test_info_reports_fake_backend(client):
@@ -196,6 +201,10 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert "function appendUsecaseDescriptionLine" in resp.text
     assert 'const marker = "[참고]";' in resp.text
     assert 'const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();' in resp.text
+    assert "lastAxisRangeKey: null" in resp.text
+    assert "const axisRangeChanged = rangeKey !== pb.lastAxisRangeKey;" in resp.text
+    assert "if (axisRangeChanged) {" in resp.text
+    assert 'occupancyPlaybackState().lastAxisRangeKey = null;' in resp.text
 
 
 def test_power_usecase_summary_kpi_layout_css(client):

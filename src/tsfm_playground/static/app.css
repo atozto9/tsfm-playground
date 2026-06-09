@@ -2356,7 +2356,10 @@ label textarea {
 }
 .occupancy-chart {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: clamp(420px, 52vh, 640px);
+  overflow: hidden;
 }
 /* collapsible bottom timeline (default closed) */
 .occupancy-timeline-toggle {
@@ -2377,6 +2380,9 @@ label textarea {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--border, #d0d7e2);
