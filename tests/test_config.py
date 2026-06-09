@@ -50,7 +50,7 @@ def test_chronos2_local_config_keeps_chronos2_lazy_and_opt_in():
     chronos = settings.models[0]
     assert chronos.backend == "chronos2"
     assert chronos.model_id == "amazon/chronos-2"
-    assert chronos.device == "cpu"
+    assert chronos.device == "auto"
     assert chronos.preload is False
     assert chronos.allow_remote_download is True
     assert settings.models[1].backend == "fake"
@@ -67,6 +67,7 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.ui.initial_demo == "power_real"
     assert [model.id for model in settings.models] == ["chronos2-amazon"]
     assert settings.models[0].backend == "chronos2-isolated"
+    assert settings.models[0].device == "auto"
     assert settings.models[0].preload is False
     assert settings.models[0].allow_remote_download is True
     assert settings.models[0].backend_options["transformers_version"] == "4.57.6"

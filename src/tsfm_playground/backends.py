@@ -5,10 +5,13 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import select
 import shutil
 import subprocess
 import sys
 import threading
+import time
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -106,6 +109,65 @@ def _guard_remote_source(cfg: BackendSettings) -> None:
         )
 
 
+def _resolve_chronos_torch_device(
+    requested: str | None,
+    torch_module: Any | None = None,
+) -> str | None:
+    if not requested:
+        return None
+    normalized = requested.strip().lower()
+    if normalized == "cpu":
+        return "cpu"
+    if torch_module is None:
+        try:
+            import torch as torch_module
+        except ImportError as exc:
+            raise BackendLoadError(
+                f"chronos2 device {requested!r} requires torch in the runtime environment."
+            ) from exc
+    if normalized == "auto":
+        if _torch_cuda_available(torch_module):
+            return "cuda"
+        if _torch_mps_available(torch_module):
+            return "mps"
+        return "cpu"
+    if normalized.startswith("cuda") and not _torch_cuda_available(torch_module):
+        raise BackendLoadError(
+            f"chronos2 device is {requested!r} but PyTorch CUDA is not available."
+        )
+    if normalized == "mps" and not _torch_mps_available(torch_module):
+        raise BackendLoadError(
+            "chronos2 device is 'mps' but PyTorch MPS is not available."
+        )
+    return normalized
+
+
+def _torch_cuda_available(torch_module: Any) -> bool:
+    cuda = getattr(torch_module, "cuda", None)
+    return bool(cuda is not None and cuda.is_available())
+
+
+def _torch_mps_available(torch_module: Any) -> bool:
+    backends = getattr(torch_module, "backends", None)
+    mps = getattr(backends, "mps", None) if backends is not None else None
+    return bool(mps is not None and mps.is_available())
+
+
+def _apply_chronos_device(model_kwargs: dict[str, Any], device: str | None) -> None:
+    if not device or device == "mps" or "device_map" in model_kwargs:
+        return
+    model_kwargs["device_map"] = device
+
+
+def _move_chronos_pipeline_to_device(pipeline: Any, device: str | None) -> None:
+    if device != "mps":
+        return
+    model = getattr(pipeline, "model", None)
+    if model is None or not hasattr(model, "to"):
+        raise BackendLoadError("chronos2 pipeline does not expose a movable model for MPS.")
+    model.to(device)
+
+
 def _coerce_response(raw: Any) -> ForecastResponse:
     if isinstance(raw, ForecastResponse):
         return raw
@@ -200,6 +262,7 @@ class Chronos2ForecastBackend:
         self.source_ref: str | None = None
         self._pipeline: Any = None
         self._cfg: BackendSettings | None = None
+        self._device: str | None = None
 
     def load(self, cfg: BackendSettings) -> None:
         _ensure_library_path(cfg.library_path)
@@ -215,14 +278,16 @@ class Chronos2ForecastBackend:
                 "chronos-forecasting checkout or install it in the environment."
             ) from exc
         kwargs = dict(cfg.backend_options)
-        if cfg.device and "device_map" not in kwargs:
-            kwargs["device_map"] = cfg.device
+        device = _resolve_chronos_torch_device(cfg.device)
+        _apply_chronos_device(kwargs, device)
         self._pipeline = Chronos2Pipeline.from_pretrained(source, **kwargs)
+        _move_chronos_pipeline_to_device(self._pipeline, device)
         self.source_ref = source
         self._cfg = cfg
+        self._device = device
 
     def info_extra(self) -> dict[str, Any]:
-        return {"adapter": "Chronos2Pipeline.predict_df"}
+        return {"adapter": "Chronos2Pipeline.predict_df", "device": self._device}
 
     def forecast(self, req: ForecastRequest) -> ForecastResponse:
         if self._pipeline is None:
@@ -259,49 +324,117 @@ import json
 import sys
 
 import pandas as pd
+import torch
 from chronos import Chronos2Pipeline
 
-payload = json.load(sys.stdin)
+def _torch_cuda_available():
+    return bool(getattr(torch, "cuda", None) is not None and torch.cuda.is_available())
 
-context_df = pd.DataFrame(payload["context_records"])
-context_df[payload["timestamp_column"]] = pd.to_datetime(
-    context_df[payload["timestamp_column"]]
-)
 
-future_records = payload.get("future_records") or []
-future_df = None
-if future_records:
-    future_df = pd.DataFrame(future_records)
-    future_df[payload["timestamp_column"]] = pd.to_datetime(
-        future_df[payload["timestamp_column"]]
+def _torch_mps_available():
+    backends = getattr(torch, "backends", None)
+    mps = getattr(backends, "mps", None) if backends is not None else None
+    return bool(mps is not None and mps.is_available())
+
+
+def _resolve_device(requested):
+    if not requested:
+        return None
+    requested = str(requested).strip().lower()
+    if requested == "auto":
+        if _torch_cuda_available():
+            return "cuda"
+        if _torch_mps_available():
+            return "mps"
+        return "cpu"
+    if requested.startswith("cuda") and not _torch_cuda_available():
+        raise RuntimeError(f"chronos2 device is {requested!r} but PyTorch CUDA is not available.")
+    if requested == "mps" and not _torch_mps_available():
+        raise RuntimeError("chronos2 device is 'mps' but PyTorch MPS is not available.")
+    return requested
+
+
+def _move_pipeline_to_device(pipeline, device):
+    if device != "mps":
+        return
+    model = getattr(pipeline, "model", None)
+    if model is None or not hasattr(model, "to"):
+        raise RuntimeError("chronos2 pipeline does not expose a movable model for MPS.")
+    model.to(device)
+
+
+pipeline = None
+pipeline_signature = None
+
+
+def _handle(payload):
+    global pipeline
+    global pipeline_signature
+
+    context_df = pd.DataFrame(payload["context_records"])
+    context_df[payload["timestamp_column"]] = pd.to_datetime(
+        context_df[payload["timestamp_column"]]
     )
 
-model_kwargs = dict(payload.get("model_kwargs") or {})
-device = payload.get("device")
-if device and "device_map" not in model_kwargs:
-    model_kwargs["device_map"] = device
+    future_records = payload.get("future_records") or []
+    future_df = None
+    if future_records:
+        future_df = pd.DataFrame(future_records)
+        future_df[payload["timestamp_column"]] = pd.to_datetime(
+            future_df[payload["timestamp_column"]]
+        )
 
-pipeline = Chronos2Pipeline.from_pretrained(payload["source"], **model_kwargs)
-pred_df = pipeline.predict_df(
-    context_df,
-    future_df=future_df,
-    prediction_length=payload["horizon"],
-    quantile_levels=payload["quantiles"],
-    id_column=payload["id_column"],
-    timestamp_column=payload["timestamp_column"],
-    target=payload["target"],
-    **dict(payload.get("predict_kwargs") or {}),
-)
+    model_kwargs = dict(payload.get("model_kwargs") or {})
+    device = _resolve_device(payload.get("device"))
+    if device and device != "mps" and "device_map" not in model_kwargs:
+        model_kwargs["device_map"] = device
 
-print(
-    json.dumps(
+    signature = json.dumps(
         {
-            "columns": list(pred_df.columns),
-            "records": pred_df.to_dict(orient="records"),
+            "source": payload["source"],
+            "device": device,
+            "model_kwargs": model_kwargs,
         },
+        sort_keys=True,
         default=str,
     )
-)
+    if pipeline is None or pipeline_signature != signature:
+        pipeline = Chronos2Pipeline.from_pretrained(payload["source"], **model_kwargs)
+        _move_pipeline_to_device(pipeline, device)
+        pipeline_signature = signature
+
+    pred_df = pipeline.predict_df(
+        context_df,
+        future_df=future_df,
+        prediction_length=payload["horizon"],
+        quantile_levels=payload["quantiles"],
+        id_column=payload["id_column"],
+        timestamp_column=payload["timestamp_column"],
+        target=payload["target"],
+        **dict(payload.get("predict_kwargs") or {}),
+    )
+    return {
+        "columns": list(pred_df.columns),
+        "device": device,
+        "records": pred_df.to_dict(orient="records"),
+    }
+
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    try:
+        print(json.dumps(_handle(json.loads(line)), default=str), flush=True)
+    except BaseException as exc:
+        print(
+            json.dumps(
+                {
+                    "error": str(exc),
+                    "error_type": exc.__class__.__name__,
+                }
+            ),
+            flush=True,
+        )
 """
 
 
@@ -322,10 +455,15 @@ class Chronos2SubprocessForecastBackend:
         self._chronos_version = "2.2.2"
         self._transformers_version = "4.57.6"
         self._timeout_s = 300.0
+        self._persistent_worker = True
+        self._worker: subprocess.Popen[str] | None = None
+        self._worker_lock = threading.Lock()
+        self._worker_stderr_tail: deque[str] = deque(maxlen=120)
         self._model_kwargs: dict[str, Any] = {}
         self._predict_kwargs: dict[str, Any] = {}
 
     def load(self, cfg: BackendSettings) -> None:
+        self._stop_worker()
         source = _source_ref(cfg)
         if not source:
             raise BackendLoadError("chronos2-isolated backend requires model_path or model_id.")
@@ -337,6 +475,7 @@ class Chronos2SubprocessForecastBackend:
         self._chronos_version = str(options.pop("chronos_version", "2.2.2"))
         self._transformers_version = str(options.pop("transformers_version", "4.57.6"))
         self._timeout_s = float(options.pop("timeout_s", 300.0))
+        self._persistent_worker = bool(options.pop("persistent_worker", True))
         self._model_kwargs = dict(options.pop("model_kwargs", {}))
         self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
         if options:
@@ -349,6 +488,8 @@ class Chronos2SubprocessForecastBackend:
             "adapter": "Chronos2Pipeline.predict_df subprocess",
             "chronos_forecasting": self._chronos_version,
             "transformers": self._transformers_version,
+            "configured_device": self._cfg.device if self._cfg else None,
+            "persistent_worker": self._persistent_worker,
         }
 
     def forecast(self, req: ForecastRequest) -> ForecastResponse:
@@ -387,12 +528,18 @@ class Chronos2SubprocessForecastBackend:
                 "isolated": {
                     "chronos_forecasting": self._chronos_version,
                     "transformers": self._transformers_version,
+                    "device": output.get("device"),
                 },
             },
         )
 
     def _run_worker(self, payload: dict[str, Any]) -> dict[str, Any]:
-        cmd = [
+        if not self._persistent_worker:
+            return self._run_worker_once(payload)
+        return self._run_persistent_worker(payload)
+
+    def _worker_command(self) -> list[str]:
+        return [
             self._uv_command,
             "run",
             "--quiet",
@@ -414,10 +561,13 @@ class Chronos2SubprocessForecastBackend:
             "-c",
             _CHRONOS2_SUBPROCESS_SCRIPT,
         ]
+
+    def _run_worker_once(self, payload: dict[str, Any]) -> dict[str, Any]:
+        cmd = self._worker_command()
         try:
             completed = subprocess.run(
                 cmd,
-                input=json.dumps(payload),
+                input=json.dumps(payload) + "\n",
                 text=True,
                 capture_output=True,
                 check=True,
@@ -430,12 +580,120 @@ class Chronos2SubprocessForecastBackend:
             raise RuntimeError(
                 f"chronos2 isolated worker timed out after {self._timeout_s:g}s"
             ) from exc
+        return self._decode_worker_line(completed.stdout)
+
+    def _run_persistent_worker(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._worker_lock:
+            for attempt in range(2):
+                worker = self._ensure_worker()
+                if worker.stdin is None or worker.stdout is None:
+                    self._stop_worker()
+                    raise RuntimeError("chronos2 isolated worker pipes are unavailable.")
+                try:
+                    worker.stdin.write(json.dumps(payload) + "\n")
+                    worker.stdin.flush()
+                except (BrokenPipeError, OSError):
+                    self._stop_worker()
+                    if attempt == 0:
+                        continue
+                    raise RuntimeError("chronos2 isolated worker stopped before accepting input.")
+
+                deadline = time.monotonic() + self._timeout_s
+                while True:
+                    remaining_s = max(0.0, deadline - time.monotonic())
+                    readable, _, _ = select.select([worker.stdout], [], [], remaining_s)
+                    if not readable:
+                        self._stop_worker()
+                        raise RuntimeError(
+                            f"chronos2 isolated worker timed out after {self._timeout_s:g}s"
+                        )
+                    line = worker.stdout.readline()
+                    if line:
+                        output = self._decode_worker_stdout_line(line)
+                        if output is not None:
+                            return output
+                        continue
+                    break
+
+                self._stop_worker()
+                stderr = self._read_worker_stderr()
+                if attempt == 0:
+                    continue
+                raise RuntimeError(f"chronos2 isolated worker exited without output: {stderr}")
+        raise RuntimeError("chronos2 isolated worker did not return a forecast.")
+
+    def _ensure_worker(self) -> subprocess.Popen[str]:
+        if self._worker is not None and self._worker.poll() is None:
+            return self._worker
+        self._worker_stderr_tail.clear()
+        self._worker = subprocess.Popen(
+            self._worker_command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        self._start_worker_stderr_drain(self._worker)
+        return self._worker
+
+    def _stop_worker(self) -> None:
+        worker = self._worker
+        self._worker = None
+        if worker is None or worker.poll() is not None:
+            return
         try:
-            return json.loads(completed.stdout)
-        except json.JSONDecodeError as exc:
+            worker.terminate()
+            worker.wait(timeout=2)
+        except Exception:
+            try:
+                worker.kill()
+            except Exception:
+                pass
+
+    def _start_worker_stderr_drain(self, worker: subprocess.Popen[str]) -> None:
+        if worker.stderr is None:
+            return
+
+        def drain() -> None:
+            assert worker.stderr is not None
+            try:
+                for line in worker.stderr:
+                    self._worker_stderr_tail.append(line.rstrip())
+            except Exception:
+                return
+
+        threading.Thread(target=drain, daemon=True).start()
+
+    def _read_worker_stderr(self) -> str:
+        return "\n".join(self._worker_stderr_tail).strip()
+
+    def _decode_worker_line(self, output_text: str) -> dict[str, Any]:
+        lines = [line for line in output_text.splitlines() if line.strip()]
+        if not lines:
+            raise RuntimeError("chronos2 isolated worker returned no output.")
+        output = self._decode_worker_stdout_line(lines[-1])
+        if output is None:
             raise RuntimeError(
-                f"chronos2 isolated worker returned invalid JSON: {completed.stdout[:500]}"
-            ) from exc
+                f"chronos2 isolated worker returned invalid JSON: {lines[-1][:500]}"
+            )
+        return output
+
+    def _decode_worker_stdout_line(self, output_text: str) -> dict[str, Any] | None:
+        try:
+            output = json.loads(output_text)
+        except json.JSONDecodeError:
+            self._worker_stderr_tail.append(f"stdout: {output_text.rstrip()[:500]}")
+            return None
+        if "error" in output:
+            error_type = output.get("error_type") or "RuntimeError"
+            raise RuntimeError(
+                f"chronos2 isolated worker failed with {error_type}: {output['error']}"
+            )
+        return output
+
+    def __del__(self) -> None:
+        self._stop_worker()
 
 
 def _request_to_dataframe(req: ForecastRequest):
