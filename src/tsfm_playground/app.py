@@ -21,6 +21,7 @@ from .llm import LlmManager, apply_llm_description, response_with_llm_result
 from .occupancy_inference import run_occupancy_sensors, run_occupancy_upload
 from .occupancy_usecase import run_occupancy_usecase, run_occupancy_usecase_stream
 from .schemas import (
+    ForecastContext,
     ForecastRequest,
     ForecastResponse,
     HealthResponse,
@@ -45,6 +46,7 @@ from .ts_parsing import FileParseError, parse_occupancy_upload, parse_upload
 from .usecases import (
     forecast_request_for_usecase,
     list_usecases,
+    temperature_anomaly_forecast_comparison,
     run_temperature_anomaly_usecase,
     run_usecase,
     temperature_anomaly_forecast_request,
@@ -132,8 +134,247 @@ def _forecast_for_temperature_anomaly_usecase(
     model_id: str,
     body: TemperatureAnomalyUsecaseRequest,
 ) -> ForecastResponse:
+    if _temperature_adaptive_nan_masking_enabled(body):
+        return _forecast_for_temperature_anomaly_usecase_adaptive(
+            manager,
+            model_id=model_id,
+            body=body,
+        )
     forecast_req = temperature_anomaly_forecast_request(body, model_id)
-    return manager.forecast(model_id, forecast_req)
+    response = manager.forecast(model_id, forecast_req)
+    raw = dict(response.raw or {})
+    raw["adaptive_nan_masking"] = {"enabled": False}
+    return response.model_copy(update={"raw": raw})
+
+
+def _temperature_adaptive_nan_masking_enabled(
+    body: TemperatureAnomalyUsecaseRequest,
+) -> bool:
+    options = body.model_options.get("temperature_anomaly")
+    if isinstance(options, dict) and options.get("adaptive_nan_masking") is False:
+        return False
+    context_options = body.temperature_context.get("adaptive_nan_masking")
+    if isinstance(context_options, dict) and context_options.get("enabled") is False:
+        return False
+    return True
+
+
+def _forecast_for_temperature_anomaly_usecase_adaptive(
+    manager: ModelManager,
+    *,
+    model_id: str,
+    body: TemperatureAnomalyUsecaseRequest,
+) -> ForecastResponse:
+    responses: list[ForecastResponse] = []
+    masked_indexes: set[int] = set()
+    mask_records: list[dict[str, object]] = []
+    for target_index in range(body.target_start_index, body.target_end_index):
+        masked_context_indexes = [
+            index
+            for index in sorted(masked_indexes)
+            if target_index - body.context_length <= index < target_index
+        ]
+        forecast_req = temperature_anomaly_forecast_request(
+            body,
+            model_id,
+            target_indexes=[target_index],
+            masked_indexes=masked_indexes,
+        )
+        response = manager.forecast(model_id, forecast_req)
+        responses.append(response)
+        comparison = temperature_anomaly_forecast_comparison(
+            body,
+            response,
+            target_index=target_index,
+        )
+        is_anomaly = comparison["direction"] != "normal"
+        if is_anomaly:
+            masked_indexes.add(target_index)
+        mask_records.append(
+            {
+                "target_index": target_index,
+                "forecast_series_id": comparison["forecast_series_id"],
+                "masked_context_indexes": masked_context_indexes,
+                "masked_context_count": len(masked_context_indexes),
+                "masked_after_forecast": is_anomaly,
+                "direction": comparison["direction"],
+                "breach_delta_c": round(float(comparison["breach_delta_c"]), 6),
+            }
+        )
+    return _merge_temperature_adaptive_forecasts(
+        body,
+        responses,
+        mask_records=mask_records,
+        masked_indexes=masked_indexes,
+    )
+
+
+def _temperature_forecast_progress_message(
+    *,
+    current: int,
+    total: int,
+    target_index: int | None = None,
+    masked_count: int = 0,
+    running: bool = False,
+) -> str:
+    percent = int(round((current / total) * 100)) if total else 100
+    if running and target_index is not None:
+        base = f"이상 탐지 진행 중 {current + 1}/{total} · {percent}%"
+    else:
+        base = f"이상 탐지 진행 중 {current}/{total} · {percent}%"
+    if masked_count:
+        return f"{base} · 마스킹 {masked_count}개"
+    return base
+
+
+def _iter_temperature_anomaly_forecast_progress_events(
+    manager: ModelManager,
+    *,
+    model_id: str,
+    body: TemperatureAnomalyUsecaseRequest,
+):
+    if not _temperature_adaptive_nan_masking_enabled(body):
+        yield _json_stream_event(
+            "forecast_progress",
+            current=0,
+            total=1,
+            percent=0,
+            message="이상 탐지 실행 중",
+        )
+        forecast = _forecast_for_temperature_anomaly_usecase(manager, model_id=model_id, body=body)
+        yield _json_stream_event(
+            "forecast_progress",
+            current=1,
+            total=1,
+            percent=100,
+            message="이상 탐지 완료",
+        )
+        return forecast
+
+    total = body.target_end_index - body.target_start_index
+    responses: list[ForecastResponse] = []
+    masked_indexes: set[int] = set()
+    mask_records: list[dict[str, object]] = []
+    for current, target_index in enumerate(
+        range(body.target_start_index, body.target_end_index),
+        start=1,
+    ):
+        masked_context_indexes = [
+            index
+            for index in sorted(masked_indexes)
+            if target_index - body.context_length <= index < target_index
+        ]
+        yield _json_stream_event(
+            "forecast_progress",
+            current=current - 1,
+            total=total,
+            percent=int(round(((current - 1) / total) * 100)) if total else 100,
+            target_index=target_index,
+            masked_context_count=len(masked_context_indexes),
+            message=_temperature_forecast_progress_message(
+                current=current - 1,
+                total=total,
+                target_index=target_index,
+                masked_count=len(masked_context_indexes),
+                running=True,
+            ),
+        )
+        forecast_req = temperature_anomaly_forecast_request(
+            body,
+            model_id,
+            target_indexes=[target_index],
+            masked_indexes=masked_indexes,
+        )
+        response = manager.forecast(model_id, forecast_req)
+        responses.append(response)
+        comparison = temperature_anomaly_forecast_comparison(
+            body,
+            response,
+            target_index=target_index,
+        )
+        is_anomaly = comparison["direction"] != "normal"
+        if is_anomaly:
+            masked_indexes.add(target_index)
+        mask_records.append(
+            {
+                "target_index": target_index,
+                "forecast_series_id": comparison["forecast_series_id"],
+                "masked_context_indexes": masked_context_indexes,
+                "masked_context_count": len(masked_context_indexes),
+                "masked_after_forecast": is_anomaly,
+                "direction": comparison["direction"],
+                "breach_delta_c": round(float(comparison["breach_delta_c"]), 6),
+            }
+        )
+        yield _json_stream_event(
+            "forecast_progress",
+            current=current,
+            total=total,
+            percent=int(round((current / total) * 100)) if total else 100,
+            target_index=target_index,
+            masked_context_count=len(masked_context_indexes),
+            masked_point_count=len(masked_indexes),
+            anomaly=is_anomaly,
+            message=_temperature_forecast_progress_message(
+                current=current,
+                total=total,
+                target_index=target_index,
+                masked_count=len(masked_indexes),
+            ),
+        )
+    return _merge_temperature_adaptive_forecasts(
+        body,
+        responses,
+        mask_records=mask_records,
+        masked_indexes=masked_indexes,
+    )
+
+
+def _merge_temperature_adaptive_forecasts(
+    body: TemperatureAnomalyUsecaseRequest,
+    responses: list[ForecastResponse],
+    *,
+    mask_records: list[dict[str, object]],
+    masked_indexes: set[int],
+) -> ForecastResponse:
+    if not responses:
+        raise ValueError("temperature anomaly target range must not be empty.")
+    first = responses[0]
+    original_lengths: dict[str, int] = {}
+    for response in responses:
+        if response.context:
+            original_lengths.update(response.context.original_lengths)
+    raw = dict(first.raw or {})
+    raw["adaptive_nan_masking"] = {
+        "enabled": True,
+        "policy": "mask_detected_anomaly_points_in_later_context",
+        "masked_indexes": sorted(masked_indexes),
+        "masked_point_count": len(masked_indexes),
+        "records": mask_records,
+    }
+    return ForecastResponse(
+        forecasts=[
+            forecast
+            for response in responses
+            for forecast in response.forecasts
+        ],
+        input_echo=[
+            echo
+            for response in responses
+            for echo in response.input_echo
+        ],
+        backend=first.backend,
+        model_id=first.model_id,
+        prep_time_s=sum(response.prep_time_s for response in responses),
+        forecast_time_s=sum(response.forecast_time_s for response in responses),
+        context=ForecastContext(
+            mode="range",
+            start_index=0,
+            end_index=body.context_length,
+            original_lengths=original_lengths,
+        ),
+        raw=raw,
+    )
 
 
 def _forecast_defaults(settings: Settings) -> dict[str, object]:
@@ -372,7 +613,7 @@ def create_app(
         def events():
             try:
                 yield _json_stream_event("stage", message="Running TSFM rolling forecast")
-                forecast_result = _forecast_for_temperature_anomaly_usecase(
+                forecast_result = yield from _iter_temperature_anomaly_forecast_progress_events(
                     _manager(request),
                     model_id=body.model_id or session.model_id,
                     body=body,

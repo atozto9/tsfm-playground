@@ -849,28 +849,6 @@ textarea {
   font-size: 12px;
 }
 
-.power-savings-callout {
-  display: grid;
-  gap: 6px;
-  margin-top: 2px;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel-bg));
-}
-
-.power-savings-title {
-  color: var(--accent-strong);
-  font-weight: 800;
-}
-
-.power-savings-callout p {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.7;
-}
-
 .metric-head,
 .event-head,
 .temperature-anomaly-head,

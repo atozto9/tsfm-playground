@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 import time
 
@@ -9,11 +10,12 @@ from .schemas import ForecastRequest, TimeSeriesEcho, TimeSeriesIn, TimeSeriesSt
 
 
 def stats_for(values: list[float]) -> TimeSeriesStats:
+    finite_values = [value for value in values if math.isfinite(value)]
     return TimeSeriesStats(
         length=len(values),
-        min=min(values) if values else None,
-        max=max(values) if values else None,
-        mean=statistics.fmean(values) if values else None,
+        min=min(finite_values) if finite_values else None,
+        max=max(finite_values) if finite_values else None,
+        mean=statistics.fmean(finite_values) if finite_values else None,
     )
 
 
@@ -26,7 +28,10 @@ def build_input_echo(req: ForecastRequest) -> list[TimeSeriesEcho]:
         TimeSeriesEcho(
             id=series_id(series, index),
             name=series.name,
-            values=list(series.values),
+            values=[
+                value if math.isfinite(value) else None
+                for value in series.values
+            ],
             timestamps=list(series.timestamps) if series.timestamps is not None else None,
             stats=stats_for(list(series.values)),
         )

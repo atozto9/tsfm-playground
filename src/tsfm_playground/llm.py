@@ -186,7 +186,7 @@ class FakeTextGenerator:
         if point_count and not duration_summary:
             count_text = f"{count_text}({point_count})"
         basis = exact.get("detection_basis", "context 기준 구간 밖")
-        score = exact.get("breach_score", "없음")
+        deviation = exact.get("temperature_deviation", "없음")
         comparison_text = (
             f", {comparison}로 함께 확인했으며"
             if comparison and comparison != "없음"
@@ -194,8 +194,8 @@ class FakeTextGenerator:
         )
         detection_sentence = (
             f"{count_text}이 {basis} 기준으로 탐지되었고{comparison_text}, "
-            f"대표 band 이탈 배율은 {score}입니다."
-            if score != "없음"
+            f"대표 기준 이탈 온도는 {deviation}입니다."
+            if deviation != "없음"
             else f"{count_text}이 {basis} 기준으로 탐지되었습니다."
         )
         cause = exact.get("cause_candidate", "원인 후보")

@@ -150,7 +150,7 @@ class ForecastSeriesOut(BaseModel):
 class TimeSeriesEcho(BaseModel):
     id: str
     name: str | None = None
-    values: list[float]
+    values: list[float | None]
     timestamps: list[str] | None = None
     stats: TimeSeriesStats
 

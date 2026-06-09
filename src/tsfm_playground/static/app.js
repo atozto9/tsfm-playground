@@ -566,8 +566,11 @@ const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
 const TEMPERATURE_DEMO_LIVING_OVERRIDES = {
   930: 19.7,
-  931: 19.7,
-  932: 20.3,
+  931: 19.8,
+  932: 20.1,
+  933: 20.5,
+  934: 20.9,
+  935: 21.2,
 };
 
 function timestampTextToUtcMillis(value) {
@@ -2492,7 +2495,7 @@ function renderUsecaseCards() {
     strong.textContent = usecase.title;
     const chip = document.createElement("span");
     chip.className = "usecase-chip";
-    chip.textContent = usecase.kind;
+    chip.textContent = displayUsecaseKind(usecase.kind);
     title.append(strong, chip);
 
     const summary = document.createElement("p");
@@ -2500,6 +2503,11 @@ function renderUsecaseCards() {
     card.append(title, summary);
     root.appendChild(card);
   });
+}
+
+function displayUsecaseKind(kind) {
+  if (kind === "anomaly") return "anomaly detection";
+  return kind || "";
 }
 
 function formatTooltipNumber(value, maximumFractionDigits = 1) {
@@ -2725,9 +2733,7 @@ function renderTemperatureInputEventsPanel(events) {
     const labelText = event.display_label || event.label || "context event";
     const title = document.createElement("strong");
     title.textContent = compactParts(["입력 이벤트", time, labelText]);
-    const detail = document.createElement("span");
-    detail.textContent = event.description || labelText;
-    row.append(title, detail);
+    row.appendChild(title);
     list.appendChild(row);
   });
   panel.appendChild(list);
@@ -2737,8 +2743,7 @@ function renderTemperatureInputEventsPanel(events) {
 function removePowerSummaryMetrics() {
   document
     .querySelectorAll(
-      ".usecase-result .power-summary-metrics, "
-      + ".usecase-result .power-savings-callout",
+      ".usecase-result .power-summary-metrics",
     )
     .forEach((existing) => existing.remove());
 }
@@ -2751,12 +2756,6 @@ function powerMetricByKey(response, key) {
 function powerMetricValue(metric) {
   if (!metric) return "";
   return metric.unit ? `${metric.value} ${metric.unit}` : String(metric.value || "");
-}
-
-function powerSavingsFact(response) {
-  const facts = response?.raw?.llm_prompt?.user?.facts || {};
-  const savings = facts.savings_recommendation;
-  return savings && typeof savings === "object" ? savings : null;
 }
 
 function appendPowerKpiRow(root, { label, value, detail = "", status = "", statusReason = "" }) {
@@ -2824,23 +2823,13 @@ function renderPowerSummaryMetrics(response, summary) {
     statusReason: responseStatusReason(response),
   });
   if (host.childElementCount) description.before(host);
-
-  const savings = powerSavingsFact(response);
-  if (!savings?.tip) return;
-  const callout = document.createElement("div");
-  callout.className = "power-savings-callout";
-  const title = document.createElement("div");
-  title.className = "power-savings-title";
-  title.textContent = "절감 권고";
-  const text = document.createElement("p");
-  text.textContent = savings.tip;
-  callout.append(title, text);
-  description.after(callout);
 }
 
 function eventTitleText(event) {
   const position = eventPositionLabel(event);
-  const label = event.display_label || event.label;
+  const label = event.display_label || (
+    event.label === "temperature_outlier" ? "이상온도" : event.label
+  );
   if (event.source === "input_context") {
     return compactParts(["입력 이벤트", position, label]);
   }
@@ -2984,6 +2973,7 @@ function temperatureAnomalySegments(assessment, indexToOffset) {
         observedMin: numericValue(segment.observed_min),
         observedMax: numericValue(segment.observed_max),
         maxBreachScore: numericValue(segment.max_breach_score),
+        maxBreachDeltaC: numericValue(segment.max_breach_delta_c),
         timeRange: segment.time_range || "",
         durationText: segment.duration_text || "",
       };
@@ -3390,6 +3380,27 @@ function temperatureSegmentObservedRange(segment) {
   return representative != null ? formatTemperatureValue(representative) : "";
 }
 
+function temperatureSegmentDeviationText(segment) {
+  const explicit = numericValue(segment.max_breach_delta_c);
+  const direction = segment.direction || "";
+  if (explicit != null) {
+    if (direction === "drop") return `기준보다 ${formatTemperatureValue(explicit)} 낮음`;
+    if (direction === "rise") return `기준보다 ${formatTemperatureValue(explicit)} 높음`;
+    return `기준 이탈 ${formatTemperatureValue(explicit)}`;
+  }
+  const observed = numericValue(segment.representative_actual);
+  const low = numericValue(segment.reference_low);
+  const high = numericValue(segment.reference_high);
+  if (observed == null) return "";
+  if (direction === "drop" && low != null) {
+    return `기준보다 ${formatTemperatureValue(Math.max(0, low - observed))} 낮음`;
+  }
+  if (direction === "rise" && high != null) {
+    return `기준보다 ${formatTemperatureValue(Math.max(0, observed - high))} 높음`;
+  }
+  return "";
+}
+
 function renderTemperatureSegmentList(assessment) {
   const summaries = Array.isArray(assessment.segment_summaries)
     ? assessment.segment_summaries
@@ -3425,9 +3436,7 @@ function renderTemperatureSegmentList(assessment) {
       temperatureSegmentObservedRange(segment)
         ? `관측 ${temperatureSegmentObservedRange(segment)}`
         : "",
-      numericValue(segment.max_breach_score) != null
-        ? `이탈 배율 ${formatTooltipNumber(segment.max_breach_score, 2)}x`
-        : "",
+      temperatureSegmentDeviationText(segment),
     ]);
     row.append(head, detail);
     list.appendChild(row);
@@ -5341,12 +5350,19 @@ function renderUsecaseResult() {
   const temperatureAnomalyPanel = response.usecase_id === "temperature_anomaly"
     ? renderTemperatureAnomalyPanel(response)
     : null;
+  const temperatureDetectedEvents = response.usecase_id === "temperature_anomaly"
+    ? response.events.filter((event) => event.source !== "input_context")
+    : [];
+  const temperatureInputEvents = response.usecase_id === "temperature_anomaly"
+    ? response.events.filter((event) => event.source === "input_context")
+    : [];
   const metricItems = response.usecase_id === "power_tax_forecast" ? [] : response.metrics;
   if (response.usecase_id === "power_tax_forecast") {
     renderPowerSummaryMetrics(response, powerSummary);
   } else if (response.usecase_id === "temperature_anomaly") {
     metrics.appendChild(renderTemperatureSummaryPanel(metricItems, response));
     metrics.appendChild(renderTemperatureNarrativePanel(response));
+    temperatureDetectedEvents.forEach((event) => metrics.appendChild(renderEventItem(event)));
   } else {
     metricItems.forEach((metric) => metrics.appendChild(renderMetricItem(metric, response)));
   }
@@ -5383,10 +5399,7 @@ function renderUsecaseResult() {
   }
   if (!powerMonthlyPanel && !isOccupancy && response.events.length) {
     if (response.usecase_id === "temperature_anomaly") {
-      const detectedEvents = response.events.filter((event) => event.source !== "input_context");
-      const inputEvents = response.events.filter((event) => event.source === "input_context");
-      detectedEvents.forEach((event) => events.appendChild(renderEventItem(event)));
-      const inputPanel = renderTemperatureInputEventsPanel(inputEvents);
+      const inputPanel = renderTemperatureInputEventsPanel(temperatureInputEvents);
       if (inputPanel) events.appendChild(inputPanel);
     } else {
       response.events.forEach((event) => events.appendChild(renderEventItem(event)));
@@ -6103,6 +6116,21 @@ function handleUsecaseStreamEvent(event) {
     renderUsecaseControls();
     return;
   }
+  if (event.event === "forecast_progress") {
+    const current = Number(event.current);
+    const total = Number(event.total);
+    const percent = Number(event.percent);
+    const progressText = event.message || (
+      Number.isFinite(current) && Number.isFinite(total) && total > 0
+        ? `이상 탐지 진행 중 ${current}/${total} · ${Number.isFinite(percent) ? percent : Math.round((current / total) * 100)}%`
+        : "이상 탐지 진행 중"
+    );
+    state.usecaseLiveStage = progressText;
+    setStatus(progressText);
+    renderUsecaseControls();
+    renderUsecaseResult();
+    return;
+  }
   if (event.event === "forecast") {
     state.lastResponse = event.forecast || null;
     state.usecaseLiveStage = "Forecast ready";
@@ -6184,12 +6212,22 @@ function handleUsecaseStreamEvent(event) {
     state.usecaseLiveDescription += event.text || "";
     const description = $("usecase-description");
     if (description && state.lastUsecaseResponse) {
-      const isOcc = state.lastUsecaseResponse.usecase_id === "occupancy_classification";
+      const response = state.lastUsecaseResponse;
+      const isOcc = response.usecase_id === "occupancy_classification";
+      const liveText = state.usecaseLiveDescription || response.text_description;
+      if (response.usecase_id === "temperature_anomaly") {
+        const targets = [
+          description,
+          ...document.querySelectorAll(".temperature-narrative-description"),
+        ];
+        targets.forEach((target) => {
+          renderUsecaseDescription(target, liveText);
+          target.classList.add("streaming");
+        });
+        return;
+      }
       const target = isOcc ? ($("occupancy-description") || description) : description;
-      renderUsecaseDescription(
-        target,
-        state.usecaseLiveDescription || state.lastUsecaseResponse.text_description,
-      );
+      renderUsecaseDescription(target, liveText);
       target.className = `usecase-description ${isOcc ? "occupancy-description " : ""}streaming`.trim();
       if (isOcc) { target.hidden = false; description.hidden = true; }  // occupancy narrative is region-local
     } else {
