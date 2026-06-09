@@ -1070,6 +1070,8 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
     assert raw["comparisons"][0]["forecast_series_id"] == "living__target_5"
     assert raw["anomaly_point_count"] == 1
     assert "TSFM 예측 구간" in body["text_description"]
+    assert "대표 시점은 step" not in body["text_description"]
+    assert "대표 시점은 10:30" in body["text_description"]
     assert body["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
         "temperature_forecast_band_anomaly"
     )

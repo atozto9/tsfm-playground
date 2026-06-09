@@ -1675,10 +1675,15 @@ def _temperature_inference_description(
             point_count,
             assessment.get("segment_summaries", []),
         )
+        representative_label = (
+            _short_time(first.timestamp)
+            if first.timestamp
+            else f"step {first.index}"
+        )
         description = (
             f"{', '.join(pieces)}. {_series_label(series, 'temperature')}의 "
             f"{count_text}이 {basis_label} 밖으로 벗어났고, 대표 시점은 "
-            f"step {first.index}의 {first.value:.1f}°C입니다."
+            f"{representative_label}의 {first.value:.1f}°C입니다."
         )
         comparison = _nested_float(context, ("comparison", "temperature_bed1_at_anchor"))
         if comparison is not None and event_summary:
