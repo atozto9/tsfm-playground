@@ -126,7 +126,6 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-usecase-output" in resp.text
     assert "power-summary-metrics" in resp.text
     assert "power-kpi-row" in resp.text
-    assert "power-savings-callout" in resp.text
     assert "renderPowerTierProjectionPanel(response)" in resp.text
     assert "renderPowerSummaryMetrics(response, powerSummary)" in resp.text
     assert "metric-item-status-${statusClassName}" in resp.text
@@ -159,6 +158,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "Chronos" + "-2" not in resp.text
     assert '"usecase-' + 'select"' not in resp.text
     assert '"demo-btn"' not in resp.text
+    assert "displayUsecaseKind(usecase.kind)" in resp.text
+    assert 'if (kind === "anomaly") return "anomaly detection";' in resp.text
     assert "Forecast ready" in resp.text
     assert "Forecast response invalid" in resp.text
     assert "Array.isArray(state.lastResponse.forecasts)" in resp.text
@@ -178,7 +179,6 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".power-summary-metrics" in resp.text
     assert ".power-kpi-row" in resp.text
     assert ".power-kpi-value" in resp.text
-    assert ".power-savings-callout" in resp.text
     assert ".power-tier-panel" in resp.text
     assert ".power-tier-projected-value" in resp.text
     assert ".usecase-status-critical" in resp.text

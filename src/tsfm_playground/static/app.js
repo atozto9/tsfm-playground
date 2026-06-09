@@ -2492,7 +2492,7 @@ function renderUsecaseCards() {
     strong.textContent = usecase.title;
     const chip = document.createElement("span");
     chip.className = "usecase-chip";
-    chip.textContent = usecase.kind;
+    chip.textContent = displayUsecaseKind(usecase.kind);
     title.append(strong, chip);
 
     const summary = document.createElement("p");
@@ -2500,6 +2500,11 @@ function renderUsecaseCards() {
     card.append(title, summary);
     root.appendChild(card);
   });
+}
+
+function displayUsecaseKind(kind) {
+  if (kind === "anomaly") return "anomaly detection";
+  return kind || "";
 }
 
 function formatTooltipNumber(value, maximumFractionDigits = 1) {
@@ -2737,8 +2742,7 @@ function renderTemperatureInputEventsPanel(events) {
 function removePowerSummaryMetrics() {
   document
     .querySelectorAll(
-      ".usecase-result .power-summary-metrics, "
-      + ".usecase-result .power-savings-callout",
+      ".usecase-result .power-summary-metrics",
     )
     .forEach((existing) => existing.remove());
 }
@@ -2751,12 +2755,6 @@ function powerMetricByKey(response, key) {
 function powerMetricValue(metric) {
   if (!metric) return "";
   return metric.unit ? `${metric.value} ${metric.unit}` : String(metric.value || "");
-}
-
-function powerSavingsFact(response) {
-  const facts = response?.raw?.llm_prompt?.user?.facts || {};
-  const savings = facts.savings_recommendation;
-  return savings && typeof savings === "object" ? savings : null;
 }
 
 function appendPowerKpiRow(root, { label, value, detail = "", status = "", statusReason = "" }) {
@@ -2824,18 +2822,6 @@ function renderPowerSummaryMetrics(response, summary) {
     statusReason: responseStatusReason(response),
   });
   if (host.childElementCount) description.before(host);
-
-  const savings = powerSavingsFact(response);
-  if (!savings?.tip) return;
-  const callout = document.createElement("div");
-  callout.className = "power-savings-callout";
-  const title = document.createElement("div");
-  title.className = "power-savings-title";
-  title.textContent = "절감 권고";
-  const text = document.createElement("p");
-  text.textContent = savings.tip;
-  callout.append(title, text);
-  description.after(callout);
 }
 
 function eventTitleText(event) {
