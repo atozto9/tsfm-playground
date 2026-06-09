@@ -96,6 +96,11 @@ def build_temperature_llm_prompt(
         comparison_window=comparison_window,
         cause_candidates=cause_candidates,
     )
+    comparison_instruction = (
+        "비교 채널이 있으면 비교 채널 상태를 설명하라. "
+        if comparison
+        else "비교 채널이 없으면 비교 채널을 언급하지 말라. "
+    )
     facts = {
         "scenario": scenario,
         "response_mode": {
@@ -171,7 +176,7 @@ def build_temperature_llm_prompt(
                 "이상온도 탐지 결과를 2~3문장으로 설명하라. "
                 "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
                 f"두 번째 문장은 이상 구간 수와 구간별 요약, {basis_label} 이탈 방향, "
-                "비교 채널 상태를 설명하라. "
+                f"{comparison_instruction}"
                 "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
                 "context 기반 후보로만 제시하라. "
                 "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라."
@@ -187,7 +192,7 @@ def build_temperature_llm_prompt(
                         "여러 구간이면 segment_summary와 segment_evidence_summary로 "
                         f"구간별 관측 범위와 {basis_label} 이탈을 설명한다."
                     ),
-                    "이탈 방향, 탐지 기준, 비교 채널 상태를 설명한다.",
+                    "이탈 방향과 탐지 기준을 설명하고, 비교 채널이 있을 때만 비교 채널 상태를 설명한다.",
                     "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
                 ],
                 "must_include": [
@@ -221,7 +226,7 @@ def _exact_output_values(
     if representative:
         observed = _format_celsius(representative.get("actual_c"))
         band = _format_band(representative.get("low_c"), representative.get("high_c"))
-        direction = _direction_label(str(representative.get("direction") or "outlier"))
+        direction = _overall_direction_label(anomaly_segments, representative)
         time = str(representative.get("timestamp") or f"step {representative.get('index')}")
         temperature_deviation = _format_temperature_deviation(
             representative.get("temperature_deviation_c"),
@@ -255,6 +260,26 @@ def _exact_output_values(
         "cause_candidate": str(first_cause.get("candidate") or "원인 후보 없음"),
         "cause_certainty": _certainty_text(first_cause.get("certainty")),
     }
+
+
+def _overall_direction_label(
+    anomaly_segments: list[dict[str, Any]],
+    representative: dict[str, Any] | None,
+) -> str:
+    labels = [
+        str(segment.get("direction_label") or "").strip()
+        for segment in anomaly_segments
+        if str(segment.get("direction_label") or "").strip()
+    ]
+    labels = [label for label in labels if label not in {"이탈", "정상"}]
+    unique_labels = list(dict.fromkeys(labels))
+    if len(unique_labels) == 1:
+        return unique_labels[0]
+    if len(unique_labels) > 1:
+        return "혼합"
+    if representative:
+        return _direction_label(str(representative.get("direction") or "outlier"))
+    return "정상"
 
 
 def _evidence_summary(
@@ -418,7 +443,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
     comparison_text = (
         f"{exact_values['comparison_channel']}로 함께 확인했습니다. "
         if exact_values.get("comparison_channel") != "없음"
-        else "비교 채널은 제공되지 않았습니다. "
+        else ""
     )
     primary_context_text = (
         f"주요 context는 {exact_values['primary_context']}이고, "
@@ -693,7 +718,8 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item.get("representative"), dict)
         else {}
     )
-    direction = str(item.get("direction") or representative.get("direction") or "outlier")
+    raw_direction = str(item.get("direction") or representative.get("direction") or "outlier")
+    direction_label = _direction_label(raw_direction)
     reference_label = (
         "예측 band 범위"
         if representative.get("forecast_median") is not None
@@ -707,8 +733,8 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "point_count": item.get("point_count"),
         "point_count_text": f"{int(item.get('point_count') or 0)}개 시점",
         "duration_text": str(item.get("duration_text") or ""),
-        "direction": direction,
-        "direction_label": _direction_label(direction),
+        "direction": direction_label,
+        "direction_label": direction_label,
         "observed_temperature": _format_celsius(item.get("representative_actual")),
         "observed_temperature_range": _format_celsius_range(
             item.get("observed_min"),
@@ -722,7 +748,7 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "reference_label": reference_label,
         "temperature_deviation": _format_temperature_deviation(
             item.get("max_breach_delta_c"),
-            direction,
+            raw_direction,
         ),
         "severity": item.get("severity"),
         "representative_time": (
@@ -1016,6 +1042,7 @@ def _direction_label(direction: str) -> str:
     return {
         "drop": "하락",
         "rise": "상승",
+        "mixed": "혼합",
         "outlier": "이탈",
     }.get(direction, direction)
 

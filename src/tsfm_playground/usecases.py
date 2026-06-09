@@ -1560,6 +1560,8 @@ def _temperature_segment_duration_text(
     duration = _temperature_segment_duration_seconds(group, comparisons)
     if duration is None:
         return ""
+    if duration <= 0:
+        return "단일 시점"
     minutes = max(1, round(duration / 60))
     hours, remaining_minutes = divmod(minutes, 60)
     if hours and remaining_minutes:
@@ -1584,63 +1586,12 @@ def _temperature_segment_duration_seconds(
     if not parsed:
         return None
     parsed.sort()
-    step_seconds = _temperature_sample_step_seconds(group, comparisons)
     if len(parsed) == 1:
-        return step_seconds
+        return 0
     span_seconds = (parsed[-1] - parsed[0]).total_seconds()
     if span_seconds < 0:
         return None
-    return span_seconds + (step_seconds or 0)
-
-
-def _temperature_sample_step_seconds(
-    group: list[dict[str, Any]],
-    comparisons: list[dict[str, Any]],
-) -> float | None:
-    group_parsed = [
-        parsed
-        for parsed in (
-            _parse_iso_naive(str(item.get("timestamp") or ""))
-            for item in group
-        )
-        if parsed is not None
-    ]
-    group_parsed.sort()
-    group_intervals = [
-        (right - left).total_seconds()
-        for left, right in zip(group_parsed, group_parsed[1:], strict=False)
-        if (right - left).total_seconds() > 0
-    ]
-    if group_intervals:
-        return min(group_intervals)
-
-    all_parsed = [
-        (_coerce_int_or_none(item.get("index")), _parse_iso_naive(str(item.get("timestamp") or "")))
-        for item in comparisons
-    ]
-    all_parsed = [
-        (index, parsed)
-        for index, parsed in all_parsed
-        if index is not None and parsed is not None
-    ]
-    all_parsed.sort(key=lambda item: item[0])
-    group_indexes = {
-        index
-        for index in (_coerce_int_or_none(item.get("index")) for item in group)
-        if index is not None
-    }
-    for position, (index, parsed) in enumerate(all_parsed):
-        if index not in group_indexes:
-            continue
-        neighbors = []
-        if position + 1 < len(all_parsed):
-            neighbors.append((all_parsed[position + 1][1] - parsed).total_seconds())
-        if position > 0:
-            neighbors.append((parsed - all_parsed[position - 1][1]).total_seconds())
-        positive = [value for value in neighbors if value > 0]
-        if positive:
-            return min(positive)
-    return None
+    return span_seconds
 
 
 def _temperature_segment_time_range(start_time: str, end_time: str) -> str:

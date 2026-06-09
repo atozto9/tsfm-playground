@@ -705,6 +705,95 @@ def test_power_tax_usecase_streams_llm_description():
     assert "2026년 6월 5일 현재" in done["text_description"]
 
 
+def test_temperature_segment_duration_matches_displayed_time_range():
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": index,
+            "timestamp": f"2026-04-19T11:{minute:02d}:00",
+            "actual": 19.7,
+            "low": 21.5,
+            "high": 21.7,
+            "direction": "drop",
+            "breach_score": 9.0,
+        }
+        for index, minute in enumerate(range(0, 60, 10), start=100)
+    ]
+
+    summaries = _temperature_inference_segment_summaries(comparisons, {})
+
+    assert summaries[0]["time_range"] == "11:00~11:50"
+    assert summaries[0]["duration_text"] == "50분간"
+
+
+def test_temperature_llm_prompt_uses_mixed_segment_direction_without_comparison_text():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": 100,
+            "timestamp": "2026-04-19T11:00:00",
+            "actual": 19.7,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "drop",
+            "breach_score": 9.0,
+        },
+        {
+            "index": 101,
+            "timestamp": "2026-04-19T11:10:00",
+            "actual": 21.7,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "rise",
+            "breach_score": 1.0,
+        },
+    ]
+    assessment = {
+        "method": "rolling_forecast_quantile_band",
+        "band": {"low_key": "0.01", "high_key": "0.99"},
+        "band_basis_label": "98% TSFM 예측 구간",
+        "coverage": {"matched_points": 2, "length_mismatch": False},
+        "comparisons": comparisons,
+        "segment_summaries": _temperature_inference_segment_summaries(
+            comparisons,
+            {"matched_points": 2, "length_mismatch": False},
+            basis_label="98% TSFM 예측 구간",
+        ),
+    }
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="warning",
+        label="1 anomaly",
+        detector="rolling-forecast-quantile-band",
+        context={
+            "events": [
+                {
+                    "type": "window_open",
+                    "label": "거실 창문 열림",
+                    "timestamp": "2026-04-19T11:00:00",
+                }
+            ]
+        },
+        anomaly_assessment=assessment,
+        events=[],
+        anomaly_point_count=2,
+    )
+    facts = prompt["user"]["facts"]
+    exact = facts["exact_output_values"]
+    response_template = facts["small_llm_guidance"]["response_template"]
+
+    assert exact["direction"] == "혼합"
+    assert "혼합 대표" in exact["segment_summary"]
+    assert "mixed" not in json.dumps(facts, ensure_ascii=False)
+    assert exact["comparison_channel"] == "없음"
+    assert "비교 채널은 제공되지 않았습니다" not in response_template
+    assert "비교 채널이 없으면 비교 채널을 언급하지 말라" in prompt["user"]["instruction"]
+
+
 def test_temperature_usecase_reports_anomaly_event(client):
     payload = {
         "series": [
@@ -810,7 +899,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert body["label"] == "1 anomaly"
     assert "98% 정상 context 구간(q0.01~q0.99)" in body["text_description"]
     assert "10:30~11:20 실측" in body["text_description"]
-    assert "1개 구간 (20분간)" in body["text_description"]
+    assert "1개 구간 (10분간)" in body["text_description"]
     assert "거실 창문" in body["text_description"]
     metric_labels = [metric["label"] for metric in body["metrics"]]
     assert metric_labels[0] == "주요 입력 이벤트"
@@ -821,7 +910,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert "context 기준 범위" in metric_labels
     assert "최대 기준 이탈 온도" in metric_labels
     event_metric = next(metric for metric in body["metrics"] if metric["label"] == "어노멀리 구간")
-    assert event_metric["value"] == "1개 구간 (20분간)"
+    assert event_metric["value"] == "1개 구간 (10분간)"
     assert "연속된 이상 시점" in event_metric["status_reason"]
     deviation_metric = next(
         metric for metric in body["metrics"] if metric["label"] == "최대 기준 이탈 온도"
@@ -838,7 +927,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert anomaly_events[0]["value"] == 19.7
     assert "가장 높은 판정" in anomaly_events[0]["severity_reason"]
     assert "연속 이탈 구간 10:30~10:40" in anomaly_events[0]["description"]
-    assert "20분간" in anomaly_events[0]["description"]
+    assert "10분간" in anomaly_events[0]["description"]
     assert "98% 정상 context 구간(q0.01~q0.99)" in anomaly_events[0]["description"]
     assert anomaly_events[0]["timestamp"] == "2026-04-12T10:30:00"
     assert anomaly_events[0]["time_range"] == "10:30~10:40"
@@ -916,10 +1005,10 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert facts["detection"]["max_temperature_deviation_c"] == 1.7
     assert facts["exact_output_values"]["anomaly_count"] == "1개"
     assert facts["exact_output_values"]["anomaly_point_count"] == "2개 시점"
-    assert facts["exact_output_values"]["anomaly_duration_summary"] == "1개 구간 (20분간)"
+    assert facts["exact_output_values"]["anomaly_duration_summary"] == "1개 구간 (10분간)"
     assert (
         facts["exact_output_values"]["segment_summary"]
-        == "1구간 10:30~10:40 20분간 하락 대표 19.7 °C"
+        == "1구간 10:30~10:40 10분간 하락 대표 19.7 °C"
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]
@@ -1357,7 +1446,7 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
     assert body["status"] == "warning"
     assert body["label"] == "2 anomaly"
     assert body["confidence"] is None
-    assert "2개 구간 (1구간 20분간, 2구간 20분간)" in body["text_description"]
+    assert "2개 구간 (1구간 10분간, 2구간 10분간)" in body["text_description"]
     raw = body["raw"]["anomaly_inference"]
     assert raw["anomaly_segment_count"] == 2
     assert raw["anomaly_point_count"] == 4
@@ -1385,12 +1474,12 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
     assert facts["anomaly_segments"][1]["direction_label"] == "상승"
     assert (
         facts["exact_output_values"]["anomaly_duration_summary"]
-        == "2개 구간 (1구간 20분간, 2구간 20분간)"
+        == "2개 구간 (1구간 10분간, 2구간 10분간)"
     )
     assert (
         facts["exact_output_values"]["segment_summary"]
-        == "1구간 10:30~10:40 20분간 하락 대표 19.7 °C; "
-        "2구간 11:00~11:10 20분간 상승 대표 23.8 °C"
+        == "1구간 10:30~10:40 10분간 하락 대표 19.7 °C; "
+        "2구간 11:00~11:10 10분간 상승 대표 23.8 °C"
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]
