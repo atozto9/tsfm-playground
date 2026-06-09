@@ -16,12 +16,12 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260609-temperature-left-stack-timeout" />
+  <link rel="stylesheet" href="app.css?v=20260609-power-balanced-layout" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260609-temperature-left-stack-timeout" defer></script>
-  <script src="app.js?v=20260609-temperature-left-stack-timeout" defer></script>
+  <script src="forecast_utils.js?v=20260609-power-balanced-layout" defer></script>
+  <script src="app.js?v=20260609-power-balanced-layout" defer></script>
 </head>
 <body>
   <header class="header">
@@ -278,83 +278,88 @@
         <h2 id="controls-title">Forecast</h2>
         <span id="selection-hint" class="hint">0 selected</span>
       </div>
-      <div class="grid-2">
-        <label id="forecast-horizon-field"><span id="horizon-label">Horizon</span>
-          <input id="horizon-input" type="number" min="1" max="10000" step="1" value="24" />
-        </label>
-        <label><span id="quantiles-label">Quantiles</span>
-          <select id="quantiles-input">
-            <option value="0.1,0.5,0.9" selected>80% band · 0.1 / 0.5 / 0.9</option>
-            <option value="0.05,0.5,0.95">90% band · 0.05 / 0.5 / 0.95</option>
-            <option value="0.2,0.5,0.8">60% band · 0.2 / 0.5 / 0.8</option>
-            <option value="0.5">Median only · 0.5</option>
-          </select>
-        </label>
-      </div>
-      <div class="context-control">
-        <div class="context-row">
-          <span id="context-mode-label" class="context-label">Context</span>
-          <div id="context-mode-control" class="context-segmented" role="radiogroup" aria-label="Context mode">
-            <input
-              class="context-mode-input"
-              id="context-mode-full"
-              type="radio"
-              name="context-mode"
-              value="full"
-              checked
-            />
-            <label class="context-chip" for="context-mode-full">Full</label>
-            <input
-              class="context-mode-input"
-              id="context-mode-tail"
-              type="radio"
-              name="context-mode"
-              value="tail"
-            />
-            <label class="context-chip" for="context-mode-tail">Last N</label>
-            <input
-              class="context-mode-input"
-              id="context-mode-range"
-              type="radio"
-              name="context-mode"
-              value="range"
-            />
-            <label class="context-chip" for="context-mode-range">Range</label>
+      <details id="forecast-controls-details" class="controls-collapse">
+        <summary class="controls-collapse-summary">Forecast options</summary>
+        <div class="controls-collapse-body">
+          <div class="grid-2">
+            <label id="forecast-horizon-field"><span id="horizon-label">Horizon</span>
+              <input id="horizon-input" type="number" min="1" max="10000" step="1" value="24" />
+            </label>
+            <label><span id="quantiles-label">Quantiles</span>
+              <select id="quantiles-input">
+                <option value="0.1,0.5,0.9" selected>80% band · 0.1 / 0.5 / 0.9</option>
+                <option value="0.05,0.5,0.95">90% band · 0.05 / 0.5 / 0.95</option>
+                <option value="0.2,0.5,0.8">60% band · 0.2 / 0.5 / 0.8</option>
+                <option value="0.5">Median only · 0.5</option>
+              </select>
+            </label>
           </div>
-          <span id="context-summary" class="context-summary">full</span>
+          <div class="context-control">
+            <div class="context-row">
+              <span id="context-mode-label" class="context-label">Context</span>
+              <div id="context-mode-control" class="context-segmented" role="radiogroup" aria-label="Context mode">
+                <input
+                  class="context-mode-input"
+                  id="context-mode-full"
+                  type="radio"
+                  name="context-mode"
+                  value="full"
+                  checked
+                />
+                <label class="context-chip" for="context-mode-full">Full</label>
+                <input
+                  class="context-mode-input"
+                  id="context-mode-tail"
+                  type="radio"
+                  name="context-mode"
+                  value="tail"
+                />
+                <label class="context-chip" for="context-mode-tail">Last N</label>
+                <input
+                  class="context-mode-input"
+                  id="context-mode-range"
+                  type="radio"
+                  name="context-mode"
+                  value="range"
+                />
+                <label class="context-chip" for="context-mode-range">Range</label>
+              </div>
+              <span id="context-summary" class="context-summary">full</span>
+            </div>
+            <div id="anomaly-context-size-field" class="context-field" hidden>
+              <label>Context size
+                <input id="anomaly-context-size-input" type="number" min="1" step="1" placeholder="192" />
+              </label>
+            </div>
+            <div id="context-tail-field" class="context-field" hidden>
+              <label>Last N
+                <input id="context-tail-input" type="number" min="1" step="1" placeholder="72" />
+              </label>
+            </div>
+            <div id="context-range-fields" class="context-range" hidden>
+              <label>Start
+                <input id="context-start-input" type="number" min="0" step="1" placeholder="0" />
+              </label>
+              <label>End
+                <input id="context-end-input" type="number" min="1" step="1" placeholder="72" />
+              </label>
+              <button type="button" id="clear-context-btn">Clear</button>
+            </div>
+          </div>
+          <details class="advanced">
+            <summary>Backend options JSON</summary>
+            <label>Target column
+              <input id="target-input" type="text" value="value" />
+            </label>
+            <textarea id="model-options-input" rows="5" placeholder='{"frequency": 0}'></textarea>
+          </details>
+          <div id="validation-msg" class="validation-msg"></div>
+          <div class="generate-bar">
+            <button type="button" id="forecast-btn" class="primary">Run Forecast</button>
+            <span id="status-msg" class="status" role="status"></span>
+          </div>
         </div>
-        <div id="anomaly-context-size-field" class="context-field" hidden>
-          <label>Context size
-            <input id="anomaly-context-size-input" type="number" min="1" step="1" placeholder="192" />
-          </label>
-        </div>
-        <div id="context-tail-field" class="context-field" hidden>
-          <label>Last N
-            <input id="context-tail-input" type="number" min="1" step="1" placeholder="72" />
-          </label>
-        </div>
-        <div id="context-range-fields" class="context-range" hidden>
-          <label>Start
-            <input id="context-start-input" type="number" min="0" step="1" placeholder="0" />
-          </label>
-          <label>End
-            <input id="context-end-input" type="number" min="1" step="1" placeholder="72" />
-          </label>
-          <button type="button" id="clear-context-btn">Clear</button>
-        </div>
-      </div>
-      <details class="advanced">
-        <summary>Backend options JSON</summary>
-        <label>Target column
-          <input id="target-input" type="text" value="value" />
-        </label>
-        <textarea id="model-options-input" rows="5" placeholder='{"frequency": 0}'></textarea>
       </details>
-      <div id="validation-msg" class="validation-msg"></div>
-      <div class="generate-bar">
-        <button type="button" id="forecast-btn" class="primary">Run Forecast</button>
-        <span id="status-msg" class="status" role="status"></span>
-      </div>
     </section>
 
     <section class="pane result-pane">

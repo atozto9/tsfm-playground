@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .power_tariff import format_krw, format_kwh_label, round_kwh
+from .power_tariff import calculate_residential_bill, format_krw, format_kwh_label, round_kwh
 
-_SCHEMA_VERSION = "power_tax_llm_prompt.v3"
+_SCHEMA_VERSION = "power_tax_llm_prompt.v4"
 _CHARGE_LABEL_WHITELIST = [
     "기본요금",
     "전력량요금",
@@ -25,6 +25,7 @@ _COPY_VERBATIM_FIELDS = [
     "projected_month_total",
     "active_tier",
     "estimated_bill",
+    "savings_tip",
     "risk_message",
 ]
 _MUST_NOT_INCLUDE = [
@@ -89,6 +90,12 @@ def build_power_llm_prompt(
         "estimated_bill": f"{format_krw(bill['estimated_bill_krw'])} 원",
         "risk_message": risk_text,
     }
+    savings_recommendation = _savings_recommendation(
+        projected_month_kwh=projected_month_kwh,
+        bill=bill,
+        period=period,
+    )
+    exact_values["savings_tip"] = savings_recommendation["tip"]
     components = _bill_components(bill)
     facts = {
         "scenario": "monthly_power_bill_forecast",
@@ -135,12 +142,14 @@ def build_power_llm_prompt(
             "flags": risk_flags,
             "message_hint": risk_text,
         },
+        "savings_recommendation": savings_recommendation,
         "evidence_summary": _evidence_summary(
             exact_values=exact_values,
             billing_month=billing_month,
             projected_month_kwh=projected_month_kwh,
             bill=bill,
             components=components,
+            savings_recommendation=savings_recommendation,
         ),
         "decision_boundary": _decision_boundary(),
         "operator_next_steps": _operator_next_steps(bill, risk_text),
@@ -149,6 +158,10 @@ def build_power_llm_prompt(
             (
                 "전기요금 숫자는 estimated_bill_krw.total과 "
                 "exact_output_values.estimated_bill만 사용한다."
+            ),
+            (
+                "절감 권고 숫자는 savings_recommendation과 "
+                "exact_output_values.savings_tip에 있는 값만 사용한다."
             ),
             "요금 항목명은 component_label_whitelist에 있는 표현만 쓴다.",
             "할인, 실청구액, 공식 고지, payload에 없는 단가/세부 항목을 만들지 않는다.",
@@ -171,7 +184,7 @@ def build_power_llm_prompt(
             "instruction": (
                 "월 단위 전기요금 예측 결과를 2~3문장으로 설명하라. "
                 "1문장은 현재 누적과 월말 예측, 1문장은 누진 구간과 예상 요금, "
-                "마지막에는 사용자가 바로 이해할 수 있는 절감 포인트 1개를 포함하라. "
+                "마지막에는 savings_recommendation.tip의 절감 권고를 포함하라. "
                 "숫자, 원/kWh, 날짜, 월, 구간, 리스크 문구는 exact_output_values에 있는 "
                 "문자열을 그대로 복사하라."
             ),
@@ -183,7 +196,7 @@ def build_power_llm_prompt(
                 "sentence_plan": [
                     "현재 누적과 월말 예측 사용량을 설명한다.",
                     "적용 누진 구간과 예상 전기요금을 설명한다.",
-                    "리스크 메시지 또는 절감 포인트를 설명한다.",
+                    "savings_recommendation.tip 절감 권고를 설명한다.",
                 ],
                 "must_include": [
                     "기준 날짜",
@@ -191,6 +204,7 @@ def build_power_llm_prompt(
                     "월말 예측 kWh",
                     "적용 누진 구간",
                     "예상 전기요금",
+                    "절감 권고",
                 ],
                 "charge_label_whitelist": _CHARGE_LABEL_WHITELIST,
                 "charge_label_rule": "요금 구성명을 언급할 때는 위 목록의 표현만 그대로 사용한다.",
@@ -218,6 +232,7 @@ def _evidence_summary(
     projected_month_kwh: float,
     bill: dict[str, Any],
     components: list[dict[str, Any]],
+    savings_recommendation: dict[str, Any],
 ) -> list[dict[str, Any]]:
     return [
         {
@@ -271,6 +286,12 @@ def _evidence_summary(
             "allowed_use": "절감 포인트 또는 누진 리스크 설명",
             "source_fields": ["risk.message_hint", "exact_output_values"],
         },
+        {
+            "type": "savings_recommendation",
+            "summary": savings_recommendation["tip"],
+            "allowed_use": "절감 권고 설명",
+            "source_fields": ["savings_recommendation", "exact_output_values.savings_tip"],
+        },
     ]
 
 
@@ -322,6 +343,78 @@ def _operator_next_steps(bill: dict[str, Any], risk_text: str) -> list[dict[str,
     return steps[:3]
 
 
+def _savings_recommendation(
+    *,
+    projected_month_kwh: float,
+    bill: dict[str, Any],
+    period: dict[str, Any],
+) -> dict[str, Any]:
+    reduction_rate = 0.05
+    current_bill_krw = int(bill["estimated_bill_krw"])
+    reduced_projected_kwh = round_kwh(max(0.0, projected_month_kwh * (1.0 - reduction_rate)))
+    reduction_kwh = round_kwh(max(0.0, projected_month_kwh - reduced_projected_kwh))
+    reduced_bill = calculate_residential_bill(
+        reduced_projected_kwh,
+        _tariff_options_for_recalculation(bill, period),
+    )
+    reduced_bill_krw = int(reduced_bill["estimated_bill_krw"])
+    savings_krw = max(0, current_bill_krw - reduced_bill_krw)
+    savings_percent = round((savings_krw / current_bill_krw) * 100.0, 1) if current_bill_krw else 0.0
+    tier_change = (
+        "same_tier"
+        if reduced_bill["active_tier"] == bill["active_tier"]
+        else "lower_tier"
+    )
+    if savings_krw > 0:
+        tip = (
+            "절감 권고: 월말까지 사용량을 "
+            f"5%({format_kwh_label(reduction_kwh)} kWh) 줄이는 시나리오에서는 "
+            f"예상 요금이 {format_krw(current_bill_krw)} 원에서 "
+            f"{format_krw(reduced_bill_krw)} 원으로 약 {savings_percent}% 낮아질 수 있습니다."
+        )
+    else:
+        tip = (
+            "절감 권고: 월말까지 사용량을 5% 줄이는 시나리오에서도 "
+            "계산상 예상 요금 절감 폭은 제한적입니다."
+        )
+    if tier_change == "lower_tier":
+        tip = f"{tip} 누진 구간은 {bill['active_tier']}에서 {reduced_bill['active_tier']}로 낮아집니다."
+    else:
+        tip = f"{tip} 누진 구간은 {bill['active_tier']}로 유지됩니다."
+    return {
+        "scenario": "reduce_projected_month_total_by_5_percent",
+        "basis": "same_tariff_options_as_estimated_bill",
+        "reduction_percent": reduction_rate * 100.0,
+        "usage_reduction_kwh": reduction_kwh,
+        "projected_month_total_after_reduction_kwh": reduced_projected_kwh,
+        "estimated_bill_before_reduction_krw": current_bill_krw,
+        "estimated_bill_after_reduction_krw": reduced_bill_krw,
+        "estimated_bill_savings_krw": savings_krw,
+        "estimated_bill_savings_percent": savings_percent,
+        "tier_before_reduction": bill["active_tier"],
+        "tier_after_reduction": reduced_bill["active_tier"],
+        "tier_change": tier_change,
+        "tip": tip,
+    }
+
+
+def _tariff_options_for_recalculation(
+    bill: dict[str, Any],
+    period: dict[str, Any],
+) -> dict[str, Any]:
+    rates = bill.get("rates", {})
+    return {
+        "voltage": bill["contract"]["voltage"],
+        "year": period["year"],
+        "month": period["month"],
+        "climate_rate_krw_per_kwh": rates.get("climate_rate_krw_per_kwh", 9.0),
+        "fuel_adjustment_rate_krw_per_kwh": rates.get("fuel_adjustment_rate_krw_per_kwh", 5.0),
+        "discount_krw": bill.get("discount_krw", 0),
+        "vat_rate": rates.get("vat_rate", 0.10),
+        "power_industry_fund_rate": rates.get("power_industry_fund_rate", 0.027),
+    }
+
+
 def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
     return {
         "copy_verbatim_from": "facts.exact_output_values",
@@ -343,8 +436,8 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             },
             {
                 "sentence": 3,
-                "use_exact_fields": ["risk_message"],
-                "purpose": "절감 포인트 또는 리스크 설명",
+                "use_exact_fields": ["savings_tip"],
+                "purpose": "계산된 절감 권고 설명",
             },
         ],
         "response_template": (
@@ -352,7 +445,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             f"{exact_values['current_cumulative']}이고 월말 예측 사용량은 "
             f"{exact_values['projected_month_total']}입니다. 적용 누진 구간은 "
             f"{exact_values['active_tier']}이며 예상 전기요금은 "
-            f"{exact_values['estimated_bill']}입니다. {exact_values['risk_message']}"
+            f"{exact_values['estimated_bill']}입니다. {exact_values['savings_tip']}"
         ),
         "validation_checklist": [
             "kWh와 원 금액은 exact_output_values 문자열과 일치해야 한다.",

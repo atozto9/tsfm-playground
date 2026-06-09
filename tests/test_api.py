@@ -64,9 +64,14 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
-    assert "app.css?v=20260609-temperature-left-stack-timeout" in resp.text
-    assert "forecast_utils.js?v=20260609-temperature-left-stack-timeout" in resp.text
-    assert "app.js?v=20260609-temperature-left-stack-timeout" in resp.text
+    assert "app.css?v=20260609-power-balanced-layout" in resp.text
+    assert "forecast_utils.js?v=20260609-power-balanced-layout" in resp.text
+    assert "app.js?v=20260609-power-balanced-layout" in resp.text
+    assert 'id="forecast-controls-details"' in resp.text
+    assert 'class="controls-collapse"' in resp.text
+    assert 'class="controls-collapse-body"' in resp.text
+    assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
+    assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
 
 
 def test_favicon_is_served(client):
@@ -118,18 +123,21 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-tier-thresholds" in resp.text
     assert "power-usecase-output" in resp.text
     assert "power-summary-metrics" in resp.text
-    assert "renderPowerSummaryMetrics(metricItems, response)" in resp.text
+    assert "power-kpi-row" in resp.text
+    assert "power-savings-callout" in resp.text
+    assert "renderPowerTierProjectionPanel(response)" in resp.text
+    assert "renderPowerSummaryMetrics(response, powerSummary)" in resp.text
     assert "metric-item-status-${statusClassName}" in resp.text
     assert "metric-item-${keyClass}" in resp.text
     assert "axis_end" in resp.text
     assert "axis-end" in resp.text
     assert 'metric.label === "누진 구간"' in resp.text
-    assert 'metric.key === "estimated_bill"' in resp.text
-    assert 'metric.label === "예상 전기요금"' in resp.text
+    assert 'powerMetricByKey(response, "estimated_bill")' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
-    assert "POWER_DEMO_CONTEXT_START = 131" in resp.text
+    assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text
     assert "POWER_DEMO_CONTEXT_END = 231" in resp.text
+    assert "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
     assert "POWER_DEMO_HORIZON = 12" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
     assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text
@@ -164,13 +172,19 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".power-usecase-output .usecase-metrics" in resp.text
     assert "display: none;" in resp.text
     assert ".power-summary-metrics" in resp.text
-    assert ".power-usecase-output .power-summary-metrics .metric-item-estimated-bill" in resp.text
-    assert "background: transparent;" in resp.text
-    assert "border-left: 3px solid var(--border-strong);" in resp.text
-    assert ".metric-item-status-critical" in resp.text
+    assert ".power-kpi-row" in resp.text
+    assert ".power-kpi-value" in resp.text
+    assert ".power-savings-callout" in resp.text
+    assert ".power-tier-panel" in resp.text
+    assert ".power-tier-projected-value" in resp.text
+    assert ".usecase-status-critical" in resp.text
     assert "height: fit-content;" in resp.text
     assert ".temperature-summary-rows" in resp.text
     assert "align-content: start;" in resp.text
+    assert ".controls-collapse-summary" in resp.text
+    assert 'content: "Open";' in resp.text
+    assert 'content: "Close";' in resp.text
+    assert "#selection-hint" in resp.text
     assert ".status.warn" in resp.text
 
 
@@ -232,6 +246,8 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "temperature-summary-panel" in resp.text
     assert "temperature-narrative-panel" in resp.text
     assert "temperature-input-events-panel" in resp.text
+    assert 'label: "required series"' not in resp.text
+    assert "usecase.required_series.forEach" not in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
 
@@ -442,16 +458,18 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["raw"]["bill"]["tier_schedule"][1]["tier"] == "2단계"
     assert body["raw"]["bill"]["tier_schedule"][2]["tier"] == "3단계"
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "power_tax_llm_prompt.v3"
+    assert prompt["schema_version"] == "power_tax_llm_prompt.v4"
     facts = prompt["user"]["facts"]
     assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
     assert facts["exact_output_values"]["billing_month"] == "2026년 6월"
     assert facts["exact_output_values"]["billing_current_date"] == "2026년 6월 5일 현재"
     assert facts["exact_output_values"]["current_cumulative"] == "50.0 kWh"
     assert facts["exact_output_values"]["projected_month_total"] == "77.0 kWh"
+    assert facts["exact_output_values"]["savings_tip"].startswith("절감 권고:")
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "billing_current_date" in facts["copy_verbatim_contract"]["fields"]
     assert "estimated_bill" in facts["copy_verbatim_contract"]["fields"]
+    assert "savings_tip" in facts["copy_verbatim_contract"]["fields"]
     assert "risk_message" in facts["copy_verbatim_contract"]["fields"]
     assert facts["billing_month"]["current_date"] == "2026년 6월 5일 현재"
     assert facts["monthly_usage_kwh"]["current_cumulative"] == 50.0
@@ -459,6 +477,15 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert facts["monthly_usage_kwh"]["projected_month_total"] == 77.0
     assert facts["progressive_tariff"]["active_tier"] == "1단계"
     assert facts["estimated_bill_krw"]["total"] == 12650
+    savings = facts["savings_recommendation"]
+    assert savings["scenario"] == "reduce_projected_month_total_by_5_percent"
+    assert savings["usage_reduction_kwh"] == 3.9
+    assert savings["projected_month_total_after_reduction_kwh"] == 73.1
+    assert savings["estimated_bill_before_reduction_krw"] == 12650
+    assert savings["estimated_bill_after_reduction_krw"] == 12050
+    assert savings["estimated_bill_savings_krw"] == 600
+    assert savings["tier_change"] == "same_tier"
+    assert savings["tip"] == facts["exact_output_values"]["savings_tip"]
     component_labels = [
         component["label"] for component in facts["estimated_bill_krw"]["components"]
     ]
@@ -479,12 +506,13 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
         "bill_total",
         "bill_components",
         "risk",
+        "savings_recommendation",
     } == evidence_types
     assert "공식 고지액" in facts["decision_boundary"]["not_allowed_claims"][0]
     assert facts["operator_next_steps"][0]["label"] == "월말 예측 확인"
     assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
     assert facts["small_llm_guidance"]["response_template"].endswith(
-        "현재 예측 범위에서는 낮은 누진 구간을 유지할 가능성이 큽니다."
+        "누진 구간은 1단계로 유지됩니다."
     )
     assert "must_copy_exact_values" in prompt["user"]["output_contract"]
     prompt_json = json.dumps(prompt, ensure_ascii=False)
@@ -608,6 +636,7 @@ def test_power_tax_usecase_can_replace_description_with_configured_llm():
     assert exact["projected_month_total"] in body["text_description"]
     assert exact["active_tier"] in body["text_description"]
     assert exact["estimated_bill"] in body["text_description"]
+    assert exact["savings_tip"] in body["text_description"]
     assert "화석료" not in body["text_description"]
     assert "전력산업금" not in body["text_description"]
     assert body["raw"]["llm"]["status"] == "generated"

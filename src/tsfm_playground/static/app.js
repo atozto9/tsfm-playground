@@ -66,8 +66,9 @@ const STATUS_DEFAULT_REASONS = {
 const PROGRESSIVE_TIER_FALLBACK_TOOLTIP = "월별 전력 사용량이 정해진 kWh 범위를 넘을 때 "
   + "단계별 단가와 기본요금이 바뀌는 전기요금 구간입니다. 이 데모는 월말 예측 "
   + "사용량 기준으로 KEPCO 주택용 저압 구간을 계산합니다.";
-const POWER_DEMO_CONTEXT_START = 131;
+const POWER_DEMO_CONTEXT_LENGTH = 150;
 const POWER_DEMO_CONTEXT_END = 231;
+const POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH;
 const POWER_DEMO_HORIZON = 12;
 const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
@@ -2708,19 +2709,107 @@ function renderTemperatureInputEventsPanel(events) {
 }
 
 function removePowerSummaryMetrics() {
-  const existing = document.querySelector(".usecase-result .power-summary-metrics");
-  if (existing) existing.remove();
+  document
+    .querySelectorAll(
+      ".usecase-result .power-summary-metrics, "
+      + ".usecase-result .power-savings-callout",
+    )
+    .forEach((existing) => existing.remove());
 }
 
-function renderPowerSummaryMetrics(metricItems, response) {
+function powerMetricByKey(response, key) {
+  const metrics = Array.isArray(response?.metrics) ? response.metrics : [];
+  return metrics.find((metric) => metric.key === key) || null;
+}
+
+function powerMetricValue(metric) {
+  if (!metric) return "";
+  return metric.unit ? `${metric.value} ${metric.unit}` : String(metric.value || "");
+}
+
+function powerSavingsFact(response) {
+  const facts = response?.raw?.llm_prompt?.user?.facts || {};
+  const savings = facts.savings_recommendation;
+  return savings && typeof savings === "object" ? savings : null;
+}
+
+function appendPowerKpiRow(root, { label, value, detail = "", status = "", statusReason = "" }) {
+  if (!value) return;
+  const row = document.createElement("div");
+  row.className = "power-kpi-row";
+  const labelNode = document.createElement("span");
+  labelNode.className = "power-kpi-label";
+  labelNode.textContent = label;
+  const valueNode = document.createElement("strong");
+  valueNode.className = "power-kpi-value";
+  valueNode.textContent = value;
+  const head = document.createElement("div");
+  head.className = "power-kpi-head";
+  if (status) {
+    head.append(labelNode, renderStatusBadge("power-kpi-status", status, statusReason));
+  } else {
+    head.appendChild(labelNode);
+  }
+  row.append(head, valueNode);
+  if (detail) {
+    const detailNode = document.createElement("span");
+    detailNode.className = "power-kpi-detail";
+    detailNode.textContent = detail;
+    row.appendChild(detailNode);
+  }
+  root.appendChild(row);
+}
+
+function renderPowerSummaryMetrics(response, summary) {
   removePowerSummaryMetrics();
-  if (!metricItems.length) return;
   const description = $("usecase-description");
   if (!description || !description.parentElement) return;
+  const observedMetric = powerMetricByKey(response, "observed_month_kwh");
+  const projectedMetric = powerMetricByKey(response, "projected_month_kwh");
+  const billMetric = powerMetricByKey(response, "estimated_bill");
+  const activeTier = summary?.tariff?.active_tier || response.label || "";
   const host = document.createElement("div");
   host.className = "power-summary-metrics";
-  metricItems.forEach((metric) => host.appendChild(renderMetricItem(metric, response)));
-  description.after(host);
+  appendPowerKpiRow(host, {
+    label: "현재 월간 누적 사용량",
+    value: powerMetricValue(observedMetric) || (
+      summary?.observed?.kwh != null ? formatKwh(summary.observed.kwh) : ""
+    ),
+  });
+  const groundTruthText = summary?.ground_truth?.kwh != null
+    ? `GT ${formatKwh(summary.ground_truth.kwh)}`
+    : "";
+  appendPowerKpiRow(host, {
+    label: groundTruthText ? "월말 예측 사용량 (GT)" : "월말 예측 사용량",
+    value: powerMetricValue(projectedMetric) || (
+      summary?.forecast?.projected_month_kwh != null
+        ? formatKwh(summary.forecast.projected_month_kwh)
+        : ""
+    ),
+    detail: groundTruthText,
+    status: response.status,
+    statusReason: responseStatusReason(response),
+  });
+  appendPowerKpiRow(host, {
+    label: "예상 전기요금",
+    value: powerMetricValue(billMetric),
+    detail: activeTier ? `누진 구간 ${activeTier}` : "",
+    status: response.status,
+    statusReason: responseStatusReason(response),
+  });
+  if (host.childElementCount) description.before(host);
+
+  const savings = powerSavingsFact(response);
+  if (!savings?.tip) return;
+  const callout = document.createElement("div");
+  callout.className = "power-savings-callout";
+  const title = document.createElement("div");
+  title.className = "power-savings-title";
+  title.textContent = "절감 권고";
+  const text = document.createElement("p");
+  text.textContent = savings.tip;
+  callout.append(title, text);
+  description.after(callout);
 }
 
 function eventTitleText(event) {
@@ -3903,51 +3992,51 @@ function renderPowerMonthlyPanel(response) {
   const graph = renderPowerCumulativeGraph(summary);
   if (graph) panel.appendChild(graph);
 
-  const rows = document.createElement("div");
-  rows.className = "power-month-rows";
-  appendPowerMonthlyRow(rows, {
-    label: "현재 누적",
-    value: formatKwh(summary.observed.kwh),
-  });
-  appendPowerMonthlyRow(rows, {
-    label: "월말 예측 누적",
-    value: formatKwh(summary.forecast.projected_month_kwh),
-    status: response.status,
-    statusReason: responseStatusReason(response),
-    extraNode: renderPowerTierPositionBar(summary, response),
-  });
-  if (summary.ground_truth) {
-    appendPowerMonthlyRow(rows, {
-      label: "실제 누적(GT)",
-      value: formatKwh(summary.ground_truth.kwh),
-      detail: compactParts([
-        summary.ground_truth.complete_month ? "월 전체" : "부분 GT",
-      ]),
-      status: summary.ground_truth.complete_month ? "ok" : "info",
-      statusReason: summary.ground_truth.complete_month
-        ? "월 전체 실제값이 있어 예측과 비교 가능한 정상 기준 데이터입니다."
-        : "부분 실제값이라 참고 정보로 표시합니다.",
-    });
-  }
-  appendPowerMonthlyRow(rows, {
-    label: "적용 누진 구간",
-    value: summary.tariff.active_tier || response.label,
-    status: response.status,
-    statusReason: responseStatusReason(response),
-    labelTooltip: progressiveTierTooltip(response),
-  });
-  if (summary.tariff.next_tier_remaining_kwh != null) {
-    const nextTierStatus = summary.tariff.next_tier_remaining_kwh <= 20 ? "warning" : "info";
-    appendPowerMonthlyRow(rows, {
-      label: "다음 구간까지",
-      value: formatKwh(summary.tariff.next_tier_remaining_kwh),
-      status: nextTierStatus,
-      statusReason: nextTierStatus === "warning"
-        ? "다음 누진 구간까지 20kWh 이하만 남아 주의로 표시합니다."
-        : "다음 누진 구간까지 남은 사용량이 충분해 참고 정보로 표시합니다.",
-    });
-  }
-  panel.appendChild(rows);
+  return panel;
+}
+
+function renderPowerTierProjectionPanel(response) {
+  const summary = forecastUtils.buildPowerMonthlySummary(response, state.series);
+  if (!summary) return null;
+  const panel = document.createElement("div");
+  panel.className = "power-month-panel power-tier-panel";
+
+  const head = document.createElement("div");
+  head.className = "power-month-head";
+  const title = document.createElement("span");
+  title.className = "power-month-title";
+  title.textContent = "월말 예측 누적";
+  head.append(
+    title,
+    renderStatusBadge("event-severity", response.status, responseStatusReason(response)),
+  );
+  panel.appendChild(head);
+
+  const projected = document.createElement("div");
+  projected.className = "power-tier-projected-value";
+  projected.textContent = formatKwh(summary.forecast.projected_month_kwh);
+  panel.appendChild(projected);
+
+  const detail = document.createElement("div");
+  detail.className = "power-month-meta";
+  detail.textContent = compactParts([
+    summary.forecast.covered_days != null ? `예측 ${summary.forecast.covered_days}일 반영` : "",
+    summary.period.remaining_days != null ? `남은 ${summary.period.remaining_days}일 기준` : "",
+  ]);
+  if (detail.textContent) panel.appendChild(detail);
+
+  const tierBar = renderPowerTierPositionBar(summary, response);
+  if (tierBar) panel.appendChild(tierBar);
+
+  const guide = document.createElement("div");
+  guide.className = "power-tier-guide";
+  const tiers = Array.isArray(summary.tariff.tier_schedule) ? summary.tariff.tier_schedule : [];
+  guide.textContent = tiers
+    .filter((tier) => tier.tier !== "슈퍼유저")
+    .map((tier) => `${tier.tier} (${tierRangeText(tier)})`)
+    .join(", ");
+  if (guide.textContent) panel.appendChild(guide);
+
   return panel;
 }
 
@@ -4085,8 +4174,10 @@ function renderUsecaseResult() {
   }
 
   metrics.innerHTML = "";
+  metrics.hidden = false;
   events.innerHTML = "";
   if (!response) {
+    metrics.hidden = true;
     kind.textContent = usecase ? usecase.kind : "idle";
     kind.className = "usecase-kind";
     description.className = "usecase-description";
@@ -4104,15 +4195,6 @@ function renderUsecaseResult() {
         ? state.usecaseLiveStage
         : (usecase ? usecase.text_description : "Select a scenario and run it.")
     ));
-    if (usecase) {
-      usecase.required_series.forEach((name) => {
-        metrics.appendChild(renderMetricItem({
-          label: "required series",
-          value: name,
-          status: "info",
-        }));
-      });
-    }
     const empty = document.createElement("div");
     empty.className = "empty-series";
     empty.textContent = "No events";
@@ -4133,16 +4215,18 @@ function renderUsecaseResult() {
   const powerMonthlyPanel = response.usecase_id === "power_tax_forecast"
     ? renderPowerMonthlyPanel(response)
     : null;
+  const powerTierPanel = response.usecase_id === "power_tax_forecast"
+    ? renderPowerTierProjectionPanel(response)
+    : null;
+  const powerSummary = response.usecase_id === "power_tax_forecast"
+    ? forecastUtils.buildPowerMonthlySummary(response, state.series)
+    : null;
   const temperatureAnomalyPanel = response.usecase_id === "temperature_anomaly"
     ? renderTemperatureAnomalyPanel(response)
     : null;
-  const metricItems = response.usecase_id === "power_tax_forecast"
-    ? response.metrics.filter((metric) => (
-      metric.key === "estimated_bill" || (!metric.key && metric.label === "예상 전기요금")
-    ))
-    : response.metrics;
+  const metricItems = response.usecase_id === "power_tax_forecast" ? [] : response.metrics;
   if (response.usecase_id === "power_tax_forecast") {
-    renderPowerSummaryMetrics(metricItems, response);
+    renderPowerSummaryMetrics(response, powerSummary);
   } else if (response.usecase_id === "temperature_anomaly") {
     metrics.appendChild(renderTemperatureSummaryPanel(metricItems, response));
     metrics.appendChild(renderTemperatureNarrativePanel(response));
@@ -4157,6 +4241,7 @@ function renderUsecaseResult() {
   }
   if (powerMonthlyPanel) {
     events.appendChild(powerMonthlyPanel);
+    if (powerTierPanel) events.appendChild(powerTierPanel);
   } else {
     if (temperatureAnomalyPanel) events.appendChild(temperatureAnomalyPanel);
   }

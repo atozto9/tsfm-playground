@@ -155,6 +155,10 @@ class FakeTextGenerator:
         tier = exact.get("active_tier", "누진 구간")
         estimated = exact.get("estimated_bill", "예상 전기요금")
         risk_message = exact.get("risk_message", "")
+        savings_tip = exact.get("savings_tip") or facts.get("savings_recommendation", {}).get(
+            "tip",
+            risk_message,
+        )
         usage_subject = (
             f"{current_date} 누적 사용량"
             if current_date
@@ -163,7 +167,7 @@ class FakeTextGenerator:
         return (
             f"{usage_subject}은 {current}이고 월말 예측 사용량은 {projected}입니다. "
             f"적용 누진 구간은 {tier}이며 예상 전기요금은 {estimated}입니다. "
-            f"{risk_message}"
+            f"{savings_tip}"
         ).strip()
 
     def _generate_temperature_anomaly(self, facts: dict[str, Any]) -> str:

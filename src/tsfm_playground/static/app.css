@@ -384,6 +384,7 @@ textarea {
 
 .controls-pane {
   grid-area: controls;
+  align-self: start;
 }
 
 .result-pane {
@@ -393,6 +394,17 @@ textarea {
 .section-head {
   justify-content: space-between;
   margin-bottom: 12px;
+}
+
+.controls-pane .section-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+#selection-hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .input-head {
@@ -418,6 +430,54 @@ textarea {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.controls-collapse {
+  display: grid;
+  gap: 0;
+}
+
+.controls-collapse-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-alt);
+  cursor: pointer;
+  font-weight: 700;
+  list-style: none;
+}
+
+.controls-collapse-summary::-webkit-details-marker {
+  display: none;
+}
+
+.controls-collapse-summary::after {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--panel-bg);
+  content: "Open";
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.controls-collapse[open] .controls-collapse-summary::after {
+  content: "Close";
+}
+
+.controls-collapse-body {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
 }
 
 .usecase-cards {
@@ -462,7 +522,8 @@ textarea {
 .usecase-kind,
 .metric-status,
 .event-severity,
-.power-month-row-status {
+.power-month-row-status,
+.power-kpi-status {
   display: inline-flex;
   align-items: center;
   width: fit-content;
@@ -639,6 +700,9 @@ textarea {
   grid-area: summary;
   align-self: start;
   height: fit-content;
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
 }
 
 .power-usecase-output .usecase-metrics {
@@ -739,43 +803,66 @@ textarea {
 
 .power-summary-metrics {
   display: grid;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  gap: 16px;
+  margin: 2px 0;
+  padding: 0;
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill {
-  grid-template-columns: minmax(0, 1fr) auto;
+.power-kpi-row {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.power-kpi-head {
+  display: flex;
   align-items: center;
-  gap: 8px 12px;
-  padding: 2px 0 2px 10px;
-  border: 0;
-  border-left: 3px solid var(--border-strong);
-  border-radius: 0;
-  background: transparent;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-ok {
-  border-left-color: var(--ok);
+.power-kpi-label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-warning {
-  border-left-color: var(--warn);
+.power-kpi-value {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: clamp(22px, 3vw, 30px);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill.metric-item-status-critical {
-  border-left-color: var(--err);
+.power-kpi-detail {
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill .metric-head {
-  justify-content: flex-start;
+.power-savings-callout {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel-bg));
 }
 
-.power-usecase-output .power-summary-metrics .metric-item-estimated-bill .metric-value {
-  font-size: 22px;
-  text-align: right;
-  white-space: nowrap;
+.power-savings-title {
+  color: var(--accent-strong);
+  font-weight: 800;
+}
+
+.power-savings-callout p {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 .metric-head,
@@ -828,6 +915,25 @@ textarea {
 .power-month-title,
 .temperature-anomaly-title {
   color: var(--text);
+}
+
+.power-tier-panel {
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.power-tier-projected-value {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.power-tier-guide {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .temperature-summary-panel {
