@@ -23,6 +23,10 @@
   --chart-band: rgba(79, 178, 134, 0.18);
   --chart-grid: #dbe3ee;
   --gt-line: #a46513;
+  --temperature-actual-line: #273244;
+  --temperature-anomaly-fill: rgba(220, 65, 78, 0.14);
+  --temperature-anomaly-fill-critical: rgba(220, 65, 78, 0.22);
+  --temperature-anomaly-border: rgba(220, 65, 78, 0.42);
   --range-fill: rgba(40, 102, 204, 0.12);
   --range-border: rgba(40, 102, 204, 0.38);
   --target-fill: rgba(164, 101, 19, 0.14);
@@ -54,6 +58,10 @@
   --chart-band: rgba(99, 202, 139, 0.2);
   --chart-grid: #2b3443;
   --gt-line: #ebb260;
+  --temperature-actual-line: #e8ebf0;
+  --temperature-anomaly-fill: rgba(239, 119, 128, 0.18);
+  --temperature-anomaly-fill-critical: rgba(239, 119, 128, 0.28);
+  --temperature-anomaly-border: rgba(239, 119, 128, 0.5);
   --range-fill: rgba(117, 169, 255, 0.16);
   --range-border: rgba(117, 169, 255, 0.45);
   --target-fill: rgba(235, 178, 96, 0.16);
@@ -1051,12 +1059,13 @@ textarea {
 }
 
 .temperature-anomaly-range {
-  fill: color-mix(in srgb, var(--warn) 18%, transparent);
-  stroke: none;
+  fill: var(--temperature-anomaly-fill);
+  stroke: var(--temperature-anomaly-border);
+  stroke-width: 1;
 }
 
 .temperature-anomaly-range.usecase-status-critical {
-  fill: color-mix(in srgb, var(--err) 18%, transparent);
+  fill: var(--temperature-anomaly-fill-critical);
 }
 
 .temperature-anomaly-actual,
@@ -1068,8 +1077,9 @@ textarea {
 }
 
 .temperature-anomaly-actual {
-  stroke: var(--gt-line);
-  stroke-width: 2.2;
+  stroke: var(--temperature-actual-line);
+  stroke-width: 1.8;
+  opacity: 0.78;
 }
 
 .temperature-anomaly-median {
@@ -1081,7 +1091,8 @@ textarea {
 
 .temperature-anomaly-line {
   stroke: var(--warn);
-  stroke-width: 3.6;
+  stroke-width: 3;
+  opacity: 0.9;
 }
 
 .temperature-anomaly-line.usecase-status-critical,
@@ -1099,6 +1110,10 @@ textarea {
   fill: var(--muted);
   font-family: var(--mono);
   font-size: 10px;
+}
+
+.temperature-anomaly-axis-label-y {
+  font-size: 9.5px;
 }
 
 .temperature-anomaly-legend {
@@ -1205,7 +1220,7 @@ textarea {
 }
 
 .temperature-anomaly-swatch.temperature-anomaly-actual {
-  color: var(--gt-line);
+  color: var(--temperature-actual-line);
 }
 
 .temperature-anomaly-swatch.temperature-anomaly-median {
@@ -1216,8 +1231,8 @@ textarea {
 .temperature-anomaly-swatch.temperature-anomaly-range {
   width: 14px;
   height: 8px;
-  border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--border));
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  border: 1px solid var(--temperature-anomaly-border);
+  background: var(--temperature-anomaly-fill-critical);
 }
 
 .power-cumulative-graph {

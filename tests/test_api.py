@@ -238,6 +238,10 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "Anomaly Detection" in resp.text
     assert "Run Detection" in resp.text
     assert "runPrimaryAction" in resp.text
+    assert "prepareResultChartContainer" in resp.text
+    assert "resultRenderMode" in resp.text
+    assert "temperature-panel" in resp.text
+    assert "forecast-chart" in resp.text
     assert "OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000" in resp.text
     assert "usecase done · LLM timeout" in resp.text
     assert "controller.abort()" in resp.text

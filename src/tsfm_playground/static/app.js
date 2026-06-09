@@ -2392,10 +2392,8 @@ function renderResultChart() {
   const usecaseResponse = state.lastUsecaseResponse;
   const target = $("result-chart");
   if (usecaseResponse?.usecase_id === "temperature_anomaly") {
-    if (target && window.Plotly) window.Plotly.purge(target);
     if (target) {
-      target.innerHTML = "";
-      target.classList.add("result-usecase-panel");
+      prepareResultChartContainer(target, "temperature-panel");
       const panel = renderTemperatureAnomalyPanel(usecaseResponse);
       if (panel) {
         target.appendChild(panel);
@@ -2408,7 +2406,7 @@ function renderResultChart() {
     }
     return;
   }
-  if (target) target.classList.remove("result-usecase-panel");
+  if (target) prepareResultChartContainer(target, "forecast-chart");
   if (!state.lastResponse) {
     plot("result-chart", [], "Forecast result");
     return;
@@ -2418,6 +2416,16 @@ function renderResultChart() {
     forecastUtils.buildForecastTraces(state.lastResponse, state.series),
     "Forecast result",
   );
+}
+
+function prepareResultChartContainer(target, mode) {
+  const previousMode = target.dataset.resultRenderMode || "";
+  if (previousMode !== mode) {
+    if (window.Plotly) window.Plotly.purge(target);
+    target.replaceChildren();
+    target.dataset.resultRenderMode = mode;
+  }
+  target.classList.toggle("result-usecase-panel", mode === "temperature-panel");
 }
 
 function renderCharts() {
@@ -3250,7 +3258,7 @@ function renderTemperatureAnomalyGraph(assessment) {
     role: "img",
     "aria-label": "이상온도 탐지 구간 그래프",
   });
-  const box = { left: 36, top: 14, width: 314, height: 126 };
+  const box = { left: 48, top: 14, width: 302, height: 126 };
   [0, 0.5, 1].forEach((ratio) => {
     const y = box.top + ((1 - ratio) * box.height);
     svg.appendChild(svgNode("line", {
@@ -3299,15 +3307,17 @@ function renderTemperatureAnomalyGraph(assessment) {
   }));
   appendTemperatureAnomalyLine(svg, chart, box);
   const yTop = svgNode("text", {
-    class: "temperature-anomaly-axis-label",
-    x: 4,
+    class: "temperature-anomaly-axis-label temperature-anomaly-axis-label-y",
+    x: box.left - 8,
     y: box.top + 4,
+    "text-anchor": "end",
   });
   yTop.textContent = formatTemperatureValue(chart.max, 1);
   const yBottom = svgNode("text", {
-    class: "temperature-anomaly-axis-label",
-    x: 4,
+    class: "temperature-anomaly-axis-label temperature-anomaly-axis-label-y",
+    x: box.left - 8,
     y: box.top + box.height + 4,
+    "text-anchor": "end",
   });
   yBottom.textContent = formatTemperatureValue(chart.min, 1);
   svg.append(yTop, yBottom);
