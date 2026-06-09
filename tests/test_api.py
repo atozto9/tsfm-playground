@@ -80,6 +80,8 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="occupancy-follow-card"' in resp.text
     assert 'id="occupancy-follow-toggle"' in resp.text
     assert 'id="occupancy-follow-gt"' in resp.text
+    assert "파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다." in resp.text
+    assert "초록 음영 = 예측이 정답과 일치" not in resp.text
     assert 'id="occ-follow-prob-path"' in resp.text
     assert 'id="occ-follow-sensor-rows"' in resp.text
     assert 'id="occupancy-timeline-toggle"' in resp.text
@@ -185,6 +187,15 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert resp.status_code == 200
     assert "function renderOccupancyReadyState()" in resp.text
     assert "gd.hidden = false;" in resp.text
+    assert "센서 선택 변경됨 · Run Usecase를 누르면 반영됩니다." in resp.text
+    assert "occupancy-decode-seg" in resp.text
+    assert "occupancy-decode-chip" in resp.text
+    assert "const lab = code === 2" in resp.text
+    assert ': "None";' in resp.text
+    assert "usecase-description-note-label" in resp.text
+    assert "function appendUsecaseDescriptionLine" in resp.text
+    assert 'const marker = "[참고]";' in resp.text
+    assert 'const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();' in resp.text
 
 
 def test_power_usecase_summary_kpi_layout_css(client):
@@ -205,6 +216,14 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".temperature-summary-rows" in resp.text
     assert "align-content: start;" in resp.text
     assert ".controls-collapse-summary" in resp.text
+    assert ".usecase-description-line.note" in resp.text
+    assert ".usecase-description-note-label" in resp.text
+    assert ".occupancy-decode-seg" in resp.text
+    assert ".occupancy-decode-chip" in resp.text
+    assert ".occupancy-decode-badge" not in resp.text
+    assert ".occ-spark-gt .occ-gt-occupied" in resp.text
+    assert ".occ-spark-gt .occ-gt-ok" not in resp.text
+    assert ".occ-spark-gt .occ-gt-bad" not in resp.text
     assert 'content: "Open";' in resp.text
     assert 'content: "Close";' in resp.text
     assert "#selection-hint" in resp.text

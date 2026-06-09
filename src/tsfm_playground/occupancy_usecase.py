@@ -86,9 +86,6 @@ def _build_usecase_response(result: Any) -> UsecaseResponse:
 
     metrics = [
         _metric("재실 확률", f"{result.confidence * 100:.1f}", unit="%", status=status),
-        _metric(
-            "디코딩 모드", result.decode_mode, status_reason=_decode_reason(result.decode_mode)
-        ),
         _metric("활성 센서", f"{metrics_raw.get('active_sensor_count', 0)}/{total_sensors}"),
         _metric("문 이벤트", f"{metrics_raw.get('door_event_count', 0)}", unit="회"),
         _metric(
@@ -340,21 +337,17 @@ def _stream_live(
             yield ("final", {"response": response})
 
 
-def _decode_reason(mode: str) -> str | None:
-    if mode == "door_reset":
-        return "문 이벤트에서 누적 확률을 0.5로 리셋하는 배포-정합 디코드입니다."
-    if mode in ("teacher", "trivial"):
-        return "GT를 누설하는 참고용 디코드입니다(배포 금지)."
-    return None
-
-
 def _describe(status_label: str, result: Any) -> str:
     metrics_raw = result.metrics
-    text = f"현재 {status_label} 상태로 판단했습니다(재실 확률 {result.confidence * 100:.1f}%)."
-    door = metrics_raw.get("door_event_count", 0)
-    if door:
-        text += f" 선택 구간에서 문 이벤트 {door}회를 확인했습니다."
-    return text
+    confidence = result.confidence * 100
+    enter = sum(1 for item in result.events if item.get("event") == "enter")
+    leave = sum(1 for item in result.events if item.get("event") == "leave")
+    accuracy = metrics_raw.get("occupancy_accuracy", 0.0) * 100
+    return (
+        f"현재 상태는 {status_label}이며, 재실 확률은 {confidence:.1f}%입니다. "
+        f"문 열림 이벤트에서 귀가 {enter}건, 외출 {leave}건이 감지되었습니다. "
+        f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy:.1f}%입니다."
+    )
 
 
 def _metric(

@@ -209,18 +209,13 @@ class FakeTextGenerator:
         exact = facts.get("exact_output_values", {})
         status = exact.get("status_label", "재실")
         confidence = exact.get("confidence", "")
-        decode_mode = exact.get("decode_mode", "door_reset")
-        note = exact.get("decode_mode_note", "")
         accuracy = exact.get("accuracy", "")
-        auroc = exact.get("auroc", "")
-        enter = exact.get("enter_events", "0회")
-        leave = exact.get("leave_events", "0회")
-        sensors = exact.get("active_sensor_count", "")
-        mode_text = f"{decode_mode}({note}) 기준" if note else f"{decode_mode} 디코드 기준"
+        enter = exact.get("enter_events", "0건")
+        leave = exact.get("leave_events", "0건")
         return (
-            f"현재 {status} 상태로 판단했습니다(재실 확률 {confidence}). "
-            f"{mode_text} 정확도 {accuracy}, AUROC {auroc}입니다. "
-            f"활성 센서 {sensors}, 귀가 {enter}, 외출 {leave}을 확인했습니다."
+            f"현재 상태는 {status}이며, 재실 확률은 {confidence}입니다. "
+            f"문 열림 이벤트에서 귀가 {enter}, 외출 {leave}이 감지되었습니다. "
+            f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy}입니다."
         )
 
     def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:
@@ -644,6 +639,8 @@ def response_with_llm_result(response: UsecaseResponse, result: LlmResult) -> Us
 
 
 def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
+    if response.usecase_id == "occupancy_classification":
+        return _validated_occupancy_result(response, result)
     if (
         response.usecase_id != "power_tax_forecast"
         or result.status != "generated"
@@ -654,6 +651,57 @@ def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmRe
     if result.status != "generated" or not result.text:
         return result
     return _validated_power_current_date_result(response, result)
+
+
+def _validated_occupancy_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
+    if result.status != "generated":
+        return result
+    text, validation = _enforce_occupancy_text(response, result.text or "")
+    if validation["status"] == "ok":
+        return result
+    extra = dict(result.extra or {})
+    extra["occupancy_validation"] = validation
+    if result.text:
+        extra["occupancy_original_text"] = result.text
+    return LlmResult(
+        status="generated",
+        provider=result.provider,
+        model_id=result.model_id,
+        text=text,
+        error=None,
+        extra=extra,
+    )
+
+
+def _enforce_occupancy_text(response: UsecaseResponse, text: str) -> tuple[str, dict[str, Any]]:
+    prompt = response.raw.get("llm_prompt")
+    facts = prompt.get("user", {}).get("facts", {}) if isinstance(prompt, dict) else {}
+    exact = facts.get("exact_output_values", {}) if isinstance(facts, dict) else {}
+    if not isinstance(exact, dict):
+        return text, {"status": "ok", "reason": "no_exact_facts"}
+
+    required = (
+        "status_label",
+        "confidence",
+        "enter_events",
+        "leave_events",
+        "accuracy",
+    )
+    missing = [field for field in required if not str(exact.get(field, "")).strip()]
+    if missing:
+        return text, {"status": "ok", "reason": "missing_exact_facts", "missing": missing}
+
+    canonical = (
+        f"현재 상태는 {exact['status_label']}이며, 재실 확률은 {exact['confidence']}입니다. "
+        f"문 열림 이벤트에서 귀가 {exact['enter_events']}, "
+        f"외출 {exact['leave_events']}이 감지되었습니다. "
+        f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {exact['accuracy']}입니다."
+    )
+    compact_text = re.sub(r"\s+", "", text or "")
+    compact_canonical = re.sub(r"\s+", "", canonical)
+    if compact_text == compact_canonical:
+        return text, {"status": "ok"}
+    return canonical, {"status": "rewritten", "reason": "occupancy_reference_note_contract"}
 
 
 def _validated_power_bill_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:

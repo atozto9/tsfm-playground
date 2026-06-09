@@ -3538,9 +3538,6 @@ function renderOccupancyControls(response) {
   host.innerHTML = "";
   const occState = occupancyState();
 
-  // M5: decode mode as a SEGMENTED chip group. The honest door_reset chip is visually dominant + carries an
-  // AUROC badge; GT-leak modes (teacher/trivial) are de-emphasised (muted + \u26A0 + "\uBC30\uD3EC \uAE08\uC9C0" tooltip) so one
-  // glance shows which number is the credible one \u2014 important for a CTO who must not read the wrong headline.
   const decodeWrap = document.createElement("div");
   decodeWrap.className = "occupancy-decode-seg";
   const decodeLabel = document.createElement("span");
@@ -3638,8 +3635,7 @@ function renderOccupancyControls(response) {
           return;
         }
         occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
-        renderOccupancySensors();  // re-plot the panel so this device's ROW appears/disappears live
-        runSelectedUsecase();
+        setStatus("센서 선택 변경됨 · Run Usecase를 누르면 반영됩니다.", "warn");
       });
       const txt = document.createElement("span");
       txt.textContent = label;
@@ -3821,7 +3817,7 @@ function renderOccupancyInspect(idx) {
   const at = (col) => (col && col[idx] != null ? col[idx] : null);
   const num = (v, d) => (v == null ? "--" : Number(v).toFixed(d == null ? 3 : d));
   const occWord = (v) => (v != null && v >= 0.5 ? "\uc7ac\uc2e4" : "\ube44\uc7ac\uc2e4");
-  const EVKO = { stay: "\uc815\uc801", enter: "\uadc0\uac00", leave: "\uc678\ucd9c" };
+  const EVKO = { stay: "None", enter: "\uadc0\uac00", leave: "\uc678\ucd9c" };
   const evName = (s) => (s == null ? "--" : (EVKO[String(s)] || String(s)));
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
@@ -4104,16 +4100,9 @@ function renderOccupancyChart(response) {
   plot(
     "occupancy-chart",
     window.TSFMOccupancyUtils.buildUnifiedTraces(steps, sensorArg, colors),
-    "",  // no in-chart title -> no overlap with the legend; the region header + decode badge name the panel
+    "",  // no in-chart title -> no overlap with the legend.
     window.TSFMOccupancyUtils.buildUnifiedLayout(steps, sensorArg, colors, playback),
   );
-  const badge = $("occupancy-decode-badge");
-  if (badge) {  // cross-fade + a one-shot pop so a decode-mode change is SEEN
-    badge.textContent = occ.decode_mode;
-    badge.classList.remove("is-updated");
-    void badge.offsetWidth;
-    badge.classList.add("is-updated");
-  }
   initOccupancyPlayback();
   applyOccupancyGtVisibility();   // re-assert the GT on/off toggle after any rebuild
   buildOccupancyStatusCard();
@@ -4363,32 +4352,6 @@ function buildFollowSensorRows() {
   });
 }
 
-// GT occupied spans -> SVG <rect> string over the window (contiguous y_state==1 runs). h spans the viewBox.
-// 정답 대비: contiguous correct (occ-gt-ok, green) vs wrong (occ-gt-bad, red) runs of correct_occupancy ->
-// SVG rects. Reads correct/incorrect at a glance (red patches = the model is wrong), distinct from the blue
-// prediction (no blue-on-blue). PURE.
-function occCorrectSvg(correct, m, w = 100, h = 30) {
-  if (!m) return "";
-  const dx = m > 1 ? w / (m - 1) : w;
-  const cls = (i) => (i < m ? (Number(correct[i]) === 1 ? "occ-gt-ok" : "occ-gt-bad") : "");
-  let out = "";
-  let start = 0;
-  let cur = cls(0);
-  for (let i = 1; i <= m; i += 1) {
-    const c = cls(i);
-    if (c !== cur) {
-      if (cur) {
-        const x0 = Math.max(0, (start - 0.5) * dx);
-        const x1 = Math.min(w, (i - 0.5) * dx);
-        out += `<rect class="${cur}" x="${x0.toFixed(2)}" y="0" width="${Math.max(0, x1 - x0).toFixed(2)}" height="${h}" />`;
-      }
-      start = i;
-      cur = c;
-    }
-  }
-  return out;
-}
-
 function occGtSpansSvg(yState, m, w = 100, h = 30) {
   if (!m) return "";
   const dx = m > 1 ? w / (m - 1) : w;
@@ -4400,7 +4363,7 @@ function occGtSpansSvg(yState, m, w = 100, h = 30) {
     else if (!occ && start >= 0) {
       const x0 = Math.max(0, (start - 0.5) * dx);
       const x1 = Math.min(w, (i - 1 + 0.5) * dx);
-      out += `<rect x="${x0.toFixed(2)}" y="0" width="${Math.max(0, x1 - x0).toFixed(2)}" height="${h}" />`;
+      out += `<rect class="occ-gt-occupied" x="${x0.toFixed(2)}" y="0" width="${Math.max(0, x1 - x0).toFixed(2)}" height="${h}" />`;
       start = -1;
     }
   }
@@ -4424,12 +4387,12 @@ function updateFollowCardFrame(index) {
   const slice = (arr) => (arr || []).slice(lo, idx + 1);
   const setPath = (id, path) => { const el = $(id); if (el) el.setAttribute("d", path); };
   const probLine = occSparkPath(slice(sc.p_occupy), 0, 1);
-  setPath("occ-follow-prob-path", probLine ? `${probLine} L100 30 L0 30 Z` : "");
+  setPath("occ-follow-prob-path", probLine);
   setPath("occ-follow-enter-path", occSparkPath(slice(sc.p_enter), 0, 1));
   setPath("occ-follow-leave-path", occSparkPath(slice(sc.p_leave), 0, 1));
-  const gtRects = pb.followGt !== false ? occCorrectSvg(slice(sc.correct_occupancy), m) : "";
+  const gtRects = pb.followGt !== false ? occGtSpansSvg(slice(sc.y_state), m) : "";
   const gP = $("occ-follow-prob-gt"); if (gP) gP.innerHTML = gtRects;
-  const gE = $("occ-follow-event-gt"); if (gE) gE.innerHTML = gtRects;
+  const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();
   const probVal = $("occ-follow-prob-val");
   if (probVal) {
     const p = (sc.p_occupy || [])[idx];
@@ -4764,7 +4727,7 @@ function updateOccupancyStatusCard(idx) {
       const code = pb.doorEvent[d] || 0;
       const ts = sc.timestamp && sc.timestamp[d] != null ? String(sc.timestamp[d]) : "";
       const hm = ts.length >= 16 ? ts.slice(11, 16) : "";
-      const lab = code === 2 ? "\uadc0\uac00" : code === 1 ? "\uc678\ucd9c" : "\uc815\uc801";
+      const lab = code === 2 ? "\uadc0\uac00" : code === 1 ? "\uc678\ucd9c" : "None";
       const ce = sc.correct_event && sc.correct_event[d] != null ? Number(sc.correct_event[d]) : null;
       const ccls = ce == null ? "" : (ce >= 0.5 ? " is-ok" : " is-bad");
       const mark = ce == null ? "" : (ce >= 0.5 ? " \u2713" : " \u2717");
@@ -5451,9 +5414,18 @@ function appendInlineMarkdown(root, text) {
 function appendMarkdownLine(root, line) {
   const bullet = line.match(/^\s*[-*]\s+(.+)$/);
   const numbered = line.match(/^\s*(\d+[.)])\s+(.+)$/);
+  const note = line.match(/^\s*\[참고\]\s+(.+)$/);
   const row = document.createElement("div");
   row.className = "usecase-description-line";
-  if (bullet || numbered) {
+  if (note) {
+    row.classList.add("note");
+    const marker = document.createElement("span");
+    marker.className = "usecase-description-note-label";
+    marker.textContent = "참고";
+    const body = document.createElement("span");
+    appendInlineMarkdown(body, note[1]);
+    row.append(marker, body);
+  } else if (bullet || numbered) {
     row.classList.add("list");
     const marker = document.createElement("span");
     marker.className = "usecase-description-marker";
@@ -5465,6 +5437,19 @@ function appendMarkdownLine(root, line) {
     appendInlineMarkdown(row, line);
   }
   root.appendChild(row);
+}
+
+function appendUsecaseDescriptionLine(root, line) {
+  const marker = "[참고]";
+  const markerIndex = line.indexOf(marker);
+  if (markerIndex < 0) {
+    appendMarkdownLine(root, line);
+    return;
+  }
+  const before = line.slice(0, markerIndex).trim();
+  const note = line.slice(markerIndex + marker.length).trim();
+  if (before) appendMarkdownLine(root, before);
+  if (note) appendMarkdownLine(root, `${marker} ${note}`);
 }
 
 function renderUsecaseDescription(root, text) {
@@ -5480,7 +5465,7 @@ function renderUsecaseDescription(root, text) {
       root.appendChild(spacer);
       return;
     }
-    appendMarkdownLine(root, line);
+    appendUsecaseDescriptionLine(root, line);
   });
 }
 

@@ -45,7 +45,7 @@ USECASES = [
         ],
         text_description=(
             "frozen 시계열 인코더 임베딩과 소형 순환 점유/이벤트 헤드를 결합한 classification "
-            "슬롯입니다. door_reset 디코드로 재실 확률과 귀가·외출 이벤트를 추정하고, 예시 "
+            "슬롯입니다. 재실 확률과 귀가·외출 이벤트를 추정하고, 예시 "
             "아티팩트로 모델 없이도 실행됩니다."
         ),
         llm_description=True,

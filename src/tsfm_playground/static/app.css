@@ -689,6 +689,31 @@ textarea {
   gap: 6px;
 }
 
+.usecase-description-line.note {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 8px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: 13px;
+}
+
+.usecase-description-note-label {
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--panel-bg);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 .usecase-description-marker {
   color: var(--text);
   font-family: var(--mono);
@@ -2276,7 +2301,6 @@ label textarea {
   font-size: 12px;
 }
 
-/* === M5: segmented decode chips + capability-card polish ============================================ */
 .occupancy-decode-seg { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
 .occupancy-decode-seg-label { color: var(--muted, #657386); font-weight: 600; }
 .occupancy-decode-chips {
@@ -2364,7 +2388,6 @@ label textarea {
 /* M2: pre-run READY preview — the region leads with a calm, dimmed timeline placeholder + one prompt,
    so occupancy is the hero surface even before a run. No animation → reduced-motion-safe by default. */
 .occupancy-region.is-ready .occupancy-chart { opacity: 0.45; }
-.occupancy-region.is-ready .occupancy-decode-badge,
 .occupancy-region.is-ready .occupancy-region-stats,
 .occupancy-region.is-ready .occupancy-expand-btn { opacity: 0.5; }
 /* P9-M1: pair the LIVE status card + Input Series card side-by-side (50/50); rest stays full-width below. */
@@ -2461,7 +2484,7 @@ label textarea {
 .occ-spark-guide {
   stroke: var(--border, #d0d7e2); stroke-width: 0.5; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke;
 }
-.occ-spark-prob { fill: color-mix(in srgb, var(--accent, #2866cc) 18%, transparent); stroke: var(--accent, #2866cc); stroke-width: 1.6; }
+.occ-spark-prob { fill: none; stroke: var(--accent, #2866cc); stroke-width: 1.6; }
 .occ-spark-fill { stroke: none; }
 .occ-spark-enter { stroke: var(--ok, #238a57); }
 .occ-spark-leave { stroke: var(--err, #c62828); }
@@ -2474,8 +2497,7 @@ label textarea {
   cursor: pointer;
 }
 .occupancy-follow-gt input { accent-color: var(--accent, #2866cc); }
-.occ-spark-gt .occ-gt-ok { fill: var(--ok, #238a57); opacity: 0.13; }
-.occ-spark-gt .occ-gt-bad { fill: var(--err, #c62828); opacity: 0.30; }
+.occ-spark-gt .occ-gt-occupied { fill: var(--accent, #2866cc); opacity: 0.16; }
 .occupancy-follow-sensorwin { min-height: 0; }
 .occupancy-follow-sensor-rows {
   display: flex; flex-direction: column; gap: 3px; max-height: 92px; overflow-y: auto; padding-right: 4px;
@@ -2497,14 +2519,6 @@ label textarea {
   gap: 8px;
 }
 .occupancy-region-title { margin: 0; font-weight: 700; font-size: 14px; color: var(--text, #172033); }
-.occupancy-decode-badge {
-  font-size: 11px;
-  font-family: var(--mono, ui-monospace, monospace);
-  color: var(--accent, #2866cc);
-  padding: 1px 8px;
-  border: 1px solid var(--border, #d0d7e2);
-  border-radius: 999px;
-}
 .occupancy-region-stats {
   font-size: 11px;
   color: var(--muted, #657386);
@@ -3008,13 +3022,6 @@ label textarea {
 }
 .occupancy-region.occ-home .occupancy-region-title::before { background: var(--ok, #238a57); }
 .occupancy-region.occ-vacant .occupancy-region-title::before { background: var(--muted, #657386); }
-/* decode badge: gradient chip that cross-fades + pops on change */
-.occupancy-decode-badge {
-  background: color-mix(in srgb, var(--accent, #2866cc) 8%, var(--panel-bg, #fff));
-  border: 1px solid color-mix(in srgb, var(--accent, #2866cc) 35%, var(--border, #d5dde7));
-  transition: background 200ms ease;
-}
-.occupancy-decode-badge.is-updated { animation: occChipPop 320ms ease; }
 /* premium scrubber: gradient progress track via --scrub-pct + a grow-on-hover thumb */
 .occupancy-playback-scrub {
   -webkit-appearance: none; appearance: none; height: 6px; border-radius: 999px;
@@ -3055,7 +3062,6 @@ label textarea {
   .occupancy-status-card.is-flip .occ-status__sheen,
   .occupancy-status-card.is-flip .occ-status__ring,
   .occupancy-status-card.is-live .occ-status__livedot,
-  .occupancy-decode-badge.is-updated,
   .occupancy-play-btn.is-playing::after { animation: none; }
   .occupancy-playback-scrub:hover::-webkit-slider-thumb { transform: none; }
 }

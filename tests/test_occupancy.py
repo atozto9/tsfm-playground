@@ -228,6 +228,15 @@ def test_run_occupancy_usecase_orchestrator():
     assert resp.kind == "classification"
     assert resp.status in ("ok", "warning")
     assert 0.0 <= resp.confidence <= 1.0
+    assert resp.text_description.startswith("현재 상태는")
+    assert "재실 확률은" in resp.text_description
+    assert "높습니다" not in resp.text_description
+    assert "문 열림 이벤트에서" in resp.text_description
+    assert "[참고] Ground truth와 비교했을 때 재실 판단 정확도" in resp.text_description
+    assert "\n" not in resp.text_description
+    assert "door_reset" not in resp.text_description
+    assert "디코드" not in resp.text_description
+    assert "AUROC" not in resp.text_description
     assert resp.raw["occupancy"]["steps_columns"]["p_occupy"]
     assert resp.raw["llm_prompt"]["user"]["facts"]["scenario"] == "home_occupancy_classification"
     json.dumps(resp.model_dump())  # whole UsecaseResponse JSON-safe
@@ -256,6 +265,17 @@ def test_occupancy_prompt_marks_gt_as_non_evidence():
     assert "GT" in facts["decision_boundary"]["note"]
     assert any("GT" in guard for guard in facts["reasoning_guardrails"])
     assert facts["exact_output_values"]["status_label"] == "재실"
+    assert facts["exact_output_values"]["enter_events"] == "1건"
+    assert facts["exact_output_values"]["leave_events"] == "1건"
+    assert "decode_mode" not in facts["exact_output_values"]
+    assert "[참고]" in prompt["user"]["instruction"]
+    assert "AUROC" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "door_reset" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "디코드" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "decode_mode" not in prompt["user"]["output_contract"]["must_copy_exact_values"]
+    assert "auroc" not in prompt["user"]["output_contract"]["must_copy_exact_values"]
+    assert "active_sensor_count" not in prompt["user"]["output_contract"]["must_copy_exact_values"]
+    assert "door_event_count" not in prompt["user"]["output_contract"]["must_copy_exact_values"]
 
 
 def test_run_occupancy_from_usecase_request_returns_none_without_options():
@@ -276,6 +296,7 @@ def test_api_occupancy_infer(client):
     assert body["kind"] == "classification"
     assert body["raw"]["occupancy"]["steps_columns"]["p_occupy"]
     assert body["raw"]["occupancy"]["decode_mode"] == "door_reset"
+    assert all(metric["label"] != "디코딩 모드" for metric in body["metrics"])
 
     bad = client.post(
         "/api/usecases/occupancy_classification/infer", json={"decode_mode": "bogus"}
@@ -290,6 +311,19 @@ def test_api_occupancy_infer(client):
     assert combo.status_code == 200
     assert combo.json()["raw"]["occupancy"]["active_combo"] == [0, 1]
     assert len(body["raw"]["occupancy"]["available_combos"]) == 127  # 2^7 - 1
+
+    motion_only = client.post(
+        "/api/usecases/occupancy_classification/infer",
+        json={"decode_mode": "door_reset", "sensor_type_ids": [0]},
+    )
+    assert motion_only.status_code == 200
+    motion_body = motion_only.json()
+    assert motion_body["raw"]["occupancy"]["active_combo"] == [0]
+    assert (
+        motion_body["raw"]["occupancy"]["metrics"]["occupancy_accuracy"]
+        != body["raw"]["occupancy"]["metrics"]["occupancy_accuracy"]
+    )
+    assert motion_body["text_description"] != body["text_description"]
 
 
 def test_api_occupancy_infer_stream(client):
@@ -386,8 +420,15 @@ def test_fake_llm_generates_occupancy_text():
     )
     text = FakeTextGenerator().generate(prompt)
     assert isinstance(text, str) and text.strip()
-    assert "재실" in text
-    assert "door_reset" in text
+    assert "현재 상태는 재실" in text
+    assert "재실 확률은 82.0%입니다" in text
+    assert "높습니다" not in text
+    assert "door_reset" not in text
+    assert "디코드" not in text
+    assert "\n" not in text
+    assert "문 열림 이벤트에서 귀가 1건, 외출 0건" in text
+    assert "[참고] Ground truth와 비교했을 때 재실 판단 정확도는 97.0%" in text
+    assert "AUROC" not in text
 
 
 def test_auroc_known_values():

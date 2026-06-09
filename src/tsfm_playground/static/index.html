@@ -92,7 +92,6 @@
       <div id="occupancy-region" class="occupancy-region" hidden>
         <div class="occupancy-region-head">
           <h3 class="occupancy-region-title">재실/비재실 타임라인</h3>
-          <span id="occupancy-decode-badge" class="occupancy-decode-badge"></span>
           <span id="occupancy-region-stats" class="occupancy-region-stats" aria-live="polite"></span>
           <button type="button" id="occupancy-expand-btn" class="occupancy-expand-btn"
                   aria-pressed="false">확대</button>
@@ -113,7 +112,7 @@
                       aria-pressed="false" title="재생 커서 주변만 따라가며 보기 ⟷ 전체 구간 보기">
                 <span class="occ-ftoggle-dot"></span><span class="occ-ftoggle-label">전체 보기</span>
               </button>
-              <label class="occupancy-follow-gt" title="초록 음영 = 예측이 정답과 일치, 빨강 음영 = 오답">
+              <label class="occupancy-follow-gt" title="파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다.">
                 <input type="checkbox" id="occupancy-follow-gt" checked /><span>정답 표시</span>
               </label>
             </div>
