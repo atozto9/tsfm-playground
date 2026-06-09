@@ -24,7 +24,7 @@ models:
     label: "Chronos-2 amazon/chronos-2 isolated"
     backend: chronos2-isolated
     model_id: "amazon/chronos-2"
-    device: "cpu"
+    device: "auto"
     preload: false
     allow_remote_download: true
     backend_options:

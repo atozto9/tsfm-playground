@@ -11,6 +11,85 @@ from tsfm_playground.config import BackendSettings
 from tsfm_playground.schemas import ForecastRequest
 
 
+class FakeTorchBackend:
+    def __init__(self, *, cuda: bool = False, mps: bool = False) -> None:
+        self.cuda = type("Cuda", (), {"is_available": staticmethod(lambda: cuda)})()
+        self.backends = type(
+            "Backends",
+            (),
+            {
+                "mps": type(
+                    "Mps",
+                    (),
+                    {"is_available": staticmethod(lambda: mps)},
+                )()
+            },
+        )()
+
+
+def test_chronos2_device_auto_prefers_cuda_then_mps_then_cpu():
+    assert backend_module._resolve_chronos_torch_device(
+        "auto",
+        FakeTorchBackend(cuda=True, mps=True),
+    ) == "cuda"
+    assert backend_module._resolve_chronos_torch_device(
+        "auto",
+        FakeTorchBackend(cuda=False, mps=True),
+    ) == "mps"
+    assert backend_module._resolve_chronos_torch_device(
+        "auto",
+        FakeTorchBackend(cuda=False, mps=False),
+    ) == "cpu"
+
+
+def test_chronos2_mps_device_moves_pipeline_without_device_map(tmp_path: Path, monkeypatch):
+    package = tmp_path / "chronos"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        """
+class Model:
+    moved_to = None
+
+    def to(self, device):
+        self.__class__.moved_to = device
+
+
+class Chronos2Pipeline:
+    calls = []
+
+    def __init__(self):
+        self.model = Model()
+
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        cls.calls.append((source, kwargs))
+        return cls()
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "chronos", raising=False)
+    monkeypatch.setattr(
+        backend_module,
+        "_resolve_chronos_torch_device",
+        lambda _requested: "mps",
+    )
+
+    backend = load_backend_from_settings(
+        BackendSettings(
+            name="chronos2",
+            library_path=str(tmp_path),
+            model_path="/tmp/chronos-2",
+            device="auto",
+        )
+    )
+
+    chronos = sys.modules["chronos"]
+    assert chronos.Chronos2Pipeline.calls == [("/tmp/chronos-2", {})]
+    assert chronos.Model.moved_to == "mps"
+    assert backend.info_extra()["device"] == "mps"
+
+
 def test_custom_backend_loads_from_library_path(tmp_path: Path):
     package = tmp_path / "custom_pkg"
     package.mkdir()
@@ -120,6 +199,7 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
         calls["timeout"] = timeout
         output = {
             "columns": ["id", "timestamp", "target_name", "predictions", "0.5"],
+            "device": "cpu",
             "records": [
                 {
                     "id": "a",
@@ -153,6 +233,7 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
                 "chronos_version": "2.2.2",
                 "transformers_version": "4.57.6",
                 "timeout_s": 123,
+                "persistent_worker": False,
             },
         )
     )
@@ -182,6 +263,112 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
         {"id": "a", "timestamp": "2026-01-02", "value": 2.0},
     ]
     assert calls["timeout"] == 123
+    assert resp.raw["isolated"]["device"] == "cpu"
+
+
+def test_chronos2_isolated_backend_reuses_persistent_worker(monkeypatch):
+    workers = []
+
+    class FakeWorkerStdin:
+        def __init__(self, worker):
+            self.worker = worker
+
+        def write(self, text):
+            self.worker.payloads.append(json.loads(text))
+            return len(text)
+
+        def flush(self):
+            return None
+
+    class FakeWorkerStdout:
+        def __init__(self, worker):
+            self.worker = worker
+
+        def readline(self):
+            step = len(self.worker.payloads)
+            output = {
+                "columns": ["id", "timestamp", "target_name", "predictions", "0.5"],
+                "device": "mps",
+                "records": [
+                    {
+                        "id": "a",
+                        "timestamp": f"2026-01-0{step + 2}",
+                        "target_name": "value",
+                        "predictions": 20.0 + step,
+                        "0.5": 20.0 + step,
+                    }
+                ],
+            }
+            return json.dumps(output) + "\n"
+
+        def fileno(self):
+            return 0
+
+    class FakeWorker:
+        def __init__(self, cmd, **_kwargs):
+            self.cmd = cmd
+            self.payloads = []
+            self.stdin = FakeWorkerStdin(self)
+            self.stdout = FakeWorkerStdout(self)
+            self.stderr = None
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = -15
+
+        def wait(self, timeout=None):
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    def fake_popen(cmd, **kwargs):
+        worker = FakeWorker(cmd, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(backend_module.shutil, "which", lambda _cmd: "/bin/uv")
+    monkeypatch.setattr(backend_module.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        backend_module.select,
+        "select",
+        lambda readable, _writable, _errors, _timeout: (readable, [], []),
+    )
+
+    backend = load_backend_from_settings(
+        BackendSettings(
+            name="chronos2-isolated",
+            model_id="amazon/chronos-2",
+            device="auto",
+            allow_remote_download=True,
+            backend_options={"timeout_s": 123},
+        )
+    )
+
+    request = ForecastRequest(
+        model_id="chronos2-amazon",
+        series=[
+            {
+                "id": "a",
+                "values": [1.0, 2.0],
+                "timestamps": ["2026-01-01", "2026-01-02"],
+            }
+        ],
+        horizon=1,
+        quantiles=[0.5],
+    )
+    first = backend.forecast(request)
+    second = backend.forecast(request)
+
+    assert len(workers) == 1
+    assert len(workers[0].payloads) == 2
+    assert workers[0].payloads[0]["device"] == "auto"
+    assert first.forecasts[0].point == [21.0]
+    assert second.forecasts[0].point == [22.0]
+    assert second.raw["isolated"]["device"] == "mps"
 
 
 class FakeColumn(list):
