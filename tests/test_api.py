@@ -55,7 +55,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="temperature-events-control"' in resp.text
     assert 'id="temperature-events-enabled"' in resp.text
     assert resp.text.index('id="series-list"') < resp.text.index('id="temperature-events-control"')
-    assert resp.text.index('id="temperature-events-control"') < resp.text.index('id="input-chart"')
+    assert resp.text.index('id="input-chart"') < resp.text.index('id="temperature-events-control"')
     assert resp.text.index('id="temperature-events-control"') < resp.text.index(
         'id="controls-title"'
     )
