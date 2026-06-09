@@ -31,9 +31,9 @@ from .temperature_prompt import build_temperature_llm_prompt
 USECASES = [
     UsecaseInfo(
         id="occupancy_classification",
-        title="재실/비재실 판단",
+        title="재실/비재실 분류",
         kind="classification",
-        summary="다중 센서 임베딩과 소형 순환 점유 헤드로 재실/비재실과 귀가·외출을 추정합니다.",
+        summary="다중 센서 임베딩을 기반으로 재실/비재실과 귀가/외출 여부를 추정합니다.",
         required_series=[
             "motion",
             "contact",
@@ -52,9 +52,9 @@ USECASES = [
     ),
     UsecaseInfo(
         id="power_tax_forecast",
-        title="전력 사용량 및 누진세 리스크",
+        title="전력 사용량 예측",
         kind="forecasting",
-        summary="전력 사용량을 예측하고 월 누적 사용량의 누진 구간 진입 가능성을 설명합니다.",
+        summary="전력 사용량을 예측하고 월간 전기 요금 및 누진 구간 정보를 제공합니다.",
         required_series=["daily_kwh"],
         text_description=(
             "forecasting + text description 슬롯입니다. 예측값과 누진 구간 규칙을 먼저 "
@@ -65,12 +65,9 @@ USECASES = [
     ),
     UsecaseInfo(
         id="temperature_anomaly",
-        title="이상온도 탐지",
+        title="이상 온도 탐지",
         kind="anomaly",
-        summary=(
-            "TSFM rolling 1-step 예측 구간과 held-out 실측 온도를 비교해 "
-            "이상 구간을 탐지합니다."
-        ),
+        summary="예측한 정상 온도 범위와 실측 온도를 비교해 이상 온도 구간을 탐지합니다.",
         required_series=["ambient_temperature"],
         text_description=(
             "anomaly 모델 슬롯입니다. 데모에서는 고정 크기 context를 한 포인트씩 "

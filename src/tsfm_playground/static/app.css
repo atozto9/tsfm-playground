@@ -2411,7 +2411,7 @@ label textarea {
 /* narrow viewports: stack rather than squeeze the dense cards */
 @media (max-width: 1100px) { .occupancy-topgrid { grid-template-columns: 1fr; } }
 
-/* === M4: real-time "따라가기" follow card ============================================================ */
+/* === M4: live occupancy status follow card ========================================================== */
 .occupancy-follow-card {
   position: relative; overflow: hidden;
   --ring: var(--accent, #2866cc);
@@ -2457,20 +2457,6 @@ label textarea {
 .occupancy-follow-pill.is-live {
   color: var(--ok, #238a57); background: color-mix(in srgb, var(--ok, #238a57) 16%, transparent);
 }
-.occupancy-follow-toggle {
-  align-self: flex-start; display: inline-flex; align-items: center; gap: 7px;
-  font-size: 0.76rem; padding: 4px 11px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
-  color: var(--muted, #657386); transition: color 120ms, border-color 120ms, background 120ms;
-}
-.occupancy-follow-toggle .occ-ftoggle-dot {
-  width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.5;
-}
-.occupancy-follow-toggle.is-on {
-  color: var(--accent, #2866cc); border-color: var(--accent, #2866cc);
-  background: color-mix(in srgb, var(--accent, #2866cc) 10%, transparent);
-}
-.occupancy-follow-toggle.is-on .occ-ftoggle-dot { opacity: 1; }
 .occupancy-follow-windows { display: flex; flex-direction: column; gap: 8px; }
 .occupancy-follow-win { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .occupancy-follow-win-head {
@@ -2496,13 +2482,22 @@ label textarea {
 .occ-spark-leave { stroke: var(--err, #c62828); }
 .occ-spark-sensor { stroke: color-mix(in srgb, var(--accent, #2866cc) 52%, var(--ok, #238a57) 48%); stroke-width: 1.4; }
 .occ-spark-sensor-fill { fill: color-mix(in srgb, var(--accent, #2866cc) 52%, var(--ok, #238a57) 48%); opacity: 0.12; }
-/* follow card revision: toolbar (follow toggle + GT), GT shading, scrollable raw-sensor rows */
+/* follow card revision: toolbar (GT), GT shading, scrollable raw-sensor rows */
 .occupancy-follow-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; white-space: nowrap; }
 .occupancy-follow-gt {
   display: inline-flex; align-items: center; gap: 5px; font-size: 0.74rem; color: var(--muted, #657386);
   cursor: pointer;
 }
 .occupancy-follow-gt input { accent-color: var(--accent, #2866cc); }
+.occupancy-follow-gt-legend {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 0.72rem; color: var(--muted, #657386);
+}
+.occ-gt-swatch {
+  width: 18px; height: 10px; border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--accent, #2866cc) 45%, transparent);
+  background: color-mix(in srgb, var(--accent, #2866cc) 16%, transparent);
+}
 .occ-spark-gt .occ-gt-occupied { fill: var(--accent, #2866cc); opacity: 0.16; }
 .occupancy-follow-sensorwin { min-height: 0; }
 .occupancy-follow-sensor-rows {
@@ -2516,7 +2511,7 @@ label textarea {
 .occ-follow-sensor-spark { height: 16px; }
 .occ-follow-sensor-empty { font-size: 0.72rem; color: var(--muted, #657386); padding: 6px 0; }
 @media (prefers-reduced-motion: reduce) {
-  .occupancy-follow-toggle, .occupancy-follow-val { transition: none; }
+  .occupancy-follow-val { transition: none; }
 }
 .occupancy-region-head {
   display: flex;
@@ -2865,7 +2860,7 @@ label textarea {
 }
 .occupancy-device-cap { font-size: 11px; font-weight: 700; color: var(--text, #172033); }
 .occupancy-device-toggle { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; }
-/* Unified occupancy "보기 옵션" box — 3 aligned orthogonal toggles (sensors / GT / follow) */
+/* Unified occupancy "보기 옵션" box — input sensors + GT toggles */
 .occupancy-options {
   display: flex;
   flex-direction: column;

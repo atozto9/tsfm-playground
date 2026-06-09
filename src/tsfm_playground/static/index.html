@@ -108,13 +108,12 @@
               <span id="occupancy-follow-pill" class="occupancy-follow-pill is-idle">◌ 대기</span>
             </div>
             <div class="occupancy-follow-toolbar">
-              <button type="button" id="occupancy-follow-toggle" class="occupancy-follow-toggle"
-                      aria-pressed="false" title="재생 커서 주변만 따라가며 보기 ⟷ 전체 구간 보기">
-                <span class="occ-ftoggle-dot"></span><span class="occ-ftoggle-label">전체 보기</span>
-              </button>
               <label class="occupancy-follow-gt" title="파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다.">
                 <input type="checkbox" id="occupancy-follow-gt" checked /><span>정답 표시</span>
               </label>
+              <span class="occupancy-follow-gt-legend" aria-label="하늘색 음영은 GT 재실 구간입니다.">
+                <span class="occ-gt-swatch" aria-hidden="true"></span><span>GT 재실 구간</span>
+              </span>
             </div>
             <div class="occupancy-follow-windows">
               <div class="occupancy-follow-win">

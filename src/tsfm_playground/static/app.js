@@ -3346,7 +3346,6 @@ function renderTemperatureAnomalyGraph(assessment) {
 function temperatureAnomalySummary(assessment) {
   const segmentCount = Number(assessment.anomaly_segment_count) || 0;
   const pointCount = Number(assessment.anomaly_point_count) || 0;
-  const coverage = assessment.coverage || {};
   const durations = Array.isArray(assessment.segment_summaries)
     ? assessment.segment_summaries
       .map((segment) => String(segment.duration_text || "").trim())
@@ -3355,7 +3354,6 @@ function temperatureAnomalySummary(assessment) {
   return compactParts([
     temperatureSegmentCountSummary(segmentCount, durations, pointCount),
     `${temperatureBandLabel(assessment)} 밖`,
-    coverage.matched_points ? `${coverage.matched_points} point 비교` : "",
   ]);
 }
 
@@ -3718,7 +3716,7 @@ function renderOccupancyControls(response) {
 
   host.appendChild(pbRow);
 
-  // --- Unified "\ubcf4\uae30 \uc635\uc158" (view options) box: 3 orthogonal toggles (sensors / GT / follow) ---
+  // --- Unified "\ubcf4\uae30 \uc635\uc158" (view options) box: input sensors + GT toggles ---
   const opts = document.createElement("div");
   opts.className = "occupancy-options";
   opts.setAttribute("role", "group");
@@ -3991,7 +3989,7 @@ function revealOccupancyUpTo(idx) {
 function occupancyPlaybackState() {
   if (!state.occupancyPlayback) {
     state.occupancyPlayback = {
-      playing: false, speed: 8, frac: 0, follow: false, windowSteps: 288,
+      playing: false, speed: 8, frac: 0, windowSteps: 288,
       rafId: null, lastTs: 0, timeline: null, cursors: [],
       revealActive: false, lastRevealIdx: -1, reveals: [],
       pulse: null, pulseIdx: -1, doorIdxs: [], doorEvent: {},
@@ -4238,7 +4236,7 @@ function occupancyPulsePatch(pb, now) {
   };
 }
 
-// === M4: real-time "따라가기" follow card (client REPLAY follow — NOT GPU-live) ===================
+// === M4: live occupancy status follow card (client REPLAY animation — NOT GPU-live) ===============
 // The status pill is the SINGLE source of truth that separates GPU-live (server NDJSON, state.occStream)
 // from the client follow animation (occupancyPlaybackState().playing). The follow card NEVER reads
 // state.occStream for its animation — only the pill text does (INV-7).
@@ -4296,13 +4294,6 @@ function renderFollowCard(response) {
     }
     gtBox.checked = pb.followGt;
   }
-  const toggle = $("occupancy-follow-toggle");
-  if (toggle) {
-    toggle.setAttribute("aria-pressed", pb.follow ? "true" : "false");
-    toggle.classList.toggle("is-on", !!pb.follow);
-    const lbl = toggle.querySelector(".occ-ftoggle-label");
-    if (lbl) lbl.textContent = pb.follow ? "따라가기" : "전체 보기";
-  }
   buildFollowSensorRows();
   pb.lastFollowIdx = -1;
   updateFollowPill();
@@ -4328,11 +4319,16 @@ function buildFollowSensorRows() {
   const arg = occupancySensorArg();
   const devices = (arg && arg.devices && arg.devices.length) ? arg.devices
     : Object.keys(cache.columns).filter((k) => k !== "timestamp_unix");
+  const U = window.TSFMOccupancyUtils || {};
+  const deviceCapability = (arg && arg.deviceCapability) || cache.device_capability || {};
   if (cnt) cnt.textContent = `${devices.length}개`;
   const NS = "http://www.w3.org/2000/svg";
   devices.forEach((dev) => {
     const col = cache.columns[dev];
     if (!col) return;
+    const range = U.sensorRowRange ? U.sensorRowRange(col, deviceCapability[dev]) : null;
+    const vmin = range && Number.isFinite(range[0]) ? range[0] : 0;
+    const vmax = range && Number.isFinite(range[1]) && range[1] !== vmin ? range[1] : vmin + 1;
     const row = document.createElement("div");
     row.className = "occ-follow-sensor-row";
     const name = document.createElement("span");
@@ -4349,7 +4345,7 @@ function buildFollowSensorRows() {
     svg.append(fill, path);
     row.append(name, svg);
     host.appendChild(row);
-    pb.followSensorRows.push({ col, path, fill });
+    pb.followSensorRows.push({ col, path, fill, vmin, vmax });
   });
 }
 
@@ -4405,11 +4401,9 @@ function updateFollowCardFrame(index) {
     if (!col || !col.length) { r.path.setAttribute("d", ""); if (r.fill) r.fill.setAttribute("d", ""); return; }
     const map = (i) => Math.max(0, Math.min(col.length - 1, Math.round(i / (n - 1 || 1) * (col.length - 1))));
     const s = col.slice(map(lo), map(idx) + 1).map(Number);
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (const v of s) { if (Number.isFinite(v)) { if (v < mn) mn = v; if (v > mx) mx = v; } }
-    if (!Number.isFinite(mn)) { mn = 0; mx = 1; }
-    const ld = occSparkPath(s, mn, mx === mn ? mn + 1 : mx, 100, 16);
+    const vmin = Number.isFinite(r.vmin) ? r.vmin : 0;
+    const vmax = Number.isFinite(r.vmax) && r.vmax !== vmin ? r.vmax : vmin + 1;
+    const ld = occSparkPath(s, vmin, vmax, 100, 16);
     r.path.setAttribute("d", ld);
     if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L100 16 L0 16 Z` : "");
   });
@@ -4435,11 +4429,11 @@ function applyOccupancyFrame() {
     }
   }
   const pulsePatch = occupancyPulsePatch(pb, now);
-  // window stays LOCKED to [t0,t1] (epoch ms): follow shows a sub-window clamped inside it, otherwise the
-  // full fixed window. Re-asserting every frame stops autorange from ever drifting (e.g. back to 1970).
+  // window stays LOCKED to [t0,t1] (epoch ms). Re-asserting every frame stops autorange from drifting
+  // (e.g. back to 1970) while the removed follow-window UI can no longer narrow the timeline.
   const t0 = pb.timeline.t0;
   const t1 = pb.timeline.t1;
-  const win = PB.windowRange(pb.timeline, fr.x, pb.follow, pb.windowSteps);
+  const win = PB.windowRange(pb.timeline, fr.x, false, pb.windowSteps);
   const range = win ? [Math.max(t0, win[0]), Math.min(t1, win[1])] : [t0, t1];
   // Re-assert daily DATE ticks for the CURRENT range. The locked FULL-range array ticks (P6-M1 bulletproof
   // axis) otherwise snap a follow sub-window back to full on the same relayout -> they must AGREE with `range`.
@@ -7413,18 +7407,6 @@ function wireControls() {
     $("file-input").value = "";
   });
   $("forecast-btn").addEventListener("click", runPrimaryAction);
-  if ($("occupancy-follow-toggle")) {
-    $("occupancy-follow-toggle").addEventListener("click", () => {
-      const pb = occupancyPlaybackState();
-      pb.follow = !pb.follow;
-      const btn = $("occupancy-follow-toggle");
-      btn.setAttribute("aria-pressed", pb.follow ? "true" : "false");
-      btn.classList.toggle("is-on", pb.follow);
-      const lbl = btn.querySelector(".occ-ftoggle-label");
-      if (lbl) lbl.textContent = pb.follow ? "따라가기" : "전체 보기";
-      applyOccupancyFrame();
-    });
-  }
   if ($("occupancy-timeline-toggle")) {
     $("occupancy-timeline-toggle").addEventListener("click", () => {
       const open = !occupancyState().timelineOpen;

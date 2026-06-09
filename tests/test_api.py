@@ -78,8 +78,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
-    assert 'id="occupancy-follow-toggle"' in resp.text
+    assert 'id="occupancy-follow-toggle"' not in resp.text
     assert 'id="occupancy-follow-gt"' in resp.text
+    assert "GT 재실 구간" in resp.text
     assert "파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다." in resp.text
     assert "초록 음영 = 예측이 정답과 일치" not in resp.text
     assert 'id="occ-follow-prob-path"' in resp.text
@@ -205,6 +206,14 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert "const axisRangeChanged = rangeKey !== pb.lastAxisRangeKey;" in resp.text
     assert "if (axisRangeChanged) {" in resp.text
     assert 'occupancyPlaybackState().lastAxisRangeKey = null;' in resp.text
+    assert (
+        "const deviceCapability = (arg && arg.deviceCapability) || cache.device_capability || {};"
+    ) in resp.text
+    assert (
+        "const range = U.sensorRowRange ? U.sensorRowRange(col, deviceCapability[dev]) : null;"
+    ) in resp.text
+    assert "pb.followSensorRows.push({ col, path, fill, vmin, vmax });" in resp.text
+    assert "point 비교" not in resp.text
 
 
 def test_power_usecase_summary_kpi_layout_css(client):
@@ -453,10 +462,22 @@ def test_usecases_lists_demo_scenarios(client):
         "anomaly",
     ]
     capabilities = {item["id"]: item for item in body["usecases"]}
+    assert capabilities["occupancy_classification"]["title"] == "재실/비재실 분류"
+    assert capabilities["occupancy_classification"]["summary"] == (
+        "다중 센서 임베딩을 기반으로 재실/비재실과 귀가/외출 여부를 추정합니다."
+    )
     assert capabilities["occupancy_classification"]["requires_forecast"] is False
     assert capabilities["occupancy_classification"]["llm_description"] is True
+    assert capabilities["power_tax_forecast"]["title"] == "전력 사용량 예측"
+    assert capabilities["power_tax_forecast"]["summary"] == (
+        "전력 사용량을 예측하고 월간 전기 요금 및 누진 구간 정보를 제공합니다."
+    )
     assert capabilities["power_tax_forecast"]["requires_forecast"] is True
     assert capabilities["power_tax_forecast"]["llm_description"] is True
+    assert capabilities["temperature_anomaly"]["title"] == "이상 온도 탐지"
+    assert capabilities["temperature_anomaly"]["summary"] == (
+        "예측한 정상 온도 범위와 실측 온도를 비교해 이상 온도 구간을 탐지합니다."
+    )
     assert capabilities["temperature_anomaly"]["requires_forecast"] is False
     assert capabilities["temperature_anomaly"]["llm_description"] is True
 
