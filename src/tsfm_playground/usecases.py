@@ -121,7 +121,11 @@ def temperature_anomaly_forecast_request(
         raise ValueError("temperature anomaly target range is outside the source series.")
     rolling_series: list[TimeSeriesIn] = []
     original_lengths: dict[str, int] = {}
-    targets = target_indexes or list(range(req.target_start_index, req.target_end_index))
+    targets = (
+        list(range(req.target_start_index, req.target_end_index))
+        if target_indexes is None
+        else target_indexes
+    )
     has_timestamps = (
         target_series.timestamps is not None
         and len(target_series.timestamps) == len(target_series.values)
