@@ -112,6 +112,13 @@ def test_app_css_preserves_hidden_controls(client):
         ".occupancy-region {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n"
         "  min-width: 0;\n  max-width: 100%;\n  overflow: hidden;"
     ) in resp.text
+    assert "grid-template-columns: auto auto minmax(220px, 1fr) minmax(260px, 360px);" in resp.text
+    assert (
+        ".occupancy-playback-time {\n"
+        "  font-family: var(--mono, ui-monospace, monospace);"
+    ) in resp.text
+    assert "text-overflow: ellipsis;" in resp.text
+    assert ".occupancy-speed-select {\n  padding: 3px 8px;\n  width: 128px;" in resp.text
 
 
 def test_info_reports_fake_backend(client):

@@ -9,12 +9,14 @@ test("playbackTimeline uses timestamp_unix and derives stepDt", () => {
   assert.equal(tl.t0, 0);
   assert.equal(tl.t1, 900000); // epoch SECONDS -> MILLISECONDS
   assert.equal(tl.stepDt, 300000);
+  assert.equal(tl.realTime, true);
 });
 
 test("playbackTimeline falls back to step index when no timestamp_unix", () => {
   const tl = pb.playbackTimeline({ p_occupy: [0.1, 0.2, 0.3] });
   assert.deepEqual(tl.xs, [0, 1, 2]);
   assert.equal(tl.stepDt, 1);
+  assert.equal(tl.realTime, false);
 });
 
 test("frameAt clamps to [0, n-1] and maps to x", () => {
@@ -28,6 +30,19 @@ test("advanceFrac scales with speed and msPerStep", () => {
   assert.equal(pb.advanceFrac(0, 600, 1, 600), 1);
   assert.equal(pb.advanceFrac(0, 600, 4, 600), 4);
   assert.equal(pb.advanceFrac(2, 300, 2, 600), 3);
+});
+
+test("playbackRateLabel describes data time per wall-clock second", () => {
+  const tl = pb.playbackTimeline({ timestamp_unix: [0, 300, 600, 900], p_occupy: [0, 0, 0, 0] });
+  assert.equal(pb.playbackRateLabel(1, 500, tl), "1초 ≈ 10분");
+  assert.equal(pb.playbackRateLabel(3, 500, tl), "1초 ≈ 30분");
+  assert.equal(pb.playbackRateLabel(6, 500, tl), "1초 ≈ 1시간");
+  assert.equal(pb.playbackRateLabel(24, 500, tl), "1초 ≈ 4시간");
+});
+
+test("playbackRateLabel falls back to steps when timestamps are synthetic", () => {
+  const tl = pb.playbackTimeline({ p_occupy: [0.1, 0.2, 0.3] });
+  assert.equal(pb.playbackRateLabel(1, 500, tl), "초당 2 step");
 });
 
 test("windowRange follows the cursor only when enabled", () => {

@@ -3676,10 +3676,16 @@ function renderOccupancyControls(response) {
 
   const speedSel = document.createElement("select");
   speedSel.className = "occupancy-speed-select";
+  speedSel.title = "데이터 타임라인 기준 재생 속도입니다.";
+  const PB = window.TSFMOccupancyPlayback || {};
+  const speedTimeline = PB.playbackTimeline ? PB.playbackTimeline(occ.steps_columns || {}) : null;
   OCCUPANCY_SPEEDS.forEach((s) => {
     const opt = document.createElement("option");
     opt.value = String(s);
-    opt.textContent = `${s}x`;
+    opt.textContent = PB.playbackRateLabel
+      ? PB.playbackRateLabel(s, OCCUPANCY_MS_PER_STEP, speedTimeline)
+      : `${s}x`;
+    opt.title = "데이터 타임라인 기준 재생 속도";
     if (s === pbState.speed) opt.selected = true;
     speedSel.appendChild(opt);
   });
@@ -3688,7 +3694,8 @@ function renderOccupancyControls(response) {
   });
   const speedWrap = document.createElement("label");
   speedWrap.className = "occupancy-speed-wrap";
-  speedWrap.append(document.createTextNode("배속"), speedSel);
+  speedWrap.title = "데이터 타임라인 기준 재생 속도입니다.";
+  speedWrap.append(document.createTextNode("재생 속도"), speedSel);
   pbRow.appendChild(speedWrap);
 
 
@@ -3942,8 +3949,8 @@ function occupancyChartColors() {
   };
 }
 
-const OCCUPANCY_MS_PER_STEP = 600;  // display cadence at 1x speed (decoupled from the data's 300s grid)
-const OCCUPANCY_SPEEDS = [1, 2, 4, 8, 16, 32];
+const OCCUPANCY_MS_PER_STEP = 500;  // display cadence at speed 1; 5-min samples become 10 min/sec.
+const OCCUPANCY_SPEEDS = [1, 3, 6, 12, 24];
 // Streaming reveal: the prediction traces are progressively shown up to the cursor; GT band/door/marks
 // stay full. Registered per Plotly div so M5's per-sensor panel plugs into the SAME clock.
 const OCCUPANCY_REVEAL_NAMES = ["p_occupy", "stay", "enter", "leave"];
@@ -3989,7 +3996,7 @@ function revealOccupancyUpTo(idx) {
 function occupancyPlaybackState() {
   if (!state.occupancyPlayback) {
     state.occupancyPlayback = {
-      playing: false, speed: 8, frac: 0, windowSteps: 288,
+      playing: false, speed: 6, frac: 0, windowSteps: 288,
       rafId: null, lastTs: 0, timeline: null, cursors: [],
       revealActive: false, lastRevealIdx: -1, reveals: [],
       pulse: null, pulseIdx: -1, doorIdxs: [], doorEvent: {},

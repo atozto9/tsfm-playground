@@ -40,7 +40,14 @@
     const n = xs.length;
     const diffs = [];
     for (let i = 1; i < n; i += 1) diffs.push(xs[i] - xs[i - 1]);
-    return { xs, n, t0: n ? xs[0] : 0, t1: n ? xs[n - 1] : 0, stepDt: diffs.length ? median(diffs) : 1 };
+    return {
+      xs,
+      n,
+      t0: n ? xs[0] : 0,
+      t1: n ? xs[n - 1] : 0,
+      stepDt: diffs.length ? median(diffs) : 1,
+      realTime: Array.isArray(ts) && ts.length > 0 && !isIndexSurrogate(ts),
+    };
   }
 
   // Clamp an accumulated fractional step to a concrete {index, x}.
@@ -55,6 +62,33 @@
   function advanceFrac(frac, dtMs, speed, msPerStep) {
     const ms = msPerStep > 0 ? msPerStep : 1;
     return frac + (dtMs * speed) / ms;
+  }
+
+  function compactNumber(value) {
+    if (!Number.isFinite(value)) return "--";
+    if (Math.abs(value - Math.round(value)) < 0.05) return String(Math.round(value));
+    if (Math.abs(value) >= 10) return String(Math.round(value));
+    return String(Math.round(value * 10) / 10);
+  }
+
+  function dataDurationLabel(ms) {
+    const seconds = Number(ms) / 1000;
+    if (!Number.isFinite(seconds) || seconds <= 0) return "0초";
+    if (seconds < 60) return `${compactNumber(seconds)}초`;
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    if (minutes < 60) return `${minutes}분`;
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    return remainder ? `${hours}시간 ${remainder}분` : `${hours}시간`;
+  }
+
+  function playbackRateLabel(speed, msPerStep, timeline) {
+    const cadence = msPerStep > 0 ? msPerStep : 1;
+    const stepPerSecond = (Number(speed) || 0) * 1000 / cadence;
+    if (!timeline || !timeline.realTime || !(timeline.stepDt > 0)) {
+      return `초당 ${compactNumber(stepPerSecond)} step`;
+    }
+    return `1초 ≈ ${dataDurationLabel(timeline.stepDt * stepPerSecond)}`;
   }
 
   function cursorShape(x, color) {
@@ -109,6 +143,6 @@
 
   return {
     median, playbackTimeline, frameAt, advanceFrac, cursorShape, futureMaskShape, windowRange,
-    doorCrossing, glowOpacity,
+    doorCrossing, glowOpacity, playbackRateLabel,
   };
 });
