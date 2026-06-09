@@ -408,17 +408,31 @@ def _temperature_breach_reason(
     breach_score: float,
     *,
     basis_label: str = "정상 context 기준 구간",
+    delta_c: float | None = None,
+    direction: str = "outlier",
 ) -> str:
-    rounded = f"{breach_score:.2f}x"
+    deviation = _temperature_deviation_reason_text(delta_c, direction)
     if breach_score >= _TEMPERATURE_CRITICAL_BREACH_SCORE:
+        if deviation:
+            return f"{basis_label}보다 {deviation} 위험으로 표시합니다."
         return (
-            f"{basis_label} 밖 이탈 배율이 {rounded}로 "
-            f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 이상이라 위험으로 표시합니다."
+            f"{basis_label} 밖 이탈 정도가 위험 기준을 만족해 위험으로 표시합니다."
         )
+    if deviation:
+        return f"{basis_label}보다 {deviation} 주의로 표시합니다."
     return (
-        f"{basis_label} 밖으로 벗어났지만 이탈 배율이 {rounded}로 "
-        f"{_TEMPERATURE_CRITICAL_BREACH_SCORE:.2f}x 미만이라 주의로 표시합니다."
+        f"{basis_label} 밖으로 벗어났지만 위험 기준보다는 낮아 주의로 표시합니다."
     )
+
+
+def _temperature_deviation_reason_text(delta_c: float | None, direction: str) -> str:
+    if delta_c is None:
+        return ""
+    if direction == "drop":
+        return f"{delta_c:.1f} °C 낮아"
+    if direction == "rise":
+        return f"{delta_c:.1f} °C 높아"
+    return f"{delta_c:.1f} °C 벗어나"
 
 
 def _temperature_metric_status_reason(
@@ -428,7 +442,7 @@ def _temperature_metric_status_reason(
     band_label: str = "",
     basis_label: str = "정상 context 기준 구간",
     range_label: str = "",
-    max_breach_score: float | None = None,
+    max_breach_delta_c: float | None = None,
     point_count: int = 0,
     segment_count: int = 0,
 ) -> str:
@@ -445,12 +459,12 @@ def _temperature_metric_status_reason(
         return f"탐지 수행 구간의 실측 온도가 {basis_label} 안에 있어 정상으로 표시합니다."
     if label.startswith(("context", "예측")):
         return f"선택한 하위/상위 quantile로 만든 {basis_label}입니다."
-    if label == "최대 이탈 배율":
-        if max_breach_score is None:
-            return f"{basis_label} 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다."
+    if label == "최대 기준 이탈 온도":
+        if max_breach_delta_c is None:
+            return f"실측 온도가 {basis_label} 경계 밖으로 벗어난 최대 온도 차이입니다."
         return (
-            f"{basis_label} 밖 이탈량을 기준 구간 폭으로 나눈 최대값입니다. "
-            f"현재 최대값은 {max_breach_score:.2f}x입니다."
+            f"실측 온도가 {basis_label} 경계 밖으로 벗어난 최대 온도 차이입니다. "
+            f"현재 최대값은 {max_breach_delta_c:.1f} °C입니다."
         )
     if label == "어노멀리 구간":
         return (
@@ -478,12 +492,21 @@ def _temperature_response_status_reason(
     point_count: int,
     max_score: float,
     detector: str,
+    max_delta_c: float | None = None,
 ) -> str:
     if status == "critical":
-        if detector == "sliding-context-quantile-band":
+        if detector in {
+            "sliding-context-quantile-band",
+            "rolling-forecast-quantile-band",
+        }:
+            delta_text = (
+                f" (최대 기준 이탈 {max_delta_c:.1f} °C)"
+                if max_delta_c is not None
+                else ""
+            )
             return (
                 f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 있고 "
-                f"최대 이탈 배율 {max_score:.2f}x가 위험 기준을 만족합니다."
+                f"탐지 기준상 위험으로 분류됩니다{delta_text}."
             )
         return (
             f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 fallback "
@@ -736,6 +759,11 @@ def _run_temperature_anomaly(
                     if inference_assessment
                     else max_score
                 ),
+                max_delta_c=(
+                    float(inference_assessment.get("max_breach_delta_c") or 0.0)
+                    if inference_assessment
+                    else None
+                ),
                 detector=detector,
             ),
             "anomaly_segment_count": segment_count,
@@ -836,10 +864,16 @@ def _temperature_inference_assessment(
     point_events: list[UsecaseEvent] = []
     comparisons = list(raw["comparisons"])
     for comparison in comparisons:
+        comparison["breach_delta_c"] = round(
+            _temperature_comparison_delta_c(comparison),
+            6,
+        )
+    for comparison in comparisons:
         direction = comparison["direction"]
         if direction == "normal":
             continue
         breach_score = float(comparison.get("breach_score") or 0.0)
+        breach_delta_c = _temperature_comparison_delta_c(comparison)
         severity = _temperature_breach_status(breach_score)
         point_events.append(
             UsecaseEvent(
@@ -854,7 +888,11 @@ def _temperature_inference_assessment(
                     low_key,
                     high_key,
                 ),
-                severity_reason=_temperature_breach_reason(breach_score),
+                severity_reason=_temperature_breach_reason(
+                    breach_score,
+                    delta_c=breach_delta_c,
+                    direction=str(comparison.get("direction") or "outlier"),
+                ),
             )
         )
     segments = _temperature_event_segments(point_events)
@@ -879,6 +917,13 @@ def _temperature_inference_assessment(
         "anomaly_segment_count": len(segments),
         "anomaly_point_count": len(point_events),
         "max_breach_score": raw["max_breach_score"],
+        "max_breach_delta_c": max(
+            (
+                _temperature_comparison_delta_c(item)
+                for item in comparisons
+            ),
+            default=0.0,
+        ),
     }
 
 
@@ -927,9 +972,13 @@ def _temperature_forecast_assessment(
         if actual_value < low:
             direction = "drop"
             breach_score = (low - actual_value) / band_width
+            breach_delta_c = low - actual_value
         elif actual_value > high:
             direction = "rise"
             breach_score = (actual_value - high) / band_width
+            breach_delta_c = actual_value - high
+        else:
+            breach_delta_c = 0.0
         timestamp = (
             actual_timestamps[offset]
             if offset < len(actual_timestamps)
@@ -946,6 +995,7 @@ def _temperature_forecast_assessment(
                 "forecast_median": round(median, 6) if median is not None else None,
                 "direction": direction,
                 "breach_score": round(breach_score, 6),
+                "breach_delta_c": round(breach_delta_c, 6),
                 "forecast_series_id": rolling_id,
                 "context_start_index": context_start,
                 "context_end_index": target_index,
@@ -966,6 +1016,7 @@ def _temperature_forecast_assessment(
         if direction == "normal":
             continue
         breach_score = float(comparison.get("breach_score") or 0.0)
+        breach_delta_c = _temperature_comparison_delta_c(comparison)
         severity = _temperature_breach_status(breach_score)
         point_events.append(
             UsecaseEvent(
@@ -984,6 +1035,8 @@ def _temperature_forecast_assessment(
                 severity_reason=_temperature_breach_reason(
                     breach_score,
                     basis_label=basis_label,
+                    delta_c=breach_delta_c,
+                    direction=str(comparison.get("direction") or "outlier"),
                 ),
             )
         )
@@ -1001,6 +1054,10 @@ def _temperature_forecast_assessment(
     )
     max_breach_score = max(
         (float(item.get("breach_score") or 0.0) for item in comparisons),
+        default=0.0,
+    )
+    max_breach_delta_c = max(
+        (_temperature_comparison_delta_c(item) for item in comparisons),
         default=0.0,
     )
     return {
@@ -1033,6 +1090,7 @@ def _temperature_forecast_assessment(
         "anomaly_segment_count": len(segments),
         "anomaly_point_count": len(point_events),
         "max_breach_score": round(max_breach_score, 6),
+        "max_breach_delta_c": round(max_breach_delta_c, 6),
         "forecast_metadata": {
             "backend": forecast.backend,
             "model_id": forecast.model_id,
@@ -1300,6 +1358,7 @@ def _temperature_inference_segment_summaries(
         directions = {str(item.get("direction") or "") for item in group}
         direction = directions.pop() if len(directions) == 1 else "mixed"
         max_breach_score = max(float(item.get("breach_score") or 0.0) for item in group)
+        max_breach_delta_c = max(_temperature_comparison_delta_c(item) for item in group)
         actual_values = [
             value
             for value in (_coerce_float_or_none(item.get("actual")) for item in group)
@@ -1331,6 +1390,8 @@ def _temperature_inference_segment_summaries(
                 "severity_reason": _temperature_breach_reason(
                     max_breach_score,
                     basis_label=basis_label,
+                    delta_c=max_breach_delta_c,
+                    direction=direction,
                 ),
                 "representative": representative,
                 "representative_index": representative.get("index"),
@@ -1341,9 +1402,22 @@ def _temperature_inference_segment_summaries(
                 "reference_low": representative.get("low"),
                 "reference_high": representative.get("high"),
                 "max_breach_score": round(max_breach_score, 6),
+                "max_breach_delta_c": round(max_breach_delta_c, 6),
             }
         )
     return summaries
+
+
+def _temperature_comparison_delta_c(comparison: dict[str, Any]) -> float:
+    direction = str(comparison.get("direction") or "")
+    actual = _coerce_float_or_none(comparison.get("actual"))
+    low = _coerce_float_or_none(comparison.get("low"))
+    high = _coerce_float_or_none(comparison.get("high"))
+    if direction == "drop" and actual is not None and low is not None:
+        return max(0.0, low - actual)
+    if direction == "rise" and actual is not None and high is not None:
+        return max(0.0, actual - high)
+    return 0.0
 
 
 def _temperature_segment_duration_text(
@@ -1773,7 +1847,7 @@ def _temperature_inference_metrics(
         include_quantiles=True,
         basis_label=basis_label,
     )
-    max_breach_score = float(assessment.get("max_breach_score") or 0.0)
+    max_breach_delta_c = float(assessment.get("max_breach_delta_c") or 0.0)
     return [
         _metric(
             "판정 기준",
@@ -1815,12 +1889,13 @@ def _temperature_inference_metrics(
             ),
         ),
         _metric(
-            "최대 이탈 배율",
-            f"{max_breach_score:.2f}x",
+            "최대 기준 이탈 온도",
+            f"{max_breach_delta_c:.1f}",
+            unit="°C",
             status=status,
             status_reason=_temperature_metric_status_reason(
-                "최대 이탈 배율",
-                max_breach_score=max_breach_score,
+                "최대 기준 이탈 온도",
+                max_breach_delta_c=max_breach_delta_c,
                 basis_label=basis_label,
             ),
         ),
@@ -1883,6 +1958,7 @@ def _temperature_inference_raw(assessment: dict[str, Any] | None) -> dict[str, A
             for event in assessment.get("point_events", [])
         ],
         "max_breach_score": assessment["max_breach_score"],
+        "max_breach_delta_c": assessment.get("max_breach_delta_c"),
         "band_basis_label": assessment.get("band_basis_label"),
         "forecast_metadata": assessment.get("forecast_metadata"),
     }

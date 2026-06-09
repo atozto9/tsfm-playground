@@ -6,12 +6,13 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v5"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v6"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
     "reference_band",
     "direction",
+    "temperature_deviation",
     "anomaly_count",
     "anomaly_duration_summary",
     "segment_summary",
@@ -215,13 +216,16 @@ def _exact_output_values(
         band = _format_band(representative.get("low_c"), representative.get("high_c"))
         direction = _direction_label(str(representative.get("direction") or "outlier"))
         time = str(representative.get("timestamp") or f"step {representative.get('index')}")
-        breach_score = _format_score(representative.get("breach_score"))
+        temperature_deviation = _format_temperature_deviation(
+            representative.get("temperature_deviation_c"),
+            representative.get("direction"),
+        )
     else:
         observed = "없음"
         band = "없음"
         direction = "정상"
         time = "없음"
-        breach_score = "없음"
+        temperature_deviation = "없음"
     first_cause = cause_candidates[0] if cause_candidates else {}
     return {
         "status": status,
@@ -236,8 +240,8 @@ def _exact_output_values(
         "observed_temperature": observed,
         "reference_band": band,
         "direction": direction,
+        "temperature_deviation": temperature_deviation,
         "detection_basis": str(detection.get("basis") or "없음"),
-        "breach_score": breach_score,
         "comparison_window": _comparison_window_text(comparison_window),
         "primary_context": _context_event_text(context_events[0]) if context_events else "없음",
         "comparison_channel": _comparison_text(comparison) if comparison else "없음",
@@ -271,13 +275,13 @@ def _evidence_summary(
             ],
         }
     ]
-    if representative and representative.get("breach_score") is not None:
+    if representative and representative.get("temperature_deviation_c") is not None:
         evidence.append(
             {
-                "type": "breach_score",
-                "summary": f"대표 band 이탈 배율 {exact_values['breach_score']}",
-                "allowed_use": "이탈 강도 보조 설명",
-                "source_fields": ["representative_anomaly.breach_score"],
+                "type": "temperature_deviation",
+                "summary": f"대표 기준 이탈 온도 {exact_values['temperature_deviation']}",
+                "allowed_use": "기준 범위 밖 온도 차이 설명",
+                "source_fields": ["representative_anomaly.temperature_deviation_c"],
             }
         )
     if anomaly_segments:
@@ -335,7 +339,7 @@ def _decision_boundary(cause_candidates: list[dict[str, Any]]) -> dict[str, Any]
                 "TSFM rolling forecast band, sliding context quantile band, "
                 "또는 expected_range 밖 이탈 여부"
             ),
-            "breach_score와 status",
+            "temperature_deviation_c와 status",
         ],
         "candidate_causes": [
             {
@@ -366,9 +370,9 @@ def _data_quality(
         "matched_points": coverage.get("matched_points"),
         "length_mismatch": coverage.get("length_mismatch", False),
         "detection_basis_source": (
-            "TSFM rolling 1-step forecast band breach score"
+            "TSFM rolling 1-step forecast band temperature deviation"
             if method == "rolling_forecast_quantile_band"
-            else "sliding context band breach score" if coverage else "context expected range"
+            else "sliding context band temperature deviation" if coverage else "context expected range"
         ),
         "limitations": [
             "데모용 탐지 결과이며 현장 원인 확정에는 추가 센서/이벤트 검증이 필요하다.",
@@ -437,7 +441,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
                     "segment_evidence_summary",
                     "detection_basis",
                     "comparison_channel",
-                    "breach_score",
+                    "temperature_deviation",
                 ],
                 "purpose": "탐지 구간 수, 지속 시간, 비교 채널이 있으면 함께 설명",
             },
@@ -504,20 +508,23 @@ def _inference_detection_fields(
         )
         method = str(assessment.get("method", "sliding_context_quantile_band"))
         semantics = (
-            "실측값이 TSFM rolling 1-step 예측 quantile band 밖으로 벗어난 거리 / "
-            "예측 구간 폭. 모델 신뢰도가 아니라 이탈 강도 배율이다."
+            "실측값이 TSFM rolling 1-step 예측 quantile band 경계 밖으로 "
+            "몇 °C 벗어났는지 나타낸 온도 차이다."
             if method == "rolling_forecast_quantile_band"
             else (
-                "실측값이 sliding context quantile 기준 구간 밖으로 벗어난 거리 / "
-                "기준 구간 폭. 모델 신뢰도가 아니라 이탈 강도 배율이다."
+                "실측값이 sliding context quantile 기준 구간 경계 밖으로 "
+                "몇 °C 벗어났는지 나타낸 온도 차이다."
             )
         )
         return {
             "method": method,
             "basis": f"{interval_label} 밖",
-            "max_breach_score": round(float(assessment.get("max_breach_score") or 0.0), 4),
-            "breach_score_name": "band_breach_ratio",
-            "breach_score_semantics": semantics,
+            "max_temperature_deviation_c": round(
+                float(assessment.get("max_breach_delta_c") or 0.0),
+                4,
+            ),
+            "temperature_deviation_name": "degrees_outside_reference_band",
+            "temperature_deviation_semantics": semantics,
             "coverage": assessment.get("coverage", {}),
             "forecast_metadata": assessment.get("forecast_metadata"),
         }
@@ -529,9 +536,7 @@ def _inference_detection_fields(
     return {
         "method": "context_expected_range",
         "basis": _format_band(expected.get("low"), expected.get("high")),
-        "max_breach_score": _float_or_none(context.get("observed", {}).get("anomaly_score"))
-        if isinstance(context.get("observed"), dict)
-        else None,
+        "max_temperature_deviation_c": None,
     }
 
 
@@ -619,11 +624,11 @@ def _representative_anomaly(
         "actual_c": _round_float(selected_event.value),
         "low_c": expected.get("low_c") if expected else None,
         "high_c": expected.get("high_c") if expected else None,
-        "reference_median_c": expected.get("median_c") if expected else None,
-        "direction": _observed_direction(context) or "outlier",
-        "breach_score": None,
-        "severity": selected_event.severity,
-    }
+            "reference_median_c": expected.get("median_c") if expected else None,
+            "direction": _observed_direction(context) or "outlier",
+            "temperature_deviation_c": None,
+            "severity": selected_event.severity,
+        }
 
 
 def _compact_anomaly_points(
@@ -668,7 +673,7 @@ def _compact_anomaly_segments(
             "observed_temperature": _format_celsius(event.value),
             "observed_temperature_range": _format_celsius(event.value),
             "reference_band": "없음",
-            "breach_score": "없음",
+            "temperature_deviation": "없음",
             "severity": event.severity,
         }
         for index, event in enumerate(events[:6], start=1)
@@ -708,7 +713,10 @@ def _segment_summary_to_fact(item: dict[str, Any]) -> dict[str, Any]:
             item.get("reference_high"),
         ),
         "reference_label": reference_label,
-        "breach_score": _format_score(item.get("max_breach_score")),
+        "temperature_deviation": _format_temperature_deviation(
+            item.get("max_breach_delta_c"),
+            direction,
+        ),
         "severity": item.get("severity"),
         "representative_time": (
             item.get("representative_timestamp")
@@ -768,10 +776,10 @@ def _segment_evidence_summary_text(segments: list[dict[str, Any]]) -> str:
         observed = segment.get("observed_temperature_range") or "없음"
         band = segment.get("reference_band") or "없음"
         reference_label = segment.get("reference_label") or "context 기준 범위"
-        breach = segment.get("breach_score") or "없음"
+        deviation = segment.get("temperature_deviation") or "없음"
         prefix = f"{ordinal}구간 {range_text}".strip()
         pieces.append(
-            f"{prefix} 관측 {observed}, {reference_label} {band}, band 이탈 배율 {breach}"
+            f"{prefix} 관측 {observed}, {reference_label} {band}보다 최대 {deviation}"
         )
     if len(segments) > 4:
         pieces.append(f"외 {len(segments) - 4}개 구간")
@@ -788,7 +796,7 @@ def _comparison_to_fact(item: dict[str, Any]) -> dict[str, Any]:
         "reference_median_c": _round_float(item.get("context_median")),
         "forecast_median_c": _round_float(item.get("forecast_median")),
         "direction": item.get("direction"),
-        "breach_score": _round_float(item.get("breach_score"), digits=4),
+        "temperature_deviation_c": _round_float(item.get("breach_delta_c"), digits=4),
     }
 
 
@@ -941,8 +949,18 @@ def _context_event_label(event_type: Any) -> str:
 def _context_event_text(event: dict[str, Any]) -> str:
     label = str(event.get("label") or _context_event_label(event.get("type")))
     timestamp = str(event.get("timestamp") or "")
-    description = str(event.get("description") or "")
-    return " ".join(part for part in [timestamp, label, description] if part).strip()
+    description = str(event.get("description") or "").strip()
+    event_text = label.strip()
+    if description and event_text and event_text in description:
+        event_text = description
+    elif description and description not in event_text:
+        event_text = f"{event_text} {description}".strip()
+    time = _short_timestamp_time(timestamp)
+    return " · ".join(part for part in ["입력 이벤트", time, event_text] if part).strip()
+
+
+def _short_timestamp_time(timestamp: str) -> str:
+    return timestamp.split("T", 1)[1][:5] if "T" in timestamp else timestamp
 
 
 def _comparison_text(comparison: dict[str, Any] | None) -> str:
@@ -974,6 +992,17 @@ def _format_celsius_range(low: Any, high: Any, *, fallback: Any = None) -> str:
     if abs(low_number - high_number) < 1e-9:
         return f"{low_number:.1f} °C"
     return f"{low_number:.1f}~{high_number:.1f} °C"
+
+
+def _format_temperature_deviation(value: Any, direction: Any) -> str:
+    number = _float_or_none(value)
+    if number is None:
+        return "없음"
+    label = {
+        "drop": "낮음",
+        "rise": "높음",
+    }.get(str(direction or ""), "벗어남")
+    return f"{number:.1f} °C {label}"
 
 
 def _direction_label(direction: str) -> str:

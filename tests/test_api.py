@@ -218,6 +218,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "월말 계산 --" in resp.text
     assert "월말 ${formatKwh(usage.projected_month_kwh)}" in resp.text
     assert "temperatureSegmentObservedRange" in resp.text
+    assert "temperatureSegmentDeviationText" in resp.text
+    assert "기준보다 ${formatTemperatureValue" in resp.text
+    assert "이탈 배율 ${formatTooltipNumber(segment.max_breach_score" not in resp.text
     assert "eventTitleText" in resp.text
     assert "입력 이벤트" in resp.text
     assert "syncModelOptionsFromTemperatureEvents" in resp.text
@@ -251,6 +254,8 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "temperature-summary-panel" in resp.text
     assert "temperature-narrative-panel" in resp.text
     assert "temperature-input-events-panel" in resp.text
+    assert "temperatureDetectedEvents.forEach" in resp.text
+    assert "renderTemperatureInputEventsPanel(temperatureInputEvents)" in resp.text
     assert 'label: "required series"' not in resp.text
     assert "usecase.required_series.forEach" not in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
@@ -810,14 +815,16 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert "탐지 수행 구간" in metric_labels
     assert "관측 온도 범위" in metric_labels
     assert "context 기준 범위" in metric_labels
-    assert "최대 이탈 배율" in metric_labels
+    assert "최대 기준 이탈 온도" in metric_labels
     event_metric = next(metric for metric in body["metrics"] if metric["label"] == "어노멀리 구간")
     assert event_metric["value"] == "1개 구간 (20분간)"
     assert "연속된 이상 시점" in event_metric["status_reason"]
-    breach_metric = next(
-        metric for metric in body["metrics"] if metric["label"] == "최대 이탈 배율"
+    deviation_metric = next(
+        metric for metric in body["metrics"] if metric["label"] == "최대 기준 이탈 온도"
     )
-    assert "기준 구간 폭" in breach_metric["status_reason"]
+    assert deviation_metric["value"] == "1.7"
+    assert deviation_metric["unit"] == "°C"
+    assert "최대 온도 차이" in deviation_metric["status_reason"]
     context_metric = body["metrics"][0]
     assert context_metric["status"] == "info"
     assert "사용자가 입력한 context 이벤트" in context_metric["status_reason"]
@@ -881,22 +888,27 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert raw["segment_summaries"][0]["observed_min"] == 19.7
     assert raw["segment_summaries"][0]["observed_max"] == 19.7
     assert raw["segment_summaries"][0]["max_breach_score"] == 8.5
+    assert raw["segment_summaries"][0]["max_breach_delta_c"] == 1.7
     assert raw["segment_summaries"][0]["reference_low"] == 21.4
     assert raw["segment_summaries"][0]["reference_high"] == 21.6
     assert "위험으로 표시" in raw["segment_summaries"][0]["severity_reason"]
-    assert "위험 기준" in body["raw"]["status_reason"]
+    assert "탐지 기준상 위험" in body["raw"]["status_reason"]
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v5"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v6"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
     assert "confidence" not in facts["detection"]
-    assert facts["detection"]["breach_score_name"] == "band_breach_ratio"
-    assert facts["detection"]["breach_score_semantics"].startswith(
-        "실측값이 sliding context quantile 기준 구간 밖으로 벗어난 거리"
+    assert "breach_score" not in json.dumps(facts, ensure_ascii=False)
+    assert facts["detection"]["temperature_deviation_name"] == (
+        "degrees_outside_reference_band"
     )
+    assert facts["detection"]["temperature_deviation_semantics"].startswith(
+        "실측값이 sliding context quantile 기준 구간 경계 밖으로"
+    )
+    assert facts["detection"]["max_temperature_deviation_c"] == 1.7
     assert facts["exact_output_values"]["anomaly_count"] == "1개"
     assert facts["exact_output_values"]["anomaly_point_count"] == "2개 시점"
     assert facts["exact_output_values"]["anomaly_duration_summary"] == "1개 구간 (20분간)"
@@ -906,11 +918,13 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]
-        == "1구간 10:30~10:40 관측 19.7 °C, context 기준 범위 21.4~21.6 °C, band 이탈 배율 8.50x"
+        == "1구간 10:30~10:40 관측 19.7 °C, context 기준 범위 "
+        "21.4~21.6 °C보다 최대 1.7 °C 낮음"
     )
     assert facts["exact_output_values"]["observed_temperature"] == "19.7 °C"
     assert facts["exact_output_values"]["reference_band"] == "21.4~21.6 °C"
     assert facts["exact_output_values"]["direction"] == "하락"
+    assert facts["exact_output_values"]["temperature_deviation"] == "1.7 °C 낮음"
     assert (
         facts["exact_output_values"]["detection_basis"]
         == "98% 정상 context 구간(q0.01~q0.99) 밖"
@@ -920,6 +934,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
     assert "reference_band" in facts["copy_verbatim_contract"]["fields"]
+    assert "temperature_deviation" in facts["copy_verbatim_contract"]["fields"]
     assert "anomaly_duration_summary" in facts["copy_verbatim_contract"]["fields"]
     assert "segment_summary" in facts["copy_verbatim_contract"]["fields"]
     assert "segment_evidence_summary" in facts["copy_verbatim_contract"]["fields"]
@@ -927,6 +942,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     evidence_types = {item["type"] for item in facts["evidence_summary"]}
     assert {
         "model_detection",
+        "temperature_deviation",
         "anomaly_segments",
         "context_event",
         "comparison_channel",
@@ -947,7 +963,10 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     )
     assert "확정 원인" in facts["decision_boundary"]["not_allowed_claims"]
     assert facts["data_quality"]["status"] == "usable_for_demo"
-    assert facts["data_quality"]["detection_basis_source"] == "sliding context band breach score"
+    assert (
+        facts["data_quality"]["detection_basis_source"]
+        == "sliding context band temperature deviation"
+    )
     assert facts["data_quality"]["length_mismatch"] is False
     assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
     assert facts["small_llm_guidance"]["copy_verbatim_from"] == "facts.exact_output_values"
@@ -1319,11 +1338,12 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
             item["observed_min"],
             item["observed_max"],
             item["max_breach_score"],
+            item["max_breach_delta_c"],
         )
         for item in raw["segment_summaries"]
     ] == [
-        ("step 5~6", "10:30~10:40", "drop", 19.7, 19.7, 8.5),
-        ("step 8~9", "11:00~11:10", "rise", 23.8, 23.8, 1.277778),
+        ("step 5~6", "10:30~10:40", "drop", 19.7, 19.7, 8.5, 1.7),
+        ("step 8~9", "11:00~11:10", "rise", 23.8, 23.8, 1.277778, 2.3),
     ]
     assert "confidence_basis" not in body["raw"]
     facts = body["raw"]["llm_prompt"]["user"]["facts"]
@@ -1341,8 +1361,10 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
     )
     assert (
         facts["exact_output_values"]["segment_evidence_summary"]
-        == "1구간 10:30~10:40 관측 19.7 °C, context 기준 범위 21.4~21.6 °C, band 이탈 배율 8.50x; "
-        "2구간 11:00~11:10 관측 23.8 °C, context 기준 범위 19.7~21.5 °C, band 이탈 배율 1.28x"
+        == "1구간 10:30~10:40 관측 19.7 °C, context 기준 범위 "
+        "21.4~21.6 °C보다 최대 1.7 °C 낮음; "
+        "2구간 11:00~11:10 관측 23.8 °C, context 기준 범위 "
+        "19.7~21.5 °C보다 최대 2.3 °C 높음"
     )
 
 
@@ -1412,7 +1434,7 @@ def test_temperature_aircon_context_changes_llm_cause_candidate(client):
     }
     assert (
         facts["exact_output_values"]["primary_context"]
-        == "2026-04-12T10:30:00 에어컨 에어컨 가동"
+        == "입력 이벤트 · 10:30 · 에어컨 가동"
     )
     assert (
         facts["exact_output_values"]["cause_candidate"]
@@ -1426,7 +1448,7 @@ def test_temperature_aircon_context_changes_llm_cause_candidate(client):
         "response_template"
     ]
     assert (
-        "주요 context는 2026-04-12T10:30:00 에어컨 에어컨 가동"
+        "주요 context는 입력 이벤트 · 10:30 · 에어컨 가동"
         in facts["small_llm_guidance"]["response_template"]
     )
 
@@ -1771,8 +1793,9 @@ def test_temperature_usecase_uses_synthetic_context(client):
     assert "confidence_basis" not in body["raw"]
     prompt_facts = body["raw"]["llm_prompt"]["user"]["facts"]
     assert prompt_facts["exact_output_values"]["reference_band"] == "21.4~21.6 °C"
-    assert prompt_facts["exact_output_values"]["primary_context"].startswith(
-        "2026-04-12T10:30:00 거실 창문 열림"
+    assert (
+        prompt_facts["exact_output_values"]["primary_context"]
+        == "입력 이벤트 · 10:30 · 거실 창문 열림"
     )
     assert prompt_facts["small_llm_guidance"]["response_template"].endswith(
         "확정 원인으로 단정하지 않습니다."
