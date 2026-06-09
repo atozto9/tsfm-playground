@@ -1423,6 +1423,7 @@ textarea {
   position: relative;
   min-width: 0;
   height: 30px;
+  margin: 5px 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-alt);
@@ -1485,11 +1486,12 @@ textarea {
 .power-tier-marker {
   position: absolute;
   z-index: 2;
-  top: -3px;
-  bottom: -3px;
-  width: 2px;
+  top: -7px;
+  bottom: -7px;
+  width: 4px;
   border-radius: 999px;
-  transform: translateX(-1px);
+  box-shadow: 0 0 0 2px var(--panel-bg);
+  transform: translateX(-2px);
 }
 
 .power-tier-marker-observed {
@@ -1498,9 +1500,36 @@ textarea {
 }
 
 .power-tier-marker-projected {
-  width: 3px;
+  color: var(--warn);
   background: currentColor;
-  transform: translateX(-1.5px);
+}
+
+.power-tier-marker.usecase-status-critical {
+  color: var(--err);
+}
+
+.power-tier-marker.usecase-status-warning {
+  color: var(--warn);
+}
+
+.power-tier-marker::before,
+.power-tier-marker::after {
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  content: "";
+  transform: translateX(-50%);
+}
+
+.power-tier-marker::before {
+  top: 0;
+}
+
+.power-tier-marker::after {
+  bottom: 0;
 }
 
 .power-tier-thresholds {
