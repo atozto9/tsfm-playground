@@ -141,9 +141,16 @@ class FakeForecastBackend:
         forecasts: list[ForecastSeriesOut] = []
         for index, series in enumerate(req.series):
             values = list(series.values)
-            diffs = [values[i] - values[i - 1] for i in range(1, len(values))]
+            finite_values = [value for value in values if math.isfinite(value)]
+            if not finite_values:
+                finite_values = [0.0]
+            diffs = [
+                values[i] - values[i - 1]
+                for i in range(1, len(values))
+                if math.isfinite(values[i]) and math.isfinite(values[i - 1])
+            ]
             slope = float(np.mean(diffs[-min(8, len(diffs)):])) if diffs else 0.0
-            last = values[-1]
+            last = finite_values[-1]
             point = [last + slope * (step + 1) for step in range(req.horizon)]
             residuals = [diff - slope for diff in diffs] or [0.0]
             scale = float(np.std(residuals)) or max(abs(last), 1.0) * 0.02

@@ -6,7 +6,7 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v6"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v7"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
@@ -29,6 +29,9 @@ _MUST_NOT_INCLUDE = [
     "확정 원인",
     "payload에 없는 센서명",
     "payload에 없는 온도값이나 시간",
+    "이탈 배율",
+    "band 이탈",
+    "breach_score",
 ]
 
 
@@ -147,6 +150,10 @@ def build_temperature_llm_prompt(
             "payload에 없는 센서명, 온도값, 시간, 원인, 조치 내역을 만들지 않는다.",
             "exact_output_values의 숫자/단위/시간 문자열을 재계산하거나 반올림하지 않는다.",
             "cause_candidate는 확정 원인이 아니라 context 기반 후보로만 표현한다.",
+            (
+                "detector 내부 점수나 비율 표현을 쓰지 않고 "
+                "temperature_deviation과 segment_evidence_summary의 °C 표현만 사용한다."
+            ),
         ],
     }
     return {

@@ -6116,6 +6116,21 @@ function handleUsecaseStreamEvent(event) {
     renderUsecaseControls();
     return;
   }
+  if (event.event === "forecast_progress") {
+    const current = Number(event.current);
+    const total = Number(event.total);
+    const percent = Number(event.percent);
+    const progressText = event.message || (
+      Number.isFinite(current) && Number.isFinite(total) && total > 0
+        ? `이상 탐지 진행 중 ${current}/${total} · ${Number.isFinite(percent) ? percent : Math.round((current / total) * 100)}%`
+        : "이상 탐지 진행 중"
+    );
+    state.usecaseLiveStage = progressText;
+    setStatus(progressText);
+    renderUsecaseControls();
+    renderUsecaseResult();
+    return;
+  }
   if (event.event === "forecast") {
     state.lastResponse = event.forecast || null;
     state.usecaseLiveStage = "Forecast ready";
@@ -6197,12 +6212,22 @@ function handleUsecaseStreamEvent(event) {
     state.usecaseLiveDescription += event.text || "";
     const description = $("usecase-description");
     if (description && state.lastUsecaseResponse) {
-      const isOcc = state.lastUsecaseResponse.usecase_id === "occupancy_classification";
+      const response = state.lastUsecaseResponse;
+      const isOcc = response.usecase_id === "occupancy_classification";
+      const liveText = state.usecaseLiveDescription || response.text_description;
+      if (response.usecase_id === "temperature_anomaly") {
+        const targets = [
+          description,
+          ...document.querySelectorAll(".temperature-narrative-description"),
+        ];
+        targets.forEach((target) => {
+          renderUsecaseDescription(target, liveText);
+          target.classList.add("streaming");
+        });
+        return;
+      }
       const target = isOcc ? ($("occupancy-description") || description) : description;
-      renderUsecaseDescription(
-        target,
-        state.usecaseLiveDescription || state.lastUsecaseResponse.text_description,
-      );
+      renderUsecaseDescription(target, liveText);
       target.className = `usecase-description ${isOcc ? "occupancy-description " : ""}streaming`.trim();
       if (isOcc) { target.hidden = false; description.hidden = true; }  // occupancy narrative is region-local
     } else {

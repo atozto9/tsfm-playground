@@ -218,6 +218,8 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "월말 계산 --" in resp.text
     assert "월말 ${formatKwh(usage.projected_month_kwh)}" in resp.text
     assert "temperatureSegmentObservedRange" in resp.text
+    assert "forecast_progress" in resp.text
+    assert "이상 탐지 진행 중" in resp.text
     assert "temperatureSegmentDeviationText" in resp.text
     assert "기준보다 ${formatTemperatureValue" in resp.text
     assert "이탈 배율 ${formatTooltipNumber(segment.max_breach_score" not in resp.text
@@ -233,6 +235,8 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000" in resp.text
     assert "usecase done · LLM timeout" in resp.text
     assert "controller.abort()" in resp.text
+    assert 'response.usecase_id === "temperature_anomaly"' in resp.text
+    assert 'document.querySelectorAll(".temperature-narrative-description")' in resp.text
     assert '$("forecast-btn").addEventListener("click", runPrimaryAction)' in resp.text
     assert 'usecaseResponse?.usecase_id === "temperature_anomaly"' in resp.text
     assert "renderTemperatureAnomalyPanel(usecaseResponse)" in resp.text
@@ -801,7 +805,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     body = resp.json()
     assert body["forecast"] is None
     assert body["raw"]["detector"] == "sliding-context-quantile-band"
-    assert body["status"] == "critical"
+    assert body["status"] == "warning"
     assert body["confidence"] is None
     assert body["label"] == "1 anomaly"
     assert "98% 정상 context 구간(q0.01~q0.99)" in body["text_description"]
@@ -891,12 +895,13 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert raw["segment_summaries"][0]["max_breach_delta_c"] == 1.7
     assert raw["segment_summaries"][0]["reference_low"] == 21.4
     assert raw["segment_summaries"][0]["reference_high"] == 21.6
-    assert "위험으로 표시" in raw["segment_summaries"][0]["severity_reason"]
-    assert "탐지 기준상 위험" in body["raw"]["status_reason"]
+    assert "주의로 표시" in raw["segment_summaries"][0]["severity_reason"]
+    assert "위험 기준은 기준 이탈 3.0 °C 이상" in raw["segment_summaries"][0]["severity_reason"]
+    assert "위험 기준 3.0 °C 미만" in body["raw"]["status_reason"]
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v6"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v7"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
@@ -957,6 +962,9 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
         "화재, 고장, 위험 확정 표현"
         not in prompt["user"]["output_contract"]["must_not_include"]
     )
+    assert "이탈 배율" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "band 이탈" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "breach_score" in prompt["user"]["output_contract"]["must_not_include"]
     assert (
         facts["decision_boundary"]["candidate_causes"][0]["candidate"]
         == "거실 창문 열림 관련 공간 상태 변화"
@@ -1110,18 +1118,34 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
             "context_start_index": 0,
             "context_end_index": 5,
             "forecast_series_id": "living__target_5",
+            "masked_context_indexes": [],
+            "masked_context_count": 0,
         },
         {
             "target_index": 6,
             "context_start_index": 1,
             "context_end_index": 6,
             "forecast_series_id": "living__target_6",
+            "masked_context_indexes": [5],
+            "masked_context_count": 1,
         },
     ]
     assert raw["coverage"]["forecast_backend"] == "fake"
     assert raw["comparisons"][0]["forecast_median"] == raw["comparisons"][0]["context_median"]
     assert raw["comparisons"][0]["forecast_series_id"] == "living__target_5"
-    assert raw["anomaly_point_count"] == 1
+    assert raw["comparisons"][1]["masked_context_indexes"] == [5]
+    assert body["forecast"]["input_echo"][1]["values"][-1] is None
+    second_mask_record = body["forecast"]["raw"]["adaptive_nan_masking"]["records"][1]
+    assert second_mask_record["target_index"] == 6
+    assert second_mask_record["forecast_series_id"] == "living__target_6"
+    assert second_mask_record["masked_context_indexes"] == [5]
+    assert second_mask_record["masked_context_count"] == 1
+    assert second_mask_record["masked_after_forecast"] is True
+    assert second_mask_record["direction"] == "drop"
+    assert second_mask_record["breach_delta_c"] > 1.0
+    assert raw["adaptive_nan_masking"]["masked_indexes"] == [5, 6]
+    assert raw["anomaly_point_count"] == 2
+    assert raw["anomaly_segment_count"] == 1
     assert "TSFM 예측 구간" in body["text_description"]
     assert "대표 시점은 step" not in body["text_description"]
     assert "대표 시점은 10:30" in body["text_description"]
@@ -1171,7 +1195,15 @@ def test_temperature_anomaly_usecase_infer_stream_runs_forecast_stage():
     assert resp.status_code == 200
     events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
     event_names = [event["event"] for event in events]
+    progress_events = [event for event in events if event["event"] == "forecast_progress"]
+    assert len(progress_events) == 4
+    assert [event["current"] for event in progress_events] == [0, 1, 1, 2]
+    assert {event["total"] for event in progress_events} == {2}
+    assert progress_events[0]["message"] == "이상 탐지 진행 중 1/2 · 0%"
+    assert progress_events[-1]["percent"] == 100
+    assert progress_events[-1]["masked_point_count"] == 2
     assert "forecast" in event_names
+    assert event_names.index("forecast_progress") < event_names.index("forecast")
     assert event_names.index("forecast") < event_names.index("usecase")
     assert "usecase" in event_names
     assert "llm_start" in event_names
@@ -1321,7 +1353,7 @@ def test_temperature_usecase_keeps_multiple_anomaly_segments_for_llm(client):
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["status"] == "critical"
+    assert body["status"] == "warning"
     assert body["label"] == "2 anomaly"
     assert body["confidence"] is None
     assert "2개 구간 (1구간 20분간, 2구간 20분간)" in body["text_description"]
