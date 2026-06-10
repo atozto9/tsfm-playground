@@ -313,6 +313,9 @@ textarea {
   grid-area: usecase;
   display: grid;
   gap: 12px;
+  min-width: 0;      /* grid items default to min-width:auto — without this a too-wide chart child
+                        stretches the whole workbench track (the page "grows rightward") */
+  max-width: 100%;
 }
 
 .controls-pane {

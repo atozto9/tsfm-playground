@@ -7351,8 +7351,13 @@ function applyOccupancyFrame() {
   const axisRangeChanged = rangeKey !== pb.lastAxisRangeKey;
   const dayTicks = (axisRangeChanged && realTime && U.dailyDateTicks && rangeKey !== pb.lastTickRange)
     ? U.dailyDateTicks(range) : null;
+  let cursorsApplied = false;
   pb.cursors.forEach((c, i) => {  // sync the "now" cursor + locked range on EVERY panel (main + sensor)
     if (!c || !c.gd || c.idx < 0 || !window.Plotly) return;
+    // collapsed timeline: relayout against a display:none (0-width) div corrupts Plotly's size cache and
+    // the page then stretches rightward on reveal (the hidden-playback twin of 529bcfc). Skip while hidden;
+    // resizeOccupancyCharts() re-pins everything when the toggle opens.
+    if (!c.gd.offsetWidth) return;
     const patch = {};
     patch[`shapes[${c.idx}].x0`] = fr.x;
     patch[`shapes[${c.idx}].x1`] = fr.x;
@@ -7377,8 +7382,9 @@ function applyOccupancyFrame() {
       patch[`shapes[${gi}].line.color`] = getCssVar("--accent", "#2866cc");
     }
     window.Plotly.relayout(c.gd, patch);
+    cursorsApplied = true;
   });
-  if (axisRangeChanged) {
+  if (axisRangeChanged && cursorsApplied) {   // a fully-skipped (hidden) frame must not mark the range asserted
     pb.lastAxisRangeKey = rangeKey;
     pb.lastTickRange = rangeKey;
   }
