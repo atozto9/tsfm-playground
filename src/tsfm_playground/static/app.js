@@ -569,6 +569,7 @@ const TEMPERATURE_DEMO_CONTEXT_START = 280;
 const TEMPERATURE_DEMO_CONTEXT_END = 473;
 const TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END;
 const TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH = 192;
+const TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.3;
 const OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH;
 const TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE = TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
@@ -1237,9 +1238,12 @@ function updateContextControls() {
   const mode = selectedContextMode();
   $("context-mode-control").hidden = anomaly;
   $("anomaly-context-size-field").hidden = !anomaly;
+  $("anomaly-margin-field").hidden = !anomaly;
   $("anomaly-context-size-input").placeholder = String(
     defaultContextLengthForUsecase("temperature_anomaly"),
   );
+  $("anomaly-margin-input").placeholder = String(TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C);
+  if (anomaly) ensureAnomalyMarginDefault();
   $("context-tail-field").hidden = anomaly || mode !== "tail";
   $("context-range-fields").hidden = anomaly || mode !== "range";
 }
@@ -1259,6 +1263,14 @@ function ensureAnomalyContextSizeDefault(maxContext = null, options = {}) {
     return;
   }
   if (max != null && raw > max) node.value = String(max);
+}
+
+function ensureAnomalyMarginDefault() {
+  const node = $("anomaly-margin-input");
+  const raw = Number(node.value);
+  if (!node.value.trim() || !Number.isFinite(raw) || raw < 0) {
+    node.value = String(TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C);
+  }
 }
 
 function applyContextDefaultsForMode() {
@@ -6470,6 +6482,18 @@ function validateTemperatureAnomalyForm(options = {}) {
       options: null,
     };
   }
+  ensureAnomalyMarginDefault();
+  const minBreach = forecastUtils.parseNonNegativeNumber(
+    $("anomaly-margin-input").value,
+    "Detection margin",
+  );
+  if (!minBreach.ok) {
+    return {
+      ok: false,
+      error: minBreach.error,
+      options: null,
+    };
+  }
   const contextLength = contextSize.value;
   const contextStart = targetWindow.startIndex - contextLength;
   const maxHorizon = state.info && state.info.defaults ? state.info.defaults.max_horizon : 10000;
@@ -6495,6 +6519,7 @@ function validateTemperatureAnomalyForm(options = {}) {
     context,
     contextStart,
     contextLength,
+    minBreachC: minBreach.value,
     targetWindow,
     modelOptions: modelOptions.value,
     modelId: selectedModelId(),
@@ -6567,6 +6592,7 @@ function disableBusyControls(disabled) {
     "context-start-input",
     "context-end-input",
     "anomaly-context-size-input",
+    "anomaly-margin-input",
     "clear-context-btn",
     "temperature-events-enabled",
     "add-temperature-event-btn",
@@ -6910,7 +6936,7 @@ function selectedTemperatureTargetSeries() {
     || null;
 }
 
-function quantileDetectionConfig(quantiles) {
+function quantileDetectionConfig(quantiles, minBreachC = TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C) {
   const sorted = (quantiles || [])
     .map((value) => Number(value))
     .filter((value) => Number.isFinite(value) && value > 0 && value < 1)
@@ -6921,6 +6947,7 @@ function quantileDetectionConfig(quantiles) {
     low_quantile: sorted[0],
     high_quantile: sorted[sorted.length - 1],
     actual_source: "target_range_holdout",
+    min_breach_c: minBreachC,
   };
 }
 
@@ -6943,7 +6970,7 @@ function buildTemperatureAnomalyUsecaseRequest(options) {
   const temperatureContext = {
     ...existingContext,
   };
-  const detection = quantileDetectionConfig(options.quantiles);
+  const detection = quantileDetectionConfig(options.quantiles, options.minBreachC);
   if (detection) temperatureContext.detection = detection;
   return forecastUtils.buildTemperatureAnomalyUsecaseRequest(selectedSeries(), {
     ...options,
@@ -6952,6 +6979,7 @@ function buildTemperatureAnomalyUsecaseRequest(options) {
     targetSeriesId: String(target.id),
     targetSeriesName: target.name || "",
     quantiles: options.quantiles,
+    minBreachC: options.minBreachC,
     temperatureContext,
     modelOptions,
   });
@@ -7594,6 +7622,9 @@ function loadUsecaseDemo() {
   $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
   $("context-end-input").value = demo.contextEnd == null ? "" : String(demo.contextEnd);
   $("anomaly-context-size-input").value = demo.contextSize == null ? "" : String(demo.contextSize);
+  $("anomaly-margin-input").value = demo.minBreachC == null
+    ? String(TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C)
+    : String(demo.minBreachC);
   setContextMode(demo.contextMode || "full");
   if (demo.targetStart != null && demo.targetEnd != null) {
     setTargetRange(
@@ -7716,6 +7747,7 @@ function wireContextControls() {
     "context-start-input",
     "context-end-input",
     "anomaly-context-size-input",
+    "anomaly-margin-input",
     "quantiles-input",
     "target-input",
   ].forEach((id) => {

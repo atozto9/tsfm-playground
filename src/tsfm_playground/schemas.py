@@ -7,6 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+LEGACY_TEMPERATURE_MIN_BREACH_C = 0.05
+DEFAULT_TEMPERATURE_MIN_BREACH_C = 0.3
+
 
 class TimeSeriesStats(BaseModel):
     length: int
@@ -174,6 +177,7 @@ class TemperatureAnomalyInferenceRequest(BaseModel):
     target_end_index: int = Field(ge=0)
     context_length: int = Field(gt=0)
     quantiles: list[float] = Field(default_factory=lambda: [0.01, 0.5, 0.99])
+    min_breach_c: float = Field(default=LEGACY_TEMPERATURE_MIN_BREACH_C, ge=0)
     target_series_id: str | None = None
     target_series_name: str | None = None
     method: Literal["sliding_context_quantile_band"] = "sliding_context_quantile_band"
@@ -231,6 +235,7 @@ class TemperatureAnomalyUsecaseRequest(BaseModel):
     target_end_index: int = Field(ge=0)
     context_length: int = Field(gt=0)
     quantiles: list[float] = Field(default_factory=lambda: [0.01, 0.5, 0.99])
+    min_breach_c: float = Field(default=DEFAULT_TEMPERATURE_MIN_BREACH_C, ge=0)
     target_series_id: str | None = None
     target_series_name: str | None = None
     temperature_context: dict[str, Any] = Field(default_factory=dict)

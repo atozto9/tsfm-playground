@@ -15,6 +15,7 @@ from .occupancy_usecase import (
 )
 from .power_usecase import run_power_tax
 from .schemas import (
+    LEGACY_TEMPERATURE_MIN_BREACH_C,
     ForecastContext,
     ForecastRequest,
     ForecastResponse,
@@ -249,11 +250,15 @@ def temperature_anomaly_forecast_comparison(
     actual = float(target_series.values[target_index])
     direction = "drop" if actual < low else "rise" if actual > high else "normal"
     band_width = max(high - low, 1e-9)
+    min_breach_c = _temperature_anomaly_request_min_breach_c(req)
     breach_delta_c = 0.0
     if direction == "drop":
         breach_delta_c = low - actual
     elif direction == "rise":
         breach_delta_c = actual - high
+    if breach_delta_c < min_breach_c:
+        direction = "normal"
+        breach_delta_c = 0.0
     return {
         "index": target_index,
         "forecast_series_id": rolling_id,
@@ -350,6 +355,7 @@ def _temperature_anomaly_request_to_usecase_request(
                 "context_length": req.context_length,
                 "target_start_index": req.target_start_index,
                 "target_end_index": req.target_end_index,
+                "min_breach_c": _temperature_anomaly_request_min_breach_c(req),
             },
         }
     )
@@ -413,6 +419,38 @@ def _temperature_anomaly_request_target_series(
             "does not match any source series."
         )
     return req.series[0]
+
+
+def _coerce_temperature_min_breach_c(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(float(value)) and value >= 0:
+        return float(value)
+    return None
+
+
+def _temperature_min_breach_c_from_context(
+    context: dict[str, Any],
+    *,
+    default: float = LEGACY_TEMPERATURE_MIN_BREACH_C,
+) -> float:
+    for key in ("anomaly_inference", "detection"):
+        options = context.get(key)
+        if not isinstance(options, dict):
+            continue
+        value = _coerce_temperature_min_breach_c(options.get("min_breach_c"))
+        if value is not None:
+            return value
+    return default
+
+
+def _temperature_anomaly_request_min_breach_c(
+    req: TemperatureAnomalyUsecaseRequest,
+) -> float:
+    return _temperature_min_breach_c_from_context(
+        req.temperature_context,
+        default=max(0.0, float(req.min_breach_c)),
+    )
 
 
 def _temperature_rolling_forecast_series_id(
@@ -1012,6 +1050,7 @@ def _temperature_inference_assessment(
         target_end=target_end,
     )
     context_length = _temperature_inference_context_length(req, context)
+    min_breach_c = _temperature_min_breach_c_from_context(context)
     if forecast is not None:
         return _temperature_forecast_assessment(
             req,
@@ -1019,6 +1058,7 @@ def _temperature_inference_assessment(
             actual,
             target_series,
             context_length=context_length,
+            min_breach_c=min_breach_c,
             target_start=target_start,
             target_end=target_end,
         )
@@ -1028,6 +1068,7 @@ def _temperature_inference_assessment(
         target_end_index=target_end,
         context_length=context_length,
         quantiles=list(req.quantiles),
+        min_breach_c=min_breach_c,
         target_series_id=target_series.id,
         target_series_name=target_series.name,
     )
@@ -1085,6 +1126,7 @@ def _temperature_inference_assessment(
         "band": {"low_key": low_key, "high_key": high_key},
         "coverage": raw["coverage"],
         "context_length": raw["context_length"],
+        "min_breach_c": raw["raw"].get("min_breach_c", min_breach_c),
         "context_windows": raw["context_windows"],
         "comparisons": comparisons,
         "segment_summaries": segment_summaries,
@@ -1110,6 +1152,7 @@ def _temperature_forecast_assessment(
     target_series: TimeSeriesIn,
     *,
     context_length: int,
+    min_breach_c: float,
     target_start: int,
     target_end: int,
 ) -> dict[str, Any]:
@@ -1164,6 +1207,10 @@ def _temperature_forecast_assessment(
             breach_score = (actual_value - high) / band_width
             breach_delta_c = actual_value - high
         else:
+            breach_delta_c = 0.0
+        if breach_delta_c < min_breach_c:
+            direction = "normal"
+            breach_score = 0.0
             breach_delta_c = 0.0
         timestamp = (
             actual_timestamps[offset]
@@ -1277,6 +1324,7 @@ def _temperature_forecast_assessment(
             "forecast_model_id": forecast.model_id,
         },
         "context_length": context_length,
+        "min_breach_c": min_breach_c,
         "context_windows": context_windows,
         "comparisons": comparisons,
         "segment_summaries": segment_summaries,
@@ -2100,6 +2148,7 @@ def _temperature_inference_raw(assessment: dict[str, Any] | None) -> dict[str, A
         "band": assessment["band"],
         "coverage": assessment["coverage"],
         "context_length": assessment.get("context_length"),
+        "min_breach_c": assessment.get("min_breach_c"),
         "context_windows": assessment.get("context_windows", []),
         "comparisons": assessment["comparisons"],
         "segment_summaries": assessment.get("segment_summaries", []),

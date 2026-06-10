@@ -16,14 +16,14 @@
       document.documentElement.style.colorScheme = resolved;
     })();
   </script>
-  <link rel="stylesheet" href="app.css?v=20260610-anomaly-responsive1" />
+  <link rel="stylesheet" href="app.css?v=20260610-temperature-margin1" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
   <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260610-anomaly-responsive1" defer></script>
-  <script src="occupancy_utils.js?v=20260610-anomaly-responsive1" defer></script>
-  <script src="occupancy_playback_utils.js?v=20260610-anomaly-responsive1" defer></script>
-  <script src="app.js?v=20260610-anomaly-responsive1" defer></script>
+  <script src="forecast_utils.js?v=20260610-temperature-margin1" defer></script>
+  <script src="occupancy_utils.js?v=20260610-temperature-margin1" defer></script>
+  <script src="occupancy_playback_utils.js?v=20260610-temperature-margin1" defer></script>
+  <script src="app.js?v=20260610-temperature-margin1" defer></script>
 </head>
 <body>
   <header class="header">
@@ -398,6 +398,11 @@
             <div id="anomaly-context-size-field" class="context-field" hidden>
               <label>Context size
                 <input id="anomaly-context-size-input" type="number" min="1" step="1" placeholder="192" />
+              </label>
+            </div>
+            <div id="anomaly-margin-field" class="context-field" hidden>
+              <label>Detection margin (°C)
+                <input id="anomaly-margin-input" type="number" min="0" step="0.1" placeholder="0.3" />
               </label>
             </div>
             <div id="context-tail-field" class="context-field" hidden>

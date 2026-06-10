@@ -136,6 +136,16 @@ test("parsePositiveInteger validates bounds and optional empty values", () => {
   assert.equal(utils.parsePositiveInteger("", "Context", { optional: true }).value, null);
 });
 
+test("parseNonNegativeNumber validates margin-style numeric inputs", () => {
+  assert.deepEqual(utils.parseNonNegativeNumber("0.3", "Margin"), {
+    ok: true,
+    error: "",
+    value: 0.3,
+  });
+  assert.equal(utils.parseNonNegativeNumber("-0.1", "Margin").ok, false);
+  assert.equal(utils.parseNonNegativeNumber("", "Margin", { optional: true }).value, null);
+});
+
 test("parseJsonObject accepts objects only", () => {
   assert.deepEqual(utils.parseJsonObject('{"frequency": 0}').value, { frequency: 0 });
   assert.equal(utils.parseJsonObject("[1,2]").ok, false);
@@ -220,6 +230,7 @@ test("buildTemperatureAnomalyUsecaseRequest creates a non-forecast payload", () 
       targetEndIndex: 7,
       contextLength: 5,
       quantiles: [0.01, 0.5, 0.99],
+      minBreachC: 0.3,
       targetSeriesId: "living",
       targetSeriesName: "temperature_living",
       temperatureContext: { events: [{ type: "window_open" }] },
@@ -237,6 +248,7 @@ test("buildTemperatureAnomalyUsecaseRequest creates a non-forecast payload", () 
   assert.equal(request.target_start_index, 5);
   assert.equal(request.target_end_index, 7);
   assert.equal(request.context_length, 5);
+  assert.equal(request.min_breach_c, 0.3);
   assert.equal(request.target_series_id, "living");
   assert.equal(request.target_series_name, "temperature_living");
   assert.equal(request.model_id, "tsfm");

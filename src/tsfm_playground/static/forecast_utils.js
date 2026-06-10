@@ -241,6 +241,22 @@
     return { ok: true, error: "", value };
   }
 
+  function parseNonNegativeNumber(text, label, options = {}) {
+    const raw = String(text || "").trim();
+    if (!raw) {
+      if (options.optional) return { ok: true, error: "", value: null };
+      return { ok: false, error: `${label} is required.`, value: null };
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+      return { ok: false, error: `${label} must be a non-negative number.`, value: null };
+    }
+    if (options.max != null && value > options.max) {
+      return { ok: false, error: `${label} must be <= ${options.max}.`, value: null };
+    }
+    return { ok: true, error: "", value };
+  }
+
   function parseJsonObject(text, label = "JSON") {
     const raw = String(text || "").trim();
     if (!raw) return { ok: true, error: "", value: {} };
@@ -1412,6 +1428,7 @@
     }
     const modelOptions = { ...(options.modelOptions || {}) };
     delete modelOptions.temperature_context;
+    const minBreachC = Number(options.minBreachC);
     const request = {
       series: selected.map((item) => {
         const out = {
@@ -1433,6 +1450,7 @@
       temperature_context: options.temperatureContext || {},
       model_options: modelOptions,
     };
+    if (Number.isFinite(minBreachC) && minBreachC >= 0) request.min_breach_c = minBreachC;
     if (options.modelId) request.model_id = options.modelId;
     return request;
   }
@@ -1455,6 +1473,7 @@
     nearestQuantileKey,
     normalizeContextMode,
     parseJsonObject,
+    parseNonNegativeNumber,
     parsePositiveInteger,
     parseQuantiles,
     parseSeriesValues,

@@ -12,7 +12,6 @@ from .schemas import (
 )
 
 _MIN_BAND_WIDTH_C = 0.2
-_MIN_BREACH_C = 0.05
 
 
 def run_temperature_anomaly_inference(
@@ -33,6 +32,7 @@ def run_temperature_anomaly_inference(
     high_q = req.quantiles[-1]
     low_key = _quantile_key(low_q)
     high_key = _quantile_key(high_q)
+    min_breach_c = max(0.0, float(req.min_breach_c))
 
     comparisons: list[dict[str, Any]] = []
     context_windows: list[dict[str, int]] = []
@@ -61,7 +61,7 @@ def run_temperature_anomaly_inference(
             breach = low - actual
         elif direction == "rise":
             breach = actual - high
-        if breach < _MIN_BREACH_C:
+        if breach < min_breach_c:
             direction = "normal"
             breach = 0.0
         band_width = max(high - low, 1e-6)
@@ -119,7 +119,7 @@ def run_temperature_anomaly_inference(
             "target_end_index": req.target_end_index,
             "context_length": req.context_length,
             "min_band_width_c": _MIN_BAND_WIDTH_C,
-            "min_breach_c": _MIN_BREACH_C,
+            "min_breach_c": min_breach_c,
         },
     )
 

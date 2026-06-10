@@ -7,6 +7,12 @@ from fastapi.testclient import TestClient
 
 from tsfm_playground.app import create_app
 from tsfm_playground.config import BackendSettings, ForecastSettings, LlmSettings, Settings
+from tsfm_playground.schemas import (
+    ForecastResponse,
+    ForecastSeriesOut,
+    TemperatureAnomalyUsecaseRequest,
+)
+from tsfm_playground.usecases import temperature_anomaly_forecast_comparison
 
 
 def test_health(client):
@@ -46,6 +52,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="context-start-input"' in resp.text
     assert 'id="context-end-input"' in resp.text
     assert 'id="anomaly-context-size-input"' in resp.text
+    assert 'id="anomaly-margin-input"' in resp.text
     assert 'id="context-summary"' in resp.text
     assert 'id="usecase-' + 'select"' not in resp.text
     assert 'id="load-usecase-demo-btn"' in resp.text
@@ -66,15 +73,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-anomaly-responsive1" in resp.text
-    assert "forecast_utils.js?v=20260610-anomaly-responsive1" in resp.text
-    assert "app.js?v=20260610-anomaly-responsive1" in resp.text
+    assert "app.css?v=20260610-temperature-margin1" in resp.text
+    assert "forecast_utils.js?v=20260610-temperature-margin1" in resp.text
+    assert "app.js?v=20260610-temperature-margin1" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-anomaly-responsive1" in resp.text
+    assert "occupancy_utils.js?v=20260610-temperature-margin1" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -277,6 +284,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "loadOccupancyTemperature1DemoSeries" in resp.text
     assert "upsertUsecaseDemoSeries" in resp.text
     assert "temperatureDemoLoadToken" in resp.text
+    assert "TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.3" in resp.text
+    assert "parseNonNegativeNumber" in resp.text
+    assert "min_breach_c" in resp.text
     assert "RAW_JSON_INLINE_CHAR_LIMIT" in resp.text
     assert "Large JSON payload omitted from live view." in resp.text
     assert "rawJsonDisplayText" in resp.text
@@ -1680,6 +1690,90 @@ def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):
     ]
     assert len(body["comparisons"]) == 2
     assert all("forecast_median" not in item for item in body["comparisons"])
+
+
+def test_temperature_anomaly_infer_endpoint_applies_min_breach_margin(client):
+    request_body = {
+        "series": [
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [20.0, 20.0, 20.0, 20.0, 20.0, 20.2],
+            }
+        ],
+        "target_start_index": 5,
+        "target_end_index": 6,
+        "context_length": 5,
+        "quantiles": [0.01, 0.5, 0.99],
+        "target_series_id": "living",
+    }
+
+    margin_resp = client.post(
+        "/api/anomaly/temperature/infer",
+        json={**request_body, "min_breach_c": 0.3},
+    )
+    sensitive_resp = client.post(
+        "/api/anomaly/temperature/infer",
+        json={**request_body, "min_breach_c": 0.05},
+    )
+
+    assert margin_resp.status_code == 200
+    margin_body = margin_resp.json()
+    assert margin_body["comparisons"][0]["direction"] == "normal"
+    assert margin_body["anomaly_point_count"] == 0
+    assert margin_body["raw"]["min_breach_c"] == 0.3
+    assert sensitive_resp.status_code == 200
+    sensitive_body = sensitive_resp.json()
+    assert sensitive_body["comparisons"][0]["direction"] == "rise"
+    assert sensitive_body["anomaly_point_count"] == 1
+    assert sensitive_body["raw"]["min_breach_c"] == 0.05
+
+
+def test_temperature_anomaly_forecast_comparison_applies_min_breach_margin():
+    forecast = ForecastResponse(
+        forecasts=[
+            ForecastSeriesOut(
+                id="living__target_5",
+                name="temperature_living",
+                point=[20.0],
+                quantiles={"0.01": [19.9], "0.5": [20.0], "0.99": [20.1]},
+            )
+        ],
+        input_echo=[],
+        backend="fake",
+        prep_time_s=0.0,
+        forecast_time_s=0.0,
+    )
+    request = TemperatureAnomalyUsecaseRequest(
+        series=[
+            {
+                "id": "living",
+                "name": "temperature_living",
+                "values": [20.0, 20.0, 20.0, 20.0, 20.0, 20.2],
+            }
+        ],
+        target_start_index=5,
+        target_end_index=6,
+        context_length=5,
+        quantiles=[0.01, 0.5, 0.99],
+        target_series_id="living",
+    )
+
+    default_comparison = temperature_anomaly_forecast_comparison(
+        request,
+        forecast,
+        target_index=5,
+    )
+    explicit_comparison = temperature_anomaly_forecast_comparison(
+        request.model_copy(update={"min_breach_c": 0.05}),
+        forecast,
+        target_index=5,
+    )
+
+    assert default_comparison["direction"] == "normal"
+    assert default_comparison["breach_delta_c"] == 0.0
+    assert explicit_comparison["direction"] == "rise"
+    assert explicit_comparison["breach_delta_c"] > 0.09
 
 
 def test_temperature_anomaly_infer_endpoint_rejects_unknown_target_series(client):
