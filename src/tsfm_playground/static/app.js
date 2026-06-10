@@ -6688,8 +6688,12 @@ function renderOccupancyControls(response) {
   sensorBtn.type = "button";
   sensorBtn.className = `occupancy-sensor-toggle-btn${occState.sensorPanelOpen ? " is-open" : ""}`;
   sensorBtn.setAttribute("aria-expanded", occState.sensorPanelOpen ? "true" : "false");
+  const comboAll = (occ.sensors || []).map((s) => s.type_id);
+  const comboActive = (occ.active_combo && occ.active_combo.length)
+    ? occ.active_combo.length : comboAll.length;
   sensorBtn.innerHTML =
-    '<span class="occ-sensorbtn-caret" aria-hidden="true">▸</span><span>센서 선택</span>';
+    '<span class="occ-sensorbtn-caret" aria-hidden="true">▸</span>'
+    + `<span>센서 선택 · ${comboActive}/${comboAll.length}</span>`;
   const toggles = document.createElement("div");
   toggles.className = "occupancy-sensor-toggles";
   toggles.hidden = !occState.sensorPanelOpen;
@@ -6725,6 +6729,7 @@ function renderOccupancyControls(response) {
         if (!ids.length) {
           box.checked = true;
           deviceState[label] = true;
+          setStatus("최소 1개 센서는 선택되어야 합니다.", "warn");
           return;
         }
         if (!window.TSFMOccupancyUtils.isComboAvailable(ids, allIds, availableCombos)) {
@@ -6734,7 +6739,8 @@ function renderOccupancyControls(response) {
           return;
         }
         occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
-        setStatus("센서 선택 변경됨 · Run Usecase를 누르면 반영됩니다.", "warn");
+        renderOccupancySensors();  // re-plot so this device's ROW appears/disappears live
+        runSelectedUsecase();      // a combo change re-infers immediately (parity with the decode chips)
       });
       const txt = document.createElement("span");
       txt.textContent = label;
