@@ -4815,6 +4815,8 @@ function buildTemperatureAnomalyChart(assessment) {
     points,
     min: min - padding,
     max: max + padding,
+    valueMin: min,
+    valueMax: max,
     segments: temperatureAnomalySegments(assessment, indexToOffset),
   };
 }
@@ -4880,9 +4882,9 @@ function appendTemperatureAnomalyLine(svg, chart, box) {
 const TEMPERATURE_COMPACT_NOW_X = 93;
 const TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 44 };
 const TEMPERATURE_COMPACT_BOX = {
-  left: 0,
+  left: 11,
   top: 5,
-  width: TEMPERATURE_COMPACT_NOW_X,
+  width: TEMPERATURE_COMPACT_NOW_X - 11,
   height: 32,
 };
 
@@ -4919,11 +4921,11 @@ function temperatureCompactVisibleWindow(chart, frame) {
   };
 }
 
-function temperatureCompactXForOffset(offset, visible) {
+function temperatureCompactXForOffset(offset, visible, box = TEMPERATURE_COMPACT_BOX) {
   const span = Math.max(0, visible.endOffset - visible.startOffset);
-  if (span <= 0) return TEMPERATURE_COMPACT_NOW_X;
+  if (span <= 0) return box.left + box.width;
   const ratio = (offset - visible.startOffset) / span;
-  return Math.max(0, Math.min(TEMPERATURE_COMPACT_NOW_X, ratio * TEMPERATURE_COMPACT_NOW_X));
+  return box.left + (Math.max(0, Math.min(1, ratio)) * box.width);
 }
 
 function temperatureCompactYForValue(value, chart, box = TEMPERATURE_COMPACT_BOX) {
@@ -4934,7 +4936,7 @@ function temperatureCompactYForValue(value, chart, box = TEMPERATURE_COMPACT_BOX
 
 function temperatureCompactPoint(point, chart, visible, box, value) {
   return {
-    x: temperatureCompactXForOffset(point.offset, visible),
+    x: temperatureCompactXForOffset(point.offset, visible, box),
     y: temperatureCompactYForValue(value, chart, box),
   };
 }
@@ -4989,14 +4991,17 @@ function renderTemperatureCompactSegmentSpans(layer, chart, visible, frame, box)
   layer.replaceChildren();
   if (!chart.segments.length || !visible.points.length) return;
   const span = Math.max(1, visible.endOffset - visible.startOffset);
-  const cellHalf = Math.max(0.8, (TEMPERATURE_COMPACT_NOW_X / span) * 0.45);
+  const cellHalf = Math.max(0.8, (box.width / span) * 0.45);
   chart.segments.forEach((segment) => {
     if (segment.startOffset > frame.offset || segment.endOffset < visible.startOffset) return;
     const start = Math.max(segment.startOffset, visible.startOffset);
     const end = Math.min(segment.endOffset, frame.offset, visible.endOffset);
     if (end < start) return;
-    const left = Math.max(0, temperatureCompactXForOffset(start, visible) - cellHalf);
-    const right = Math.min(TEMPERATURE_COMPACT_NOW_X, temperatureCompactXForOffset(end, visible) + cellHalf);
+    const left = Math.max(box.left, temperatureCompactXForOffset(start, visible, box) - cellHalf);
+    const right = Math.min(
+      box.left + box.width,
+      temperatureCompactXForOffset(end, visible, box) + cellHalf,
+    );
     const rect = svgNode("rect", {
       class: `temperature-compact-segment-span ${statusClass(segment.severity)}`.trim(),
       x: left.toFixed(2),
@@ -5014,6 +5019,26 @@ function renderTemperatureCompactSegmentSpans(layer, chart, visible, frame, box)
     rect.appendChild(title);
     layer.appendChild(rect);
   });
+}
+
+function appendTemperatureCompactAxisLabels(svg, chart, box) {
+  const axisMax = numericValue(chart.valueMax) ?? chart.max;
+  const axisMin = numericValue(chart.valueMin) ?? chart.min;
+  const top = svgNode("text", {
+    class: "temperature-compact-axis-label temperature-compact-axis-label-y",
+    x: (box.left - 1.6).toFixed(1),
+    y: (box.top + 3.2).toFixed(1),
+    "text-anchor": "end",
+  });
+  top.textContent = formatTemperatureValue(axisMax, 1);
+  const bottom = svgNode("text", {
+    class: "temperature-compact-axis-label temperature-compact-axis-label-y",
+    x: (box.left - 1.6).toFixed(1),
+    y: (box.top + box.height).toFixed(1),
+    "text-anchor": "end",
+  });
+  bottom.textContent = formatTemperatureValue(axisMin, 1);
+  svg.append(top, bottom);
 }
 
 function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
@@ -5057,6 +5082,7 @@ function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
     rx: 2,
   }));
   appendTemperatureCompactGuides(svg, box);
+  appendTemperatureCompactAxisLabels(svg, chart, box);
   svg.appendChild(svgNode("g", {
     class: "temperature-compact-segment-layer",
   }));
@@ -5122,7 +5148,7 @@ function occupancyProbabilityLinePath(points, visible, box) {
       const sample = occupancyProbabilityAtPoint(point);
       if (!sample) return null;
       return {
-        x: temperatureCompactXForOffset(point.offset, visible),
+        x: temperatureCompactXForOffset(point.offset, visible, box),
         y: occupancyProbabilityY(sample.probability, box),
       };
     })
@@ -5138,13 +5164,16 @@ function renderOccupancyProbabilityGtSpans(layer, visible, frame, box) {
   layer.replaceChildren();
   if (!visible.points.length) return;
   const span = Math.max(1, visible.endOffset - visible.startOffset);
-  const cellHalf = Math.max(0.8, (TEMPERATURE_COMPACT_NOW_X / span) * 0.45);
+  const cellHalf = Math.max(0.8, (box.width / span) * 0.45);
   let runStart = null;
   let runEnd = null;
   const flushRun = () => {
     if (runStart == null || runEnd == null) return;
-    const left = Math.max(0, temperatureCompactXForOffset(runStart, visible) - cellHalf);
-    const right = Math.min(TEMPERATURE_COMPACT_NOW_X, temperatureCompactXForOffset(runEnd, visible) + cellHalf);
+    const left = Math.max(box.left, temperatureCompactXForOffset(runStart, visible, box) - cellHalf);
+    const right = Math.min(
+      box.left + box.width,
+      temperatureCompactXForOffset(runEnd, visible, box) + cellHalf,
+    );
     const rect = svgNode("rect", {
       class: "temperature-occupancy-gt-span",
       x: left.toFixed(2),
@@ -5180,7 +5209,7 @@ function renderOccupancyProbabilityEventTicks(layer, visible, frame, box) {
     if (point.offset > frame.offset) return;
     const sample = occupancyProbabilityAtPoint(point);
     if (!sample?.doorEvent) return;
-    const x = temperatureCompactXForOffset(point.offset, visible);
+    const x = temperatureCompactXForOffset(point.offset, visible, box);
     const tick = svgNode("line", {
       class: `temperature-occupancy-event-tick is-${sample.eventType}`,
       x1: x.toFixed(2),
@@ -5930,22 +5959,56 @@ function temperatureSegmentPhaseLabel(phase) {
   return phase === "end" ? "종료" : "감지";
 }
 
-function temperaturePlaybackSegmentPayload(segment) {
+function temperatureSegmentBoundaryLabel(segment, phase, frame = null) {
+  const range = String(segment?.time_range || segment?.timeRange || "").trim();
+  if (range) {
+    const parts = range.split("~").map((item) => item.trim()).filter(Boolean);
+    if (parts.length) return phase === "end" ? (parts[1] || parts[0]) : parts[0];
+  }
+  const targetIndex = Number(phase === "end" ? segment?.endIndex : segment?.startIndex);
+  const frameLabel = shortTimestampLabel(frame?.point?.timestamp);
+  if (frameLabel) return frameLabel;
+  if (Number.isInteger(targetIndex)) return `step ${targetIndex}`;
+  return String(segment?.index_range || segment?.indexRange || "").trim() || "";
+}
+
+function temperaturePlaybackSegmentPayload(segment, phase = "end", frame = null) {
   const raw = segment?.raw && typeof segment.raw === "object" ? segment.raw : segment;
-  return {
+  const payload = {
     ...raw,
     segment_id: segment.id,
     start_index: segment.startIndex,
     end_index: segment.endIndex,
   };
+  if (phase === "start") {
+    const startIndex = Number(segment?.startIndex);
+    const actual = numericValue(frame?.point?.actual);
+    const breachDelta = numericValue(frame?.point?.breach_delta_c);
+    const breachScore = numericValue(frame?.point?.breach_score);
+    payload.time_range = temperatureSegmentBoundaryLabel(segment, phase, frame);
+    if (Number.isInteger(startIndex)) {
+      payload.index_range = `step ${startIndex}`;
+      payload.end_index = startIndex;
+    }
+    payload.duration_text = "";
+    if (actual != null) {
+      payload.observed_min = actual;
+      payload.observed_max = actual;
+      payload.representative_actual = actual;
+    }
+    if (breachDelta != null) payload.max_breach_delta_c = breachDelta;
+    if (breachScore != null) payload.max_breach_score = breachScore;
+  }
+  return payload;
 }
 
 function temperatureSegmentDescriptionRequestBody(trigger) {
   const pb = temperaturePlaybackState();
   const assessment = pb.assessment || {};
+  const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
   return {
     phase: trigger.phase,
-    segment: temperaturePlaybackSegmentPayload(trigger.segment),
+    segment: temperaturePlaybackSegmentPayload(trigger.segment, trigger.phase, frame),
     series_name: assessment.series_name || assessment.series_id || "",
     assessment: {
       method: assessment.method,
@@ -5993,8 +6056,10 @@ function triggerTemperatureSegmentDescription(trigger) {
     renderTemperaturePlaybackDescription();
     return;
   }
-  const label = segment.time_range || segment.index_range
-    || `step ${segment.startIndex}~${segment.endIndex}`;
+  const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
+  const label = temperatureSegmentBoundaryLabel(segment, trigger.phase, frame)
+    || segment.index_range
+    || `step ${segment.startIndex}`;
   const entry = {
     key,
     phase: trigger.phase,
@@ -6197,7 +6262,7 @@ function renderTemperatureRevealList(frame) {
   const host = pb.panel?.querySelector(".temperature-reveal-list");
   if (!host) return;
   host.innerHTML = "";
-  const revealed = pb.segments.filter((segment) => frame.index >= segment.startIndex);
+  const revealed = pb.segments.filter((segment) => frame.index > segment.endIndex);
   if (!revealed.length) {
     const empty = document.createElement("div");
     empty.className = "temperature-reveal-empty";
@@ -6207,8 +6272,7 @@ function renderTemperatureRevealList(frame) {
   }
   revealed.slice(0, 5).forEach((segment, index) => {
     const row = document.createElement("div");
-    const active = frame.index >= segment.startIndex && frame.index <= segment.endIndex;
-    row.className = `temperature-reveal-row ${active ? "is-active" : "is-complete"}`;
+    row.className = "temperature-reveal-row is-complete";
     const head = document.createElement("div");
     head.className = "temperature-reveal-head";
     const title = document.createElement("span");
@@ -6217,7 +6281,7 @@ function renderTemperatureRevealList(frame) {
     title.textContent = `${segment.ordinal || index + 1}구간 · ${label}`;
     const state = document.createElement("span");
     state.className = "temperature-reveal-state";
-    state.textContent = active ? "진행 중" : "종료";
+    state.textContent = "종료";
     head.append(title, state);
     const detail = document.createElement("div");
     detail.className = "temperature-reveal-detail";
