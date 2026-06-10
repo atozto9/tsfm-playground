@@ -262,6 +262,21 @@ class TemperatureAnomalyUsecaseRequest(BaseModel):
         return self
 
 
+class TemperatureAnomalySegmentDescriptionRequest(BaseModel):
+    phase: Literal["start", "end"]
+    segment: dict[str, Any] = Field(default_factory=dict)
+    assessment: dict[str, Any] = Field(default_factory=dict)
+    series_name: str | None = None
+
+
+class TemperatureAnomalySegmentDescriptionResponse(BaseModel):
+    phase: Literal["start", "end"]
+    segment_id: str
+    text_description: str
+    llm: dict[str, Any] = Field(default_factory=dict)
+    fallback: bool = False
+
+
 _OCCUPANCY_DECODE_MODES = ("door_reset", "rolling", "uniform", "teacher", "trivial")
 
 

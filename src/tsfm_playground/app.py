@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -35,6 +36,8 @@ from .schemas import (
     SwitchResponse,
     TemperatureAnomalyInferenceRequest,
     TemperatureAnomalyInferenceResponse,
+    TemperatureAnomalySegmentDescriptionRequest,
+    TemperatureAnomalySegmentDescriptionResponse,
     TemperatureAnomalyUsecaseRequest,
     UsecaseRequest,
     UsecaseResponse,
@@ -445,6 +448,181 @@ def _occupancy_structured_to_wire(kind: str, body: dict):
     return None
 
 
+def _temperature_segment_id(segment: dict) -> str:
+    raw = str(segment.get("segment_id") or "").strip()
+    if raw:
+        return raw
+    start = segment.get("start_index", "?")
+    end = segment.get("end_index", start)
+    return f"segment_{start}_{end}"
+
+
+def _temperature_segment_direction_label(direction: object) -> str:
+    if direction == "drop":
+        return "하락"
+    if direction == "rise":
+        return "상승"
+    if direction == "mixed":
+        return "혼합"
+    return "이탈"
+
+
+def _temperature_segment_observed_text(segment: dict) -> str:
+    low = segment.get("observed_min")
+    high = segment.get("observed_max")
+    try:
+        low_f = float(low)
+        high_f = float(high)
+    except (TypeError, ValueError):
+        representative = segment.get("representative_actual")
+        try:
+            return f"{float(representative):.1f} °C"
+        except (TypeError, ValueError):
+            return "관측 온도"
+    if abs(low_f - high_f) < 1e-9:
+        return f"{low_f:.1f} °C"
+    return f"{low_f:.1f}~{high_f:.1f} °C"
+
+
+def _temperature_segment_deviation_text(segment: dict) -> str:
+    value = segment.get("max_breach_delta_c")
+    try:
+        delta = float(value)
+    except (TypeError, ValueError):
+        return "기준 이탈 온도 확인 필요"
+    direction = _temperature_segment_direction_label(segment.get("direction"))
+    return f"{direction} 방향으로 기준보다 최대 {delta:.1f} °C 벗어남"
+
+
+def _temperature_segment_exact_values(
+    body: TemperatureAnomalySegmentDescriptionRequest,
+) -> dict[str, str]:
+    segment = dict(body.segment)
+    band = body.assessment.get("band")
+    band_basis = band.get("basis_label") if isinstance(band, dict) else ""
+    phase_label = "이상 시작" if body.phase == "start" else "이상 종료"
+    range_label = (
+        str(segment.get("time_range") or "").strip()
+        or str(segment.get("index_range") or "").strip()
+        or _temperature_segment_id(segment)
+    )
+    duration = str(segment.get("duration_text") or "").strip()
+    basis = (
+        str(band_basis or "").strip()
+        or str(body.assessment.get("band_basis_label") or "").strip()
+        or "정상 기준 구간"
+    )
+    return {
+        "phase": body.phase,
+        "phase_label": phase_label,
+        "series_name": (
+            body.series_name
+            or str(body.assessment.get("series_name") or "temperature")
+        ),
+        "segment_id": _temperature_segment_id(segment),
+        "time_range": range_label,
+        "duration": duration or "단일 시점",
+        "direction": _temperature_segment_direction_label(segment.get("direction")),
+        "observed_temperature": _temperature_segment_observed_text(segment),
+        "temperature_deviation": _temperature_segment_deviation_text(segment),
+        "reference_basis": basis,
+        "severity": str(segment.get("severity") or "warning"),
+        "severity_reason": str(segment.get("severity_reason") or "").strip(),
+    }
+
+
+def _temperature_segment_fallback_description(
+    body: TemperatureAnomalySegmentDescriptionRequest,
+) -> str:
+    exact = _temperature_segment_exact_values(body)
+    severity_reason = exact["severity_reason"]
+    reason_sentence = f" {severity_reason}" if severity_reason else ""
+    if body.phase == "start":
+        return (
+            f"{exact['time_range']}에 {exact['series_name']} 이상온도 구간이 시작되었습니다. "
+            f"관측 온도는 {exact['observed_temperature']}이고 "
+            f"{exact['reference_basis']} 대비 {exact['temperature_deviation']}입니다."
+            f"{reason_sentence}"
+        ).strip()
+    return (
+        f"{exact['time_range']}의 {exact['series_name']} 이상온도 구간이 종료되었습니다. "
+        f"{exact['duration']} 동안 {exact['direction']} 이탈이 이어졌고, "
+        f"관측 온도는 {exact['observed_temperature']}였으며 "
+        f"최대 이탈은 {exact['temperature_deviation']}입니다. "
+        "이후 정상 구간 복귀 여부를 이어서 확인합니다."
+    ).strip()
+
+
+def _temperature_segment_llm_prompt(
+    body: TemperatureAnomalySegmentDescriptionRequest,
+) -> dict[str, object]:
+    exact = _temperature_segment_exact_values(body)
+    return {
+        "schema_version": "temperature_segment_playback_prompt.v1",
+        "system": (
+            "You explain one temperature anomaly playback event in Korean. "
+            "Use only the supplied facts. Do not claim a confirmed root cause."
+        ),
+        "user": {
+            "instruction": (
+                "실시간 재생 중 멈춘 이상온도 이벤트를 한두 문장으로 설명하세요. "
+                "운영자가 바로 확인할 수 있게 관측 온도, 기준, 이탈 정도를 포함하세요."
+            ),
+            "facts": {
+                "scenario": "temperature_segment_playback_event",
+                "exact_output_values": exact,
+                "segment": body.segment,
+                "assessment": body.assessment,
+            },
+            "output_contract": {
+                "must_include": [
+                    exact["phase_label"],
+                    exact["time_range"],
+                    exact["observed_temperature"],
+                    exact["temperature_deviation"],
+                ],
+                "must_not_include": [
+                    "확정 원인",
+                    "고장으로 단정",
+                    "JSON",
+                    "Markdown",
+                ],
+            },
+        },
+    }
+
+
+def _compact_validation_text(value: object) -> str:
+    return re.sub(r"\s+", "", str(value or ""))
+
+
+def _validate_temperature_segment_description_text(
+    text: str | None,
+    exact: dict[str, str],
+) -> dict[str, object]:
+    if not text:
+        return {"status": "fallback", "reason": "empty_text"}
+    required = {
+        "phase_label": exact.get("phase_label", ""),
+        "time_range": exact.get("time_range", ""),
+        "observed_temperature": exact.get("observed_temperature", ""),
+        "temperature_deviation": exact.get("temperature_deviation", ""),
+    }
+    compact_text = _compact_validation_text(text)
+    missing = [
+        key
+        for key, value in required.items()
+        if _compact_validation_text(value) not in compact_text
+    ]
+    if not missing:
+        return {"status": "ok"}
+    return {
+        "status": "fallback",
+        "reason": "missing_required_exact_values",
+        "missing": missing,
+    }
+
+
 def create_app(
     settings: Settings,
     *,
@@ -652,6 +830,39 @@ def create_app(
                 yield _json_stream_event("error", detail=str(exc), status_code=422)
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    @app.post(
+        "/api/usecases/temperature_anomaly/segment-description",
+        response_model=TemperatureAnomalySegmentDescriptionResponse,
+    )
+    async def temperature_anomaly_segment_description_endpoint(
+        request: Request,
+        body: TemperatureAnomalySegmentDescriptionRequest,
+    ) -> TemperatureAnomalySegmentDescriptionResponse:
+        fallback_text = _temperature_segment_fallback_description(body)
+        exact = _temperature_segment_exact_values(body)
+        prompt = _temperature_segment_llm_prompt(body)
+        llm_result = await anyio.to_thread.run_sync(_llm_manager(request).generate, prompt)
+        validation = {"status": "fallback", "reason": "llm_not_generated"}
+        if llm_result.status == "generated" and llm_result.text:
+            if llm_result.text.lstrip().startswith(("{", "[")):
+                validation = {"status": "fallback", "reason": "contract_echo_or_json"}
+            else:
+                validation = _validate_temperature_segment_description_text(llm_result.text, exact)
+        generated = validation["status"] == "ok"
+        llm_raw = llm_result.to_raw()
+        llm_extra = dict(llm_raw.get("extra") or {})
+        llm_extra["segment_validation"] = validation
+        if not generated and llm_result.text:
+            llm_extra["segment_original_text"] = llm_result.text
+        llm_raw["extra"] = llm_extra
+        return TemperatureAnomalySegmentDescriptionResponse(
+            phase=body.phase,
+            segment_id=_temperature_segment_id(body.segment),
+            text_description=llm_result.text if generated and llm_result.text else fallback_text,
+            llm=llm_raw,
+            fallback=not generated,
+        )
 
     @app.get(
         "/api/usecases/occupancy_classification/sensors",

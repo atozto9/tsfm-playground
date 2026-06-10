@@ -1942,11 +1942,11 @@ def _temperature_inference_description(
     end_index = window["start_index"] + len(window["values"]) - 1
     end_label = _short_time(timestamps[-1]) if timestamps else f"step {end_index}"
     band = assessment["band"]
-    source = _nested_str(context, ("source", "sample_id"))
+    source_label = _temperature_context_source_label(context)
     event_summary = _primary_context_event_summary(context)
     pieces = []
-    if source:
-        pieces.append(f"합성 코퍼스 `{source}` 기준")
+    if source_label:
+        pieces.append(source_label)
     basis_label = _temperature_band_basis_label(assessment)
     interval_label = _prediction_interval_label(
         band["low_key"],
@@ -2246,13 +2246,10 @@ def _temperature_context_description(
         peak.index,
     )
     event_summary = _primary_context_event_summary(context)
-    source = _nested_str(context, ("source", "sample_id")) or _nested_str(
-        context,
-        ("canonical_sample_id",),
-    )
+    source_label = _temperature_context_source_label(context)
     pieces = []
-    if source:
-        pieces.append(f"합성 코퍼스 `{source}` 기준")
+    if source_label:
+        pieces.append(source_label)
     if event_summary:
         pieces.append(event_summary)
     if observed is None:
@@ -2282,6 +2279,24 @@ def _temperature_context_description(
             " 컨텍스트 이벤트와 context 기준 범위 이탈을 함께 확인해 원인 후보를 좁혀야 합니다."
         )
     return description.strip()
+
+
+def _temperature_context_source_label(context: dict[str, Any]) -> str:
+    source = _nested_str(context, ("source", "sample_id")) or _nested_str(
+        context,
+        ("canonical_sample_id",),
+    )
+    if not source:
+        return ""
+    dataset = _nested_str(context, ("source", "dataset"))
+    if dataset == "synthetic_corpus":
+        return f"합성 코퍼스 `{source}` 기준"
+    file_name = _nested_str(context, ("source", "file"))
+    if file_name:
+        return f"{file_name} `{source}` 기준"
+    if dataset:
+        return f"{dataset} `{source}` 기준"
+    return f"`{source}` 기준"
 
 
 def _temperature_context_metrics(context: dict[str, Any]) -> list[UsecaseMetric]:

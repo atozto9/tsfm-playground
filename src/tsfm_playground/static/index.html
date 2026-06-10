@@ -4,13 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>tsfm-playground</title>
-  <link rel="stylesheet" href="app.css?v=20260610-compact-header" />
+  <link rel="stylesheet" href="app.css?v=20260610-temperature-flow-replay" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="forecast_utils.js?v=20260610-compact-header" defer></script>
-  <script src="occupancy_utils.js?v=20260610-compact-header" defer></script>
-  <script src="occupancy_playback_utils.js?v=20260610-compact-header" defer></script>
-  <script src="app.js?v=20260610-compact-header" defer></script>
+  <script src="forecast_utils.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="occupancy_utils.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="occupancy_playback_utils.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="temperature_anomaly_playback_utils.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="occupancy_temperature_1_demo.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="occupancy_probability_demo.js?v=20260610-temperature-flow-replay" defer></script>
+  <script src="app.js?v=20260610-temperature-flow-replay" defer></script>
 </head>
 <body>
   <main class="workbench">
@@ -42,14 +45,14 @@
         </div>
       </div>
       <div id="usecase-cards" class="usecase-cards"></div>
-      <div class="usecase-output">
+      <div class="usecase-output" hidden>
         <div class="usecase-result">
           <div class="usecase-result-top">
-            <span id="usecase-kind" class="usecase-kind">idle</span>
-            <span id="usecase-confidence" class="hint">confidence --</span>
+            <span id="usecase-kind" class="usecase-kind"></span>
+            <span id="usecase-confidence" class="hint"></span>
           </div>
-          <div id="usecase-label" class="usecase-label">No usecase run yet.</div>
-          <div id="usecase-description" class="usecase-description">Select a scenario and run it.</div>
+          <div id="usecase-label" class="usecase-label"></div>
+          <div id="usecase-description" class="usecase-description"></div>
         </div>
         <div id="usecase-metrics" class="usecase-metrics"></div>
         <div id="usecase-events" class="usecase-events"></div>

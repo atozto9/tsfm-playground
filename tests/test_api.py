@@ -58,6 +58,11 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="load-usecase-demo-btn"' in resp.text
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
+    assert '<div class="usecase-output" hidden>' in resp.text
+    assert '<span id="usecase-kind" class="usecase-kind"></span>' in resp.text
+    assert '<div id="usecase-label" class="usecase-label"></div>' in resp.text
+    assert "No usecase run yet." not in resp.text
+    assert "Select a scenario and run it." not in resp.text
     assert 'id="cancel-edit-btn"' in resp.text
     assert 'id="temperature-events-control"' in resp.text
     assert 'id="temperature-events-enabled"' in resp.text
@@ -68,20 +73,25 @@ def test_index_serves_forecast_workbench(client):
     )
     assert "TSFM Usecase Demo" in resp.text
     assert "Forecasting · Classification · Anomaly Detection" in resp.text
-    assert 'id="runtime-label"' in resp.text
+    assert 'class="runtime-menu usecase-runtime"' in resp.text
+    assert 'class="runtime-summary-label">Engine' in resp.text
+    assert 'id="runtime-label"' not in resp.text
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-temperature-margin1" in resp.text
-    assert "forecast_utils.js?v=20260610-temperature-margin1" in resp.text
-    assert "app.js?v=20260610-temperature-margin1" in resp.text
+    assert "app.css?v=20260610-temperature-flow-replay" in resp.text
+    assert "forecast_utils.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "occupancy_probability_demo.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "app.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "temperature_anomaly_playback_utils.js?v=20260610-temperature-flow-replay" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-temperature-margin1" in resp.text
+    assert "occupancy_utils.js?v=20260610-temperature-flow-replay" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -126,6 +136,46 @@ def test_app_css_preserves_hidden_controls(client):
     ) in resp.text
     assert "text-overflow: ellipsis;" in resp.text
     assert ".occupancy-speed-select {\n  padding: 3px 8px;\n  width: 128px;" in resp.text
+    assert ".temperature-playback {\n  display: grid;" in resp.text
+    assert ".temperature-live-card {\n  display: grid;" in resp.text
+    assert "grid-template-columns: minmax(300px, 0.82fr) minmax(340px, 1.18fr);" in resp.text
+    assert ".temperature-live-chart {\n  align-self: stretch;" in resp.text
+    assert (
+        ".temperature-live-chart .temperature-anomaly-graph,\n"
+        ".temperature-live-chart .temperature-occupancy-graph {\n"
+        "  width: min(100%, 520px);"
+        in resp.text
+    )
+    assert ".temperature-anomaly-graph-compact svg {\n  min-height: 0;" in resp.text
+    assert ".temperature-compact-flow-head {\n  display: flex;" in resp.text
+    assert ".temperature-compact-flow-spark {\n  display: block;" in resp.text
+    assert ".temperature-compact-lane-bg {\n  fill:" in resp.text
+    assert "temperature-compact-bound" not in resp.text
+    assert (
+        ".temperature-compact-segment-span {\n"
+        "  fill: color-mix(in srgb, var(--warn) 22%, transparent);"
+        in resp.text
+    )
+    assert ".temperature-compact-window" not in resp.text
+    assert ".temperature-compact-now-dot {\n  stroke: var(--accent-strong);" in resp.text
+    assert ".temperature-live-windows {\n  display: grid;" in resp.text
+    assert ".temperature-live-grid {\n  display: grid;" in resp.text
+    assert ".temperature-usecase-realtime {\n  grid-template-columns: minmax(0, 1fr);" in resp.text
+    assert ".temperature-usecase-realtime .usecase-metrics {\n  display: none;" in resp.text
+    assert ".temperature-stream-description {\n  grid-column: 1 / -1;" in resp.text
+    assert ".temperature-playback-cursor" in resp.text
+    assert ".temperature-segment-row.is-active" in resp.text
+    assert ".temperature-view-tabs" not in resp.text
+    assert ".temperature-reveal-list {\n  display: grid;" in resp.text
+    assert ".usecase-card-modes {\n  display: grid;" in resp.text
+    assert ".usecase-card-mode.is-selected" in resp.text
+    assert ".usecase-card-mode-name" in resp.text
+    assert ".usecase-card-mode-detail" not in resp.text
+    assert ".usecase-card-default {\n  display: grid;" in resp.text
+    assert ".usecase-card-default:focus-visible" in resp.text
+    assert "fill: var(--panel-bg);" in resp.text
+    assert ".temperature-speed-select" not in resp.text
+    assert ".temperature-stream-chip" not in resp.text
 
 
 def test_info_reports_fake_backend(client):
@@ -158,6 +208,13 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-tier-marker-summary" in resp.text
     assert "power-tier-thresholds" in resp.text
     assert "power-usecase-output" in resp.text
+    assert (
+        "const showUsecaseOutput = Boolean(response) || state.isRunningUsecase "
+        "|| Boolean(state.occStream);"
+    ) in resp.text
+    assert "output.hidden = !showUsecaseOutput;" in resp.text
+    assert "if (!state.isRunningUsecase) {" in resp.text
+    assert "description.replaceChildren();" in resp.text
     assert "power-summary-metrics" in resp.text
     assert "power-kpi-row" in resp.text
     assert "renderPowerTierProjectionPanel(response)" in resp.text
@@ -269,21 +326,54 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".status.warn" in resp.text
 
 
-def test_app_js_embeds_synthetic_temperature_demo(client):
+def test_app_js_embeds_temperature_demo_sources(client):
     resp = client.get("/app.js")
     assert resp.status_code == 200
+    assert "SYNTHETIC_TEMPERATURE_DEMO_SOURCE_ID" in resp.text
+    assert "synthetic_temperature_demo" in resp.text
     assert "solo-w1w2-2026-04-19_11-00-00-tempanom" in resp.text
-    assert "synth_csv2_2026-04-13__2026-04-19.json" in resp.text
+    assert "chunks/synth_csv2_2026-04-13__2026-04-19.json" in resp.text
     assert "window_open" in resp.text
+    assert "window_closed" in resp.text
+    assert "temperature-spike-csv-2026-04-20__2026-04-26" in resp.text
+    assert "temperature_spike_csv_demo" in resp.text
+    assert "temperature_spike_20260420_20260426.csv" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_DEMO_ROWS" in resp.text
+    assert "parseTemperatureSpikeCsvDemoRows" in resp.text
+    assert "buildTemperatureSpikeCsvDemo" in resp.text
+    assert "temperature_spike_start" in resp.text
+    assert "급격한 온도 상승" in resp.text
+    assert "임시 CSV 원본에서 빈 줄을 제거하고 timestamp를 초 단위 ISO 형식으로 정규화" in resp.text
     assert "temperature_living" in resp.text
-    assert "OCCUPANCY_TEMPERATURE_1_DEMO_VALUES" not in resp.text
+    assert "temperature_spike_csv" in resp.text
+    assert "function temperatureContextWithoutInputEvents" in resp.text
+    assert "next.events = [];" in resp.text
+    assert "function realtimeTemperatureModelOptions()" in resp.text
+    assert "function applyTemperatureRealtimeDefaults()" in resp.text
+    assert "applyTemperatureRealtimeDefaults();" in resp.text
+    assert "resetTemperaturePlayback();" in resp.text
+    assert "selectedTemperatureAnomalyView() === \"realtime\"" in resp.text
+    assert "enabled: !realtime" in resp.text
+    assert "enabled: options.enabled === true" in resp.text
+    assert "modelOptions: realtimeTemperatureModelOptions()" in resp.text
+    assert "const occupancyTemperature1Demo = window.TSFMOccupancyTemperature1Demo;" in resp.text
+    assert "const occupancyProbabilityDemo = window.TSFMOccupancyProbabilityDemo;" in resp.text
+    assert "function occupancyTemperature1DemoDefinition(options = {})" in resp.text
+    assert (
+        "const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: realtime });"
+        in resp.text
+    )
+    assert "function occupancyTemperature1DemoContext()" in resp.text
+    assert "function occupancyProbabilityTargetSummary" in resp.text
+    assert "paired_occupancy_probability" in resp.text
+    assert "OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID" in resp.text
     assert "OCCUPANCY_SENSORS_ENDPOINT" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_SERIES_NAME" in resp.text
-    assert "timestampUnixToIsoSecond" in resp.text
-    assert "occupancyTemperatureSeriesFromSensors" in resp.text
-    assert "loadOccupancyTemperature1DemoSeries" in resp.text
+    assert "timestampUnixToIsoSecond" not in resp.text
+    assert "occupancyTemperatureSeriesFromSensors" not in resp.text
+    assert "loadOccupancyTemperature1DemoSeries" not in resp.text
     assert "upsertUsecaseDemoSeries" in resp.text
-    assert "temperatureDemoLoadToken" in resp.text
+    assert "temperatureDemoLoadToken" not in resp.text
     assert "TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.2" in resp.text
     assert "parseNonNegativeNumber" in resp.text
     assert "min_breach_c" in resp.text
@@ -291,11 +381,15 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "Large JSON payload omitted from live view." in resp.text
     assert "rawJsonDisplayText" in resp.text
     assert "renderUsecaseStreamSnapshot" in resp.text
-    assert 'sourceId: "occupancy_temperature_1_demo"' in resp.text
-    assert "token !== state.temperatureDemoLoadToken" in resp.text
+    assert (
+        "sourceId: occupancyTemperature1Demo.sourceId || OCCUPANCY_TEMPERATURE_1_SOURCE_ID"
+    ) in resp.text
+    assert "token !== state.temperatureDemoLoadToken" not in resp.text
     assert "setDefaultTemperatureTargetRangeForSeries" in resp.text
     assert "/api/usecases/occupancy_classification/sensors" in resp.text
-    assert 'name: OCCUPANCY_TEMPERATURE_1_SERIES_NAME' in resp.text
+    assert (
+        "name: occupancyTemperature1Demo.name || OCCUPANCY_TEMPERATURE_1_SERIES_NAME"
+    ) in resp.text
     assert "enabled: false" in resp.text
     assert "enforceTemperatureAnomalySingleSelection" in resp.text
     assert "temperature-anomaly-series" in resp.text
@@ -304,18 +398,24 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "autorange: false" in resp.text
     assert "buildInputContextTraces(traceSeries, anomalyMode ? null : context)" in resp.text
     assert "rangeAxisBounds(chartSeries, targetContext)" in resp.text
-    assert "2026-04-15T21:40:00" in resp.text
-    assert "2026-04-19T13:30:00" in resp.text
+    assert "2026-04-20T14:58:08" in resp.text
+    assert "2026-04-26T23:52:32" in resp.text
     assert "contextMode: \"range\"" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_TARGET_START = 1340" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_TARGET_END = 1548" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_TARGET_HORIZON =" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_START =" in resp.text
+    assert "contextStart: OCCUPANCY_TEMPERATURE_1_CONTEXT_START" in resp.text
+    assert "targetStart: OCCUPANCY_TEMPERATURE_1_TARGET_START" in resp.text
     assert "defaultTemperatureTargetRangeForSeries" in resp.text
     assert "isOccupancyTemperature1Series" in resp.text
+    assert "isTemperatureSpikeCsvSeries" in resp.text
     assert "defaultTemperatureAnomalyContextLength" in resp.text
     assert "anomalyContextSizeTouched: false" in resp.text
     assert "return TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE" in resp.text
+    assert "return TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE" in resp.text
     assert "!state.anomalyContextSizeTouched" in resp.text
     assert "state.anomalyContextSizeTouched = true" in resp.text
     assert "state.anomalyContextSizeTouched = false" in resp.text
@@ -328,9 +428,31 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text
     assert "TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_START = 0" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE = 320" in resp.text
+    assert (
+        "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END = "
+        "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_LENGTH"
+    ) in resp.text
+    assert (
+        "TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START = "
+        "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END"
+    ) in resp.text
+    assert (
+        "TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END = "
+        "TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START"
+    ) in resp.text
+    assert "context_points: TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE" in resp.text
     assert "contextEnd: TEMPERATURE_DEMO_CONTEXT_END" in resp.text
     assert "targetStart: TEMPERATURE_DEMO_TARGET_START" in resp.text
+    assert "targetEnd: SYNTHETIC_TEMPERATURE_DEMO.living.length" in resp.text
+    assert "temperatureContext: cloneTemperatureContext(definition.temperatureContext)" in resp.text
+    assert "resolveTemperatureContextForTarget(target, existingContext)" in resp.text
+    assert "applyTemperatureContextForSeries" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
+    assert "tmp-csv" not in resp.text
+    assert "tmp_csv" not in resp.text
+    assert "tmp.csv" not in resp.text
     assert "normalTemperatureBaseline" in resp.text
     assert "temperature_bed1" not in resp.text
     assert "syntheticBedTemperature" not in resp.text
@@ -375,8 +497,65 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert '$("forecast-btn").addEventListener("click", runPrimaryAction)' in resp.text
     assert 'usecaseResponse?.usecase_id === "temperature_anomaly"' in resp.text
     assert "renderTemperatureAnomalyPanel(usecaseResponse)" in resp.text
+    assert "TSFMTemperatureAnomalyPlayback" in resp.text
+    assert "TEMPERATURE_PLAYBACK_MS_PER_POINT = 620" in resp.text
+    assert "/api/usecases/temperature_anomaly/segment-description" in resp.text
+    assert "renderTemperatureAnomalyPanel(response, { playback: true })" in resp.text
+    assert "renderTemperatureRealtimePane" in resp.text
+    assert "appendTemperatureSummaryContent" in resp.text
+    assert 'temperatureAnomalyView: "summary"' in resp.text
+    assert "temperature-usecase-realtime" in resp.text
+    assert "temperature-realtime-surface" in resp.text
+    assert "temperature-live-card" in resp.text
+    assert "temperature-live-chart" in resp.text
+    assert "temperature-anomaly-graph-compact" in resp.text
+    assert "renderTemperatureCompactPlaybackGraph" in resp.text
+    assert "TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 44 }" in resp.text
+    assert (
+        "viewBox: `0 0 ${TEMPERATURE_COMPACT_VIEWBOX.width} "
+        "${TEMPERATURE_COMPACT_VIEWBOX.height}`"
+    ) in resp.text
+    assert "TEMPERATURE_COMPACT_NOW_X = 93" in resp.text
+    assert "temperatureCompactVisibleWindow" in resp.text
+    assert "temperature-compact-flow-spark" in resp.text
+    assert "temperature-compact-flow-current" in resp.text
+    assert "temperature-compact-now-dot" in resp.text
+    assert "temperature-compact-segment-span" in resp.text
+    assert "renderTemperatureOccupancyProbabilityGraph" in resp.text
+    assert "updateTemperatureOccupancyGraphFrame" in resp.text
+    assert "temperature-occupancy-graph" in resp.text
+    assert "temperature-occupancy-prob-path" in resp.text
+    assert "temperature-occupancy-gt-span" in resp.text
+    assert "temperature-occupancy-event-tick" in resp.text
+    assert "temperature-compact-window" not in resp.text
+    assert 'viewBox: "0 0 100 30"' not in resp.text
+    assert 'viewBox: "0 0 100 18"' not in resp.text
+    assert 'viewBox: "0 0 360 116"' not in resp.text
+    assert '["실측 온도", 24]' not in resp.text
+    assert '["정상 범위", 42]' not in resp.text
+    assert "renderUsecaseCardModes" in resp.text
+    assert "usecase-card-with-modes" in resp.text
+    assert "usecase-card-default" in resp.text
+    assert "selectTemperatureAnomalyDefault(usecase)" in resp.text
+    assert 'setTemperatureAnomalyView("summary"' in resp.text
+    assert "const previous = selectedTemperatureAnomalyView();" in resp.text
+    assert "previous !== selected" in resp.text
+    assert "options.reloadDemo !== false" in resp.text
+    assert "loadUsecaseDemo();" in resp.text
+    assert 'item.setAttribute("aria-pressed"' in resp.text
+    assert "setTemperatureAnomalyView(view" in resp.text
+    assert "구간 탐지" in resp.text
+    assert "실시간 탐지" in resp.text
+    assert "전체 구간 요약" not in resp.text
+    assert "usecase-card-mode-detail" not in resp.text
+    assert "temperature-view-tab" not in resp.text
+    assert "renderTemperaturePlaybackTabs" not in resp.text
+    assert "temperature-reveal-list" in resp.text
+    assert "transitionForFrame" in resp.text
+    assert "temperature-speed-select" not in resp.text
+    assert "TEMPERATURE_PLAYBACK_SPEEDS" not in resp.text
     assert "withTemperatureActualWindow" not in resp.text
-    assert "actual_window" not in resp.text
+    assert "actual_window" in resp.text
     assert "source_series" not in resp.text
     assert "clearDemoVentilationScenarioTag" not in resp.text
     assert "temperatureEventsSuggestVentilation" not in resp.text
@@ -428,6 +607,80 @@ def test_temperature_demo_sources_full_occupancy_temperature_1(client):
         "%Y-%m-%dT%H:%M:%S"
     ) == "2026-04-26T21:21:41"
 
+    static_resp = client.get("/occupancy_temperature_1_demo.js")
+    assert static_resp.status_code == 200
+    assert "window.TSFMOccupancyTemperature1Demo" in static_resp.text
+    assert 'sourceId: "occupancy_temperature_1_demo"' in static_resp.text
+    assert 'name: "temperature_1"' in static_resp.text
+    assert 'endpoint: "/api/usecases/occupancy_classification/sensors"' in static_resp.text
+    values_match = re.search(
+        r"values: \[\n(?P<body>.*?)\n  \],\n  timestamps:",
+        static_resp.text,
+        re.S,
+    )
+    timestamps_match = re.search(r"timestamps: \[\n(?P<body>.*?)\n  \]", static_resp.text, re.S)
+    assert values_match is not None
+    assert timestamps_match is not None
+    static_values = [
+        float(item)
+        for item in re.findall(r"-?\d+(?:\.\d+)?", values_match.group("body"))
+    ]
+    static_timestamps = re.findall(r'"(2026-[^"]+)"', timestamps_match.group("body"))
+    assert len(static_values) == len(static_timestamps) == 1849
+    assert static_values[0] == 25.02
+    assert static_values[-1] == 25.64
+    assert static_values[1340] == 24.71
+    assert static_values[1454] == 30.05
+    assert static_values[1547] == 25.15
+    assert static_timestamps[0] == "2026-04-20T15:14:50"
+    assert static_timestamps[1340] == "2026-04-25T04:19:50"
+    assert static_timestamps[1547] == "2026-04-25T20:59:50"
+    assert static_timestamps[-1] == "2026-04-26T21:21:41"
+
+
+def test_occupancy_probability_demo_fixture_pairs_with_temperature_1(client):
+    static_resp = client.get("/occupancy_probability_demo.js")
+    assert static_resp.status_code == 200
+    assert "window.TSFMOccupancyProbabilityDemo" in static_resp.text
+    assert 'sourceId: "occupancy_probability_door_reset_all"' in static_resp.text
+    assert 'pairedTemperatureSourceId: "occupancy_temperature_1_demo"' in static_resp.text
+    assert "deltas_door_reset_all.parquet" in static_resp.text
+    assert "uint8/255" in static_resp.text
+
+    def list_body(key: str) -> str:
+        match = re.search(rf"{key}: \[\n(?P<body>.*?)\n  \]", static_resp.text, re.S)
+        assert match is not None
+        return match.group("body")
+
+    timestamps = re.findall(r'"(2026-[^"]+)"', list_body("timestamps"))
+    probabilities = [
+        float(item)
+        for item in re.findall(r"-?\d+(?:\.\d+)?", list_body("pOccupy"))
+    ]
+    y_state = [int(item) for item in re.findall(r"\b\d+\b", list_body("yState"))]
+    door_events = [
+        int(item)
+        for item in re.findall(r"\b\d+\b", list_body("doorEventExists"))
+    ]
+
+    assert len(timestamps) == len(probabilities) == len(y_state) == len(door_events) == 1849
+    assert timestamps[0] == "2026-04-20T15:14:50"
+    assert timestamps[1340] == "2026-04-25T04:19:50"
+    assert timestamps[1547] == "2026-04-25T20:59:50"
+    assert timestamps[-1] == "2026-04-26T21:21:41"
+    assert probabilities[0] == 0.8863
+    assert probabilities[1340] == 0.9098
+    assert probabilities[1454] == 0.9412
+    assert probabilities[1468] == 0.4157
+    assert probabilities[1480] == 0.9922
+    assert probabilities[1487] == 0.4275
+    assert probabilities[1513] == 0.9882
+    assert probabilities[1547] == 0.9686
+    assert y_state[1468] == 0
+    assert y_state[1480] == 1
+    assert door_events[1468] == 1
+    assert door_events[1480] == 1
+
 
 def test_temperature_usecase_reference_layout_css(client):
     resp = client.get("/app.css")
@@ -439,6 +692,10 @@ def test_temperature_usecase_reference_layout_css(client):
     assert ".temperature-summary-row" in resp.text
     assert ".temperature-input-events-panel" in resp.text
     assert ".temperature-usecase-result-ready .temperature-anomaly-graph svg" in resp.text
+    assert ".temperature-occupancy-graph" in resp.text
+    assert ".temperature-occupancy-prob-path" in resp.text
+    assert ".temperature-occupancy-event-tick" in resp.text
+    assert ".temperature-live-chart .temperature-occupancy-spark" in resp.text
     assert 'grid-template-areas:\n      "metrics"\n      "events";' in resp.text
 
 
@@ -1508,6 +1765,127 @@ def test_temperature_anomaly_usecase_infer_endpoint_can_skip_llm():
     assert body["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
         "temperature_forecast_band_anomaly"
     )
+
+
+def test_temperature_segment_description_endpoint_uses_configured_llm():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "10:30~10:40",
+            "duration_text": "10분",
+            "direction": "drop",
+            "observed_min": 19.2,
+            "observed_max": 19.6,
+            "max_breach_delta_c": 1.4,
+            "severity": "warning",
+            "severity_reason": "예측 하한보다 낮은 온도가 이어졌습니다.",
+        },
+        "assessment": {
+            "series_id": "living",
+            "series_name": "temperature_living",
+            "band": {"basis_label": "TSFM 예측 구간"},
+        },
+    }
+
+    with TestClient(app) as test_client:
+        start_resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+        end_resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json={**payload, "phase": "end"},
+        )
+
+    assert start_resp.status_code == 200
+    body = start_resp.json()
+    assert body["phase"] == "start"
+    assert body["segment_id"] == "segment_cold"
+    assert body["fallback"] is False
+    assert body["llm"]["status"] == "generated"
+    assert body["llm"]["provider"] == "fake"
+    assert "이상 시작" in body["text_description"]
+    assert "10:30~10:40" in body["text_description"]
+    assert "19.2~19.6 °C" in body["text_description"]
+    assert "하락 방향으로 기준보다 최대 1.4 °C" in body["text_description"]
+    assert end_resp.status_code == 200
+    end_body = end_resp.json()
+    assert end_body["phase"] == "end"
+    assert end_body["fallback"] is False
+    assert "이상 종료" in end_body["text_description"]
+    assert "19.2~19.6 °C" in end_body["text_description"]
+    assert end_body["llm"]["extra"]["segment_validation"]["status"] == "ok"
+
+
+def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text():
+    from tsfm_playground.llm import LlmResult
+
+    class BadSegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="bad-segment",
+                text="이상온도 설명입니다.",
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "10:30~10:40",
+            "direction": "drop",
+            "observed_min": 19.2,
+            "observed_max": 19.6,
+            "max_breach_delta_c": 1.4,
+        },
+        "assessment": {"band": "malformed"},
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = BadSegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is True
+    assert body["text_description"].startswith(
+        "10:30~10:40에 temperature_living 이상온도 구간이 시작되었습니다."
+    )
+    assert "정상 기준 구간 대비 하락 방향으로 기준보다 최대 1.4 °C" in body[
+        "text_description"
+    ]
+    validation = body["llm"]["extra"]["segment_validation"]
+    assert validation["status"] == "fallback"
+    assert validation["reason"] == "missing_required_exact_values"
+    assert validation["missing"] == [
+        "phase_label",
+        "time_range",
+        "observed_temperature",
+        "temperature_deviation",
+    ]
 
 
 def test_temperature_anomaly_forecast_request_regularizes_irregular_context_timestamps():
