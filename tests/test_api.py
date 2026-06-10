@@ -80,18 +80,21 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-temperature-event-lane" in resp.text
-    assert "forecast_utils.js?v=20260610-temperature-event-lane" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-event-lane" in resp.text
-    assert "occupancy_probability_demo.js?v=20260610-temperature-event-lane" in resp.text
-    assert "app.js?v=20260610-temperature-event-lane" in resp.text
-    assert "temperature_anomaly_playback_utils.js?v=20260610-temperature-event-lane" in resp.text
+    assert "app.css?v=20260610-temperature-realtime-default" in resp.text
+    assert "forecast_utils.js?v=20260610-temperature-realtime-default" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-realtime-default" in resp.text
+    assert "occupancy_probability_demo.js?v=20260610-temperature-realtime-default" in resp.text
+    assert "app.js?v=20260610-temperature-realtime-default" in resp.text
+    assert (
+        "temperature_anomaly_playback_utils.js?v=20260610-temperature-realtime-default"
+        in resp.text
+    )
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-temperature-event-lane" in resp.text
+    assert "occupancy_utils.js?v=20260610-temperature-realtime-default" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -516,7 +519,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "renderTemperatureAnomalyPanel(response, { playback: true })" in resp.text
     assert "renderTemperatureRealtimePane" in resp.text
     assert "appendTemperatureSummaryContent" in resp.text
-    assert 'temperatureAnomalyView: "summary"' in resp.text
+    assert "TEMPERATURE_SEGMENT_MODE_VISIBLE = false" in resp.text
+    assert "TEMPERATURE_DEFAULT_ANOMALY_VIEW = TEMPERATURE_SEGMENT_MODE_VISIBLE" in resp.text
+    assert "temperatureAnomalyView: TEMPERATURE_DEFAULT_ANOMALY_VIEW" in resp.text
     assert "temperature-usecase-realtime" in resp.text
     assert "temperature-realtime-surface" in resp.text
     assert "temperature-live-card" in resp.text
@@ -550,12 +555,16 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "usecase-card-with-modes" in resp.text
     assert "usecase-card-default" in resp.text
     assert "selectTemperatureAnomalyDefault(usecase)" in resp.text
-    assert 'setTemperatureAnomalyView("summary"' in resp.text
+    assert 'setTemperatureAnomalyView("realtime"' in resp.text
     assert "const previous = selectedTemperatureAnomalyView();" in resp.text
     assert "previous !== selected" in resp.text
     assert "options.reloadDemo !== false" in resp.text
     assert "loadUsecaseDemo();" in resp.text
     assert 'item.setAttribute("aria-pressed"' in resp.text
+    assert (
+        'if (usecase?.id !== "temperature_anomaly" || !TEMPERATURE_SEGMENT_MODE_VISIBLE) '
+        "return null;"
+    ) in resp.text
     assert "setTemperatureAnomalyView(view" in resp.text
     assert "구간 탐지" in resp.text
     assert "실시간 탐지" in resp.text

@@ -10,6 +10,11 @@ if (!temperaturePlaybackUtils) {
   throw new Error("temperature_anomaly_playback_utils.js failed to load.");
 }
 
+const TEMPERATURE_SEGMENT_MODE_VISIBLE = false;
+const TEMPERATURE_DEFAULT_ANOMALY_VIEW = TEMPERATURE_SEGMENT_MODE_VISIBLE
+  ? "summary"
+  : "realtime";
+
 const state = {
   nextSeriesId: 1,
   series: [],
@@ -24,7 +29,7 @@ const state = {
   usecaseStreamingLlm: false,
   occStream: null,
   temperaturePlayback: null,
-  temperatureAnomalyView: "summary",
+  temperatureAnomalyView: TEMPERATURE_DEFAULT_ANOMALY_VIEW,
   usecaseStreamAbort: null,  // AbortController for the in-flight usecase stream (occupancy live-cancel)
   isForecasting: false,
   isRunningUsecase: false,
@@ -3962,12 +3967,14 @@ function renderUsecaseCards() {
     return;
   }
   state.usecases.forEach((usecase) => {
-    const card = document.createElement(usecase.id === "temperature_anomaly" ? "div" : "button");
+    const isTemperatureAnomaly = usecase.id === "temperature_anomaly";
+    const showTemperatureModes = isTemperatureAnomaly && TEMPERATURE_SEGMENT_MODE_VISIBLE;
+    const card = document.createElement(showTemperatureModes ? "div" : "button");
     if (card.tagName === "BUTTON") card.type = "button";
     card.className = "usecase-card";
     if (usecase.id === state.activeUsecaseId) card.classList.add("active");
     let defaultButton = null;
-    if (usecase.id === "temperature_anomaly") {
+    if (showTemperatureModes) {
       card.classList.add("usecase-card-with-modes");
       card.setAttribute("role", "group");
       card.setAttribute("aria-label", `${usecase.title} 표시 방식 선택`);
@@ -3976,8 +3983,13 @@ function renderUsecaseCards() {
       defaultButton.type = "button";
       defaultButton.className = "usecase-card-default";
       defaultButton.disabled = isBusy();
-      defaultButton.setAttribute("aria-label", `${usecase.title} 구간 탐지로 선택`);
+      defaultButton.setAttribute("aria-label", `${usecase.title} 실시간 탐지로 선택`);
       defaultButton.addEventListener("click", () => {
+        selectTemperatureAnomalyDefault(usecase);
+      });
+    } else if (isTemperatureAnomaly) {
+      card.disabled = isBusy();
+      card.addEventListener("click", () => {
         selectTemperatureAnomalyDefault(usecase);
       });
     } else {
@@ -4013,15 +4025,15 @@ function renderUsecaseCards() {
 function selectTemperatureAnomalyDefault(usecase) {
   if (isBusy() || usecase?.id !== "temperature_anomaly") return;
   if (state.activeUsecaseId !== usecase.id) {
-    setTemperatureAnomalyView("summary", { renderCards: false, renderResult: false });
+    setTemperatureAnomalyView("realtime", { renderCards: false, renderResult: false });
     activateUsecase(usecase.id, { loadDemo: true });
     return;
   }
-  setTemperatureAnomalyView("summary");
+  setTemperatureAnomalyView("realtime");
 }
 
 function renderUsecaseCardModes(usecase) {
-  if (usecase?.id !== "temperature_anomaly") return null;
+  if (usecase?.id !== "temperature_anomaly" || !TEMPERATURE_SEGMENT_MODE_VISIBLE) return null;
   const modes = document.createElement("div");
   modes.className = "usecase-card-modes";
   modes.setAttribute("aria-label", "이상 온도 탐지 표시 방식");
@@ -5588,12 +5600,17 @@ function temperaturePlaybackState(response = null) {
 }
 
 function selectedTemperatureAnomalyView() {
-  return state.temperatureAnomalyView === "summary" ? "summary" : "realtime";
+  if (TEMPERATURE_SEGMENT_MODE_VISIBLE && state.temperatureAnomalyView === "summary") {
+    return "summary";
+  }
+  return "realtime";
 }
 
 function setTemperatureAnomalyView(view, options = {}) {
   const previous = selectedTemperatureAnomalyView();
-  const selected = view === "summary" ? "summary" : "realtime";
+  const selected = view === "summary" && TEMPERATURE_SEGMENT_MODE_VISIBLE
+    ? "summary"
+    : "realtime";
   state.temperatureAnomalyView = selected;
   if (
     previous !== selected
