@@ -2521,15 +2521,25 @@ label textarea {
 }
 .occ-spark-gt .occ-gt-occupied { fill: var(--accent, #2866cc); opacity: 0.16; }
 .occupancy-follow-sensorwin { min-height: 0; }
+/* sensor rows: each spark spans the FULL window width — pixel-identical to the 재실/귀가·외출 windows above,
+   so all three windows advance at exactly the same on-screen speed and the same timestamp aligns vertically.
+   The device name overlays the plot as a translucent chip (it no longer steals a 58px column), and the
+   scrollbar is hidden so no gutter eats into the plot width (wheel/trackpad still scrolls; the row-count
+   badge + the half-cut last row signal more content). */
 .occupancy-follow-sensor-rows {
-  display: flex; flex-direction: column; gap: 3px; max-height: 92px; overflow-y: auto; padding-right: 4px;
+  display: flex; flex-direction: column; gap: 3px; max-height: 96px; overflow-y: auto;
+  scrollbar-width: none;
 }
-.occ-follow-sensor-row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 6px; }
+.occupancy-follow-sensor-rows::-webkit-scrollbar { display: none; }
+.occ-follow-sensor-row { position: relative; }
 .occ-follow-sensor-rowname {
-  font-size: 0.66rem; color: var(--muted, #657386); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis;
+  position: absolute; top: 1px; left: 0; z-index: 1; pointer-events: none;
+  font-size: 0.6rem; line-height: 1.2; color: var(--muted, #657386);
+  padding: 0 4px; border-radius: 4px;
+  background: color-mix(in srgb, var(--panel-bg, #fff) 72%, transparent);
+  max-width: 70%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.occ-follow-sensor-spark { height: 16px; }
+.occ-follow-sensor-spark { height: 18px; }
 .occ-follow-sensor-empty { font-size: 0.72rem; color: var(--muted, #657386); padding: 6px 0; }
 @media (prefers-reduced-motion: reduce) {
   .occupancy-follow-val { transition: none; }
