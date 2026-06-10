@@ -1795,7 +1795,7 @@ textarea {
   display: grid;
   gap: 6px;
   min-height: 34px;
-  max-height: 280px;
+  max-height: 420px;
   overflow: auto;
 }
 

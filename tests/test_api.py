@@ -192,7 +192,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert ".temperature-usecase-realtime {\n  grid-template-columns: minmax(0, 1fr);" in resp.text
     assert ".temperature-usecase-realtime .usecase-metrics {\n  display: none;" in resp.text
     assert ".temperature-stream-description {\n  grid-column: 1 / -1;" in resp.text
-    assert "max-height: 280px;" in resp.text
+    assert "max-height: 420px;" in resp.text
     assert ".temperature-playback-cursor" in resp.text
     assert ".temperature-segment-row.is-active" in resp.text
     assert ".temperature-view-tabs" not in resp.text
