@@ -3493,7 +3493,7 @@ function setupOccupancyExpand() {
     region.classList.toggle("occupancy-region--expanded", on);
     if (on) {
       region.setAttribute("role", "region");
-      region.setAttribute("aria-label", "\uc7ac\uc2e4/\ube44\uc7ac\uc2e4 \ud0c0\uc784\ub77c\uc778 \ud655\ub300");
+      region.setAttribute("aria-label", "\uc7ac\uc2e4/\ubd80\uc7ac \ud0c0\uc784\ub77c\uc778 \ud655\ub300");
     } else {
       region.removeAttribute("role");
       region.removeAttribute("aria-label");
@@ -3821,7 +3821,7 @@ function renderOccupancyInspect(idx) {
   if (!(idx >= 0 && idx < n)) { card.hidden = true; return; }
   const at = (col) => (col && col[idx] != null ? col[idx] : null);
   const num = (v, d) => (v == null ? "--" : Number(v).toFixed(d == null ? 3 : d));
-  const occWord = (v) => (v != null && v >= 0.5 ? "\uc7ac\uc2e4" : "\ube44\uc7ac\uc2e4");
+  const occWord = (v) => (v != null && v >= 0.5 ? "\uc7ac\uc2e4" : "\ubd80\uc7ac");
   const EVKO = { stay: "None", enter: "\uadc0\uac00", leave: "\uc678\ucd9c" };
   const evName = (s) => (s == null ? "--" : (EVKO[String(s)] || String(s)));
   const el = (tag, cls, txt) => {
@@ -4646,7 +4646,7 @@ function updateOccupancyStatusCard(idx) {
     stateEl.classList.toggle("is-occupied", occupied);
     stateEl.classList.toggle("is-vacant", !occupied);
     const w = stateEl.querySelector(".occ-status__word");
-    if (w) w.textContent = p == null ? "--" : (occupied ? "\uc7ac\uc2e4" : "\ube44\uc7ac\uc2e4");
+    if (w) w.textContent = p == null ? "--" : (occupied ? "\uc7ac\uc2e4" : "\ubd80\uc7ac");
   }
   const note = card.querySelector(".occ-status__confnote");
   if (note) note.textContent = conf == null ? "--" : `\ud655\uc2e0\ub3c4 ${U.confidenceLabel(conf)}`;
@@ -4677,7 +4677,7 @@ function updateOccupancyStatusCard(idx) {
     badge.classList.toggle("is-playing", !!pb.playing);
   }
   card.classList.toggle("is-live", !!pb.playing);   // breathing LIVE dot only while playing
-  // state-flip pulse (\uc7ac\uc2e4 <-> \ube44\uc7ac\uc2e4)
+  // state-flip pulse (\uc7ac\uc2e4 <-> \ubd80\uc7ac)
   if (pb.lastStatusState !== null && pb.lastStatusState !== occupied) {
     card.classList.remove("is-flip");
     void card.offsetWidth;

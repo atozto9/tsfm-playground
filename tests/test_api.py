@@ -66,15 +66,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-occupancy-feedback" in resp.text
-    assert "forecast_utils.js?v=20260610-occupancy-feedback" in resp.text
-    assert "app.js?v=20260610-occupancy-feedback" in resp.text
+    assert "app.css?v=20260610-occupancy-feedback2" in resp.text
+    assert "forecast_utils.js?v=20260610-occupancy-feedback2" in resp.text
+    assert "app.js?v=20260610-occupancy-feedback2" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-occupancy-feedback" in resp.text
+    assert "occupancy_utils.js?v=20260610-occupancy-feedback2" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
