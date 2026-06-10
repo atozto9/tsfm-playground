@@ -164,11 +164,11 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text
-    assert "POWER_DEMO_CONTEXT_END = 231" in resp.text
+    assert "POWER_DEMO_CONTEXT_END = 320" in resp.text
     assert (
         "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
     )
-    assert "POWER_DEMO_HORIZON = 12" in resp.text
+    assert "POWER_DEMO_HORIZON = 14" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
     assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text
     assert "contextStart: POWER_DEMO_CONTEXT_START" in resp.text
@@ -176,8 +176,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "targetStart: POWER_DEMO_TARGET_START" in resp.text
     assert "targetEnd: POWER_DEMO_TARGET_END" in resp.text
     assert "year: 2025" in resp.text
-    assert "month: 8" in resp.text
-    assert "current_day: 19" in resp.text
+    assert "month: 11" in resp.text
+    assert "current_day: 16" in resp.text
     assert "status-badge-tooltip" in resp.text
     assert "node.tabIndex = 0" in resp.text
     assert 'critical: "위험"' in resp.text
