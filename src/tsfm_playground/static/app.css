@@ -3029,13 +3029,13 @@ label textarea {
 .occupancy-device-group:hover { border-color: var(--accent, #2866cc); }
 /* collapsible sensor-select panel (default closed) */
 .occupancy-sensor-panel {
-  display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+  display: flex; flex-direction: column; gap: 6px; align-items: stretch; justify-content: center;
   width: 100%; min-width: 0; box-sizing: border-box;
   padding: 8px 12px; border: 1px solid var(--border, #d0d7e2); border-radius: 8px;
   background: var(--panel-alt, rgba(127, 127, 127, 0.06));
 }
 .occupancy-sensor-toggle-btn {
-  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; width: 100%; min-width: 0;
   font-size: 12px; padding: 4px 11px; border-radius: 7px;
   border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
   color: var(--muted, #657386); transition: color 120ms, border-color 120ms;
@@ -3335,6 +3335,12 @@ label textarea {
 .occ-status__tick.occ-tick--2 { color: var(--ok, #238a57); }
 .occ-status__tick.occ-tick--1 { color: var(--err, #bd3e49); }
 .occ-status__tick.is-quiet { background: transparent; }
+.occ-status__striplegend {
+  font-size: 0.62rem; color: var(--muted, #657386); opacity: 0.85; margin-top: 2px;
+  letter-spacing: 0.01em;
+}
+.occ-status__striplegend .occ-lgd-enter { color: var(--ok, #238a57); }
+.occ-status__striplegend .occ-lgd-leave { color: var(--err, #bd3e49); }
 .occ-status__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; }
 .occ-status__clock { font-size: 12px; color: var(--muted, #657386); font-variant-numeric: tabular-nums; }
 .occ-status__badge {
@@ -3552,14 +3558,24 @@ label textarea {
 }
 .occupancy-controls-host {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   align-items: stretch;
   min-width: 0;
 }
-.occupancy-controls-host > .occupancy-playback,
-.occupancy-controls-host > .occupancy-decode-seg { grid-column: 1 / -1; }
-@media (max-width: 900px) {
+.occupancy-controls-host > .occupancy-playback { grid-column: 1 / -1; }
+/* the decode segment becomes a finished box matching 센서 선택 / 보기 옵션 (only inside the host) */
+.occupancy-controls-host > .occupancy-decode-seg {
+  width: 100%; min-width: 0; box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border: 1px solid var(--border, #d0d7e2); border-radius: 8px;
+  background: var(--panel-alt, rgba(127, 127, 127, 0.06));
+}
+.occupancy-controls-host > .occupancy-decode-seg .occupancy-decode-chips {
+  flex-wrap: wrap;   /* the chips pill must wrap inside its third rather than bleed */
+  min-width: 0;
+}
+@media (max-width: 1000px) {
   .occupancy-controls-host { grid-template-columns: minmax(0, 1fr); }
 }
 .occupancy-main-panel .occupancy-playback {
@@ -3642,8 +3658,10 @@ label textarea {
 /* Unified occupancy "보기 옵션" box — input sensors + GT toggles */
 .occupancy-options {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   width: 100%; min-width: 0; box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid var(--border, #d0d7e2);

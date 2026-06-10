@@ -6815,10 +6815,15 @@ function renderOccupancyControls(response) {
           return;
         }
         occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
-        renderOccupancySensors();      // live preview: the device ROW appears/disappears immediately
-        buildFollowSensorRows();       // ...and the follow-card sparkline rows track the selection too
-        syncOccupancyPlayButton();     // a pending combo turns the play button into "재생 · 새 조합 적용"
-        setStatus("센서 조합 선택됨 · ▶ 재생을 누르면 이 조합의 예측으로 재생됩니다.", "ok");
+        // INSTANT apply (first-time-user friendly): the toggle re-infers right away and the playback
+        // position/state survive the swap — mid-play keeps playing the NEW combo from the same spot.
+        // Rapid toggles: keep the FIRST snapshot (the in-flight run may have reset pb meanwhile).
+        const pbNow = occupancyPlaybackState();
+        const prevRes = occState.comboResume;
+        occState.comboResume = prevRes
+          || { frac: pbNow.frac || 0, playing: !!pbNow.playing, reveal: !!pbNow.revealActive };
+        setStatus("선택한 센서 조합 적용 중…", "ok");
+        runSelectedUsecase({ keepComboResume: true });
       });
       const txt = document.createElement("span");
       txt.textContent = label;
@@ -7407,12 +7412,19 @@ function initOccupancyPlayback() {
   pb.lastRevealIdx = -1;
   pb.lastTickRange = null;   // a rebuild restored full-range ticks -> force the next frame to re-assert them
   pb.lastAxisRangeKey = null;
-  if (occupancyState().autoplayAfterRun && !pb.playing && !isBusy()) {
-    occupancyState().autoplayAfterRun = false;   // the ▶ 재생 that triggered the combo run continues here
-    pb.frac = 0;
-    pb.revealActive = true;
-    pb.lastRevealIdx = -1;
-    pb.playing = true;
+  const occSt = occupancyState();
+  if (!isBusy() && (occSt.comboResume || (occSt.autoplayAfterRun && !pb.playing))) {
+    const res = occSt.comboResume;               // checkbox swap: restore position + playing state
+    occSt.comboResume = null;
+    const fromPlayBtn = occSt.autoplayAfterRun;  // ▶ 재생-with-pending fallback: start from 0
+    occSt.autoplayAfterRun = false;
+    if (!res || res.playing || res.reveal) {   // pre-play toggle: leave the park-at-end full curve
+      const maxFrac = pb.timeline ? pb.timeline.n - 1 : 0;
+      pb.frac = res ? Math.max(0, Math.min(res.frac, maxFrac)) : 0;
+      pb.revealActive = true;
+      pb.lastRevealIdx = -1;
+      pb.playing = res ? res.playing : !!fromPlayBtn;
+    }
   }
   applyOccupancyFrame();
   syncOccupancyPlayButton();
@@ -7861,6 +7873,7 @@ function buildOccupancyStatusCard() {
       + '<div class="occ-status__event" aria-live="polite">--</div>'
       + '<div class="occ-status__chips"></div>'
       + '<div class="occ-status__strip" title="\ucd5c\uadfc \ubb38 \uc774\ubca4\ud2b8: \uc2dc\uac01 \u00b7 \uc815\ub2f5 \ub77c\ubca8 \u00b7 \ubaa8\ub378 \uc608\uce21 \uc77c\uce58(\u2713)/\ubd88\uc77c\uce58(\u2717)"></div>'
+      + '<div class="occ-status__striplegend">\u2713 \uc608\uce21 \uc77c\uce58 \u00b7 \u2717 \ubd88\uc77c\uce58 \u00b7 <span class="occ-lgd-enter">\uadc0\uac00</span>\u00b7<span class="occ-lgd-leave">\uc678\ucd9c</span>\u00b7\ubb38\uc5f4\ub9bc</div>'
       + '<div class="occ-status__foot"><span class="occ-status__badge">\uc77c\uc2dc\uc815\uc9c0</span></div>'
       + '<div class="occ-status__toast" aria-live="assertive" hidden></div>';
     card.dataset.built = "1";
@@ -10394,6 +10407,9 @@ async function runSelectedUsecase(options = {}) {
   // P15-M3: a new run (incl. a decode-mode / sensor-combo switch, which re-enters here) must ABORT
   // any stream still in flight -> the server sees the disconnect and stops the previous LIVE decode.
   abortUsecaseStream();
+  // only a combo-apply run may carry a playback-resume snapshot; any other run clears a stale one
+  // (an aborted/failed combo run would otherwise teleport a LATER unrelated run's playback)
+  if (!options.keepComboResume) occupancyState().comboResume = null;
   resetTemperaturePlayback();
   // P15-M3: a run token so an aborted PREVIOUS run (whose await rejects after we already started this
   // one) cannot clobber the newer run's shared state in its catch/finally below.
