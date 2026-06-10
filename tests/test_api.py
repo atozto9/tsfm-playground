@@ -80,15 +80,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260611-occ-combo1" in resp.text
-    assert "forecast_utils.js?v=20260611-occ-combo1" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260611-occ-combo1" in resp.text
-    assert "occupancy_probability_demo.js?v=20260611-occ-combo1" in resp.text
-    assert "temperature_tmp_1_demo.js?v=20260611-occ-combo1" in resp.text
-    assert "temperature_occupancy_probability_demo.js?v=20260611-occ-combo1" in resp.text
-    assert "app.js?v=20260611-occ-combo1" in resp.text
+    assert "app.css?v=20260611-occ-combo2" in resp.text
+    assert "forecast_utils.js?v=20260611-occ-combo2" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260611-occ-combo2" in resp.text
+    assert "occupancy_probability_demo.js?v=20260611-occ-combo2" in resp.text
+    assert "temperature_tmp_1_demo.js?v=20260611-occ-combo2" in resp.text
+    assert "temperature_occupancy_probability_demo.js?v=20260611-occ-combo2" in resp.text
+    assert "app.js?v=20260611-occ-combo2" in resp.text
     assert (
-        "temperature_anomaly_playback_utils.js?v=20260611-occ-combo1"
+        "temperature_anomaly_playback_utils.js?v=20260611-occ-combo2"
         in resp.text
     )
     assert 'id="forecast-controls-details"' in resp.text
@@ -96,7 +96,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260611-occ-combo1" in resp.text
+    assert "occupancy_utils.js?v=20260611-occ-combo2" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'class="occupancy-main-panel"' in resp.text
     assert 'class="occupancy-side-panel"' in resp.text
@@ -303,12 +303,12 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert resp.status_code == 200
     assert "function renderOccupancyReadyState()" in resp.text
     assert "gd.hidden = false;" in resp.text
-    assert "a combo change re-infers immediately (parity with the decode chips)" in resp.text
+    assert "function occupancyComboPending" in resp.text
     assert "occupancy-decode-seg" in resp.text
     assert "occupancy-decode-chip" in resp.text
     assert "host.insertBefore(pbRow, host.firstChild);" in resp.text
     assert "const lab = code === 2" in resp.text
-    assert ': "None";' in resp.text
+    assert ': "\\ubb38\\uc5f4\\ub9bc";' in resp.text  # strip GT label: plain door-open
     assert "usecase-description-note-label" in resp.text
     assert "function appendUsecaseDescriptionLine" in resp.text
     assert 'const marker = "[참고]";' in resp.text

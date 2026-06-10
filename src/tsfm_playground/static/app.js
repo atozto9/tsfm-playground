@@ -6745,6 +6745,13 @@ function renderOccupancyControls(response) {
   const allIds = sensors.map((s) => s.type_id).sort((a, b) => a - b);
   const availableCombos = occ.available_combos || [];
   const deviceState = occState.deviceState || (occState.deviceState = {});
+  if (!occState.comboDefaultsApplied) {   // first render: 스위치(cap 6)는 기본 제외 (state.sensorTypeIds와 일치)
+    occState.comboDefaultsApplied = true;
+    sensors.forEach((s) => {
+      if (s.type_id !== 6) return;
+      (s.devices || []).forEach((d) => { if (deviceState[d] === undefined) deviceState[d] = false; });
+    });
+  }
   // M-rev: sensor selection lives in a collapsible panel (default CLOSED) -> a clean toolbar; expand to pick.
   const sensorPanel = document.createElement("div");
   sensorPanel.className = "occupancy-sensor-panel";
@@ -6803,8 +6810,10 @@ function renderOccupancyControls(response) {
           return;
         }
         occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
-        renderOccupancySensors();  // re-plot so this device's ROW appears/disappears live
-        runSelectedUsecase();      // a combo change re-infers immediately (parity with the decode chips)
+        renderOccupancySensors();      // live preview: the device ROW appears/disappears immediately
+        buildFollowSensorRows();       // ...and the follow-card sparkline rows track the selection too
+        syncOccupancyPlayButton();     // a pending combo turns the play button into "재생 · 새 조합 적용"
+        setStatus("센서 조합 선택됨 · ▶ 재생을 누르면 이 조합의 예측으로 재생됩니다.", "ok");
       });
       const txt = document.createElement("span");
       txt.textContent = label;
@@ -6833,6 +6842,11 @@ function renderOccupancyControls(response) {
       teardownOccupancyPlayback();
       updateFollowPill();
     } else {
+      if (occupancyComboPending()) {   // 선택 → 확정: ▶ 재생이 새 조합을 추론하고 끝나는 즉시 자동 재생한다
+        occupancyState().autoplayAfterRun = true;
+        runSelectedUsecase();
+        return;
+      }
       if (pb.timeline && pb.frac >= pb.timeline.n - 1) pb.frac = 0;
       pb.revealActive = true;     // stream-reveal mode: clip prediction traces to the cursor
       pb.lastRevealIdx = -1;
@@ -7388,6 +7402,13 @@ function initOccupancyPlayback() {
   pb.lastRevealIdx = -1;
   pb.lastTickRange = null;   // a rebuild restored full-range ticks -> force the next frame to re-assert them
   pb.lastAxisRangeKey = null;
+  if (occupancyState().autoplayAfterRun && !pb.playing && !isBusy()) {
+    occupancyState().autoplayAfterRun = false;   // the ▶ 재생 that triggered the combo run continues here
+    pb.frac = 0;
+    pb.revealActive = true;
+    pb.lastRevealIdx = -1;
+    pb.playing = true;
+  }
   applyOccupancyFrame();
   syncOccupancyPlayButton();
   if (pb.playing) {
@@ -7745,13 +7766,28 @@ function occupancyPlaybackTick(now) {
   pb.rafId = requestAnimationFrame(occupancyPlaybackTick);
 }
 
+// True when the 센서 선택 differs from the combo that produced the CURRENT on-screen prediction —
+// the select-then-play flow: picking sensors only marks intent; ▶ 재생 applies it (re-infer + autoplay).
+function occupancyComboPending() {
+  const r = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  if (!r) return false;
+  const all = (r.sensors || []).map((s) => s.type_id).sort((x, y) => x - y);
+  const act = ((r.active_combo && r.active_combo.length) ? r.active_combo : all).slice().sort((x, y) => x - y);
+  const sel = occupancyState().sensorTypeIds;
+  const want = ((sel && sel.length) ? sel : all).slice().sort((x, y) => x - y);
+  return act.join("-") !== want.join("-");
+}
+
 function syncOccupancyPlayButton() {
   const btn = $("occupancy-play-btn");
   if (!btn) return;
   const pb = occupancyPlaybackState();
-  btn.textContent = pb.playing ? "⏸ 일시정지" : "▶ 재생";
+  const pending = !pb.playing && occupancyComboPending();
+  btn.textContent = pb.playing ? "⏸ 일시정지" : (pending ? "▶ 재생 · 새 조합 적용" : "▶ 재생");
   btn.setAttribute("aria-pressed", pb.playing ? "true" : "false");
   btn.classList.toggle("is-playing", pb.playing);
+  btn.classList.toggle("is-pending", pending);
 }
 
 function updateOccupancyReadout(index) {
@@ -7819,7 +7855,7 @@ function buildOccupancyStatusCard() {
       + '<span class="occ-status__summary">--</span></div>'
       + '<div class="occ-status__event" aria-live="polite">--</div>'
       + '<div class="occ-status__chips"></div>'
-      + '<div class="occ-status__strip"></div>'
+      + '<div class="occ-status__strip" title="\ucd5c\uadfc \ubb38 \uc774\ubca4\ud2b8: \uc2dc\uac01 \u00b7 \uc815\ub2f5 \ub77c\ubca8 \u00b7 \ubaa8\ub378 \uc608\uce21 \uc77c\uce58(\u2713)/\ubd88\uc77c\uce58(\u2717)"></div>'
       + '<div class="occ-status__foot"><span class="occ-status__badge">\uc77c\uc2dc\uc815\uc9c0</span></div>'
       + '<div class="occ-status__toast" aria-live="assertive" hidden></div>';
     card.dataset.built = "1";
@@ -7897,7 +7933,7 @@ function updateOccupancyStatusCard(idx) {
   const clockEl = card.querySelector(".occ-status__clock");
   if (clockEl) {
     const ts = sc.timestamp && sc.timestamp[idx] != null ? String(sc.timestamp[idx]) : "";
-    clockEl.textContent = ts.length >= 16 ? ts.slice(11, 16) : ts;
+    clockEl.textContent = ts.length >= 16 ? ts.slice(0, 16) : ts;   // YYYY-MM-DD HH:MM for analysis
   }
   const badge = card.querySelector(".occ-status__badge");
   if (badge) {
@@ -7965,11 +8001,16 @@ function updateOccupancyStatusCard(idx) {
       const code = pb.doorEvent[d] || 0;
       const ts = sc.timestamp && sc.timestamp[d] != null ? String(sc.timestamp[d]) : "";
       const hm = ts.length >= 16 ? ts.slice(11, 16) : "";
-      const lab = code === 2 ? "\uadc0\uac00" : code === 1 ? "\uc678\ucd9c" : "None";
+      const lab = code === 2 ? "\uadc0\uac00" : code === 1 ? "\uc678\ucd9c" : "\ubb38\uc5f4\ub9bc";
       const ce = sc.correct_event && sc.correct_event[d] != null ? Number(sc.correct_event[d]) : null;
       const ccls = ce == null ? "" : (ce >= 0.5 ? " is-ok" : " is-bad");
       const mark = ce == null ? "" : (ce >= 0.5 ? " \u2713" : " \u2717");
-      recent.push(`<span class="occ-status__tick occ-tick--${code}${ccls}">${hm} ${lab}${mark}</span>`);
+      const predRaw = sc.pred_event_name && sc.pred_event_name[d] != null ? String(sc.pred_event_name[d]) : "";
+      const PRED_KO = { enter: "\uadc0\uac00", leave: "\uc678\ucd9c", stay: "\uc774\ubca4\ud2b8 \uc5c6\uc74c" };
+      const predKo = PRED_KO[predRaw] || predRaw || "--";
+      const verdict = ce == null ? "" : (ce >= 0.5 ? " \u2014 \uc77c\uce58" : " \u2014 \ubd88\uc77c\uce58");
+      const tip = `${ts} \u00b7 \uc815\ub2f5 ${lab} / \uc608\uce21 ${predKo}${verdict}`;
+      recent.push(`<span class="occ-status__tick occ-tick--${code}${ccls}" title="${tip}">${hm} ${lab}${mark}</span>`);
     }
     stripEl.innerHTML = recent.length
       ? recent.reverse().join("")
@@ -10318,7 +10359,8 @@ function withPowerRangeTariffPeriod(usecaseId, body) {
 function occupancyState() {
   if (!state.occupancy) {
     state.occupancy = {
-      decodeMode: "door_reset", sensorTypeIds: null, showSensors: true, sensorCache: null,
+      decodeMode: "door_reset", sensorTypeIds: [0, 1, 2, 3, 4, 5], showSensors: true, sensorCache: null,
+      comboDefaultsApplied: false, autoplayAfterRun: false,
       sensorPanelOpen: false, timelineOpen: false,
       showGroundTruth: true,
     };

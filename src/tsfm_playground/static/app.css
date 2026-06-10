@@ -3028,7 +3028,12 @@ label textarea {
 .occupancy-device-group { transition: border-color 120ms, box-shadow 120ms; }
 .occupancy-device-group:hover { border-color: var(--accent, #2866cc); }
 /* collapsible sensor-select panel (default closed) */
-.occupancy-sensor-panel { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.occupancy-sensor-panel {
+  display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+  width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 8px 12px; border: 1px solid var(--border, #d0d7e2); border-radius: 8px;
+  background: var(--panel-alt, rgba(127, 127, 127, 0.06));
+}
 .occupancy-sensor-toggle-btn {
   display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
   font-size: 12px; padding: 4px 11px; border-radius: 7px;
@@ -3072,6 +3077,10 @@ label textarea {
 .occupancy-timeline-toggle:hover { color: var(--text, #172033); border-color: var(--accent, #2866cc); }
 .occupancy-timeline-toggle .occ-tl-caret { display: inline-block; transition: transform 150ms ease; }
 .occupancy-timeline-toggle.is-open .occ-tl-caret { transform: rotate(90deg); }
+.occupancy-play-btn.is-pending {
+  border-color: var(--accent, #2866cc); color: var(--accent, #2866cc);
+  box-shadow: inset 0 0 0 1px var(--accent, #2866cc);
+}
 .occupancy-chart[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .occupancy-timeline-toggle, .occupancy-timeline-toggle .occ-tl-caret { transition: none; }
@@ -3217,7 +3226,7 @@ label textarea {
    scrollbar is hidden so no gutter eats into the plot width (wheel/trackpad still scrolls; the row-count
    badge + the half-cut last row signal more content). */
 .occupancy-follow-sensor-rows {
-  display: flex; flex-direction: column; gap: 3px; max-height: 96px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 3px; max-height: 134px; overflow-y: auto;
   scrollbar-width: none;
 }
 .occupancy-follow-sensor-rows::-webkit-scrollbar { display: none; }
@@ -3542,11 +3551,16 @@ label textarea {
   cursor: pointer;
 }
 .occupancy-controls-host {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   align-items: stretch;
   min-width: 0;
+}
+.occupancy-controls-host > .occupancy-playback,
+.occupancy-controls-host > .occupancy-decode-seg { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  .occupancy-controls-host { grid-template-columns: minmax(0, 1fr); }
 }
 .occupancy-main-panel .occupancy-playback {
   order: -1;
@@ -3630,6 +3644,7 @@ label textarea {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%; min-width: 0; box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid var(--border, #d0d7e2);
   border-radius: 8px;
