@@ -1065,6 +1065,13 @@ def _context_event_candidate(
                 "냉방 영향이 우선 검토할 원인 후보입니다."
             )
         return f"{event_text} 시점과 온도 변화가 겹쳐 냉방 영향이 우선 검토할 원인 후보입니다."
+    if "난방" in event_text or "heating" in lower_event:
+        if direction == "상승":
+            return (
+                f"{event_text} 시점과 온도 상승이 겹쳐 "
+                "난방 영향이 우선 검토할 원인 후보입니다."
+            )
+        return f"{event_text} 시점과 온도 변화가 겹쳐 난방 영향이 우선 검토할 원인 후보입니다."
     if "창문" in event_text or "환기" in event_text or "window" in lower_event:
         if direction == "하락":
             return (
@@ -1077,6 +1084,46 @@ def _context_event_candidate(
                 "환기 또는 외기 유입 영향이 우선 검토할 원인 후보입니다."
             )
         return f"{event_text} 이후 온도 변화가 이어져 환기 영향이 우선 검토할 원인 후보입니다."
+    if (
+        "냉장고" in event_text
+        or "냉동고" in event_text
+        or "가전" in event_text
+        or "fridge" in lower_event
+        or "refrigerator" in lower_event
+        or "appliance" in lower_event
+    ):
+        if direction == "상승":
+            return (
+                f"{event_text} 시점과 온도 상승이 겹쳐 "
+                "가전 발열 영향이 우선 검토할 원인 후보입니다."
+            )
+        return (
+            f"{event_text} 시점과 온도 변화가 겹쳐 "
+            "가전 동작 또는 주변 환경 변화가 우선 검토할 원인 후보입니다."
+        )
+    if "조리" in event_text or "열원" in event_text or "cooking" in lower_event:
+        if direction == "상승":
+            return (
+                f"{event_text} 시점과 온도 상승이 겹쳐 "
+                "조리 또는 열원 영향이 우선 검토할 원인 후보입니다."
+            )
+        return f"{event_text} 시점과 온도 변화가 겹쳐 열원 사용 여부가 우선 검토할 원인 후보입니다."
+    if "센서" in event_text or "sensor" in lower_event:
+        return (
+            f"{event_text} 시점과 온도 변화가 겹쳐 "
+            "센서 위치나 측정 조건 변화가 우선 검토할 원인 후보입니다."
+        )
+    if (
+        "귀가" in event_text
+        or "재실" in event_text
+        or "외출" in event_text
+        or "부재" in event_text
+        or "occupancy" in lower_event
+    ):
+        return (
+            f"{event_text} 시점과 온도 변화가 겹쳐 "
+            "재실 상태 변화에 따른 문 개폐나 설비 사용 변화가 우선 검토할 원인 후보입니다."
+        )
     return (
         f"{event_text} 시점과 온도 변화가 겹쳐 "
         "해당 입력 이벤트 영향이 우선 검토할 원인 후보입니다."
@@ -1120,7 +1167,20 @@ def _context_event_label(event_type: Any) -> str:
     return {
         "aircon_on": "에어컨 가동",
         "ac_on": "에어컨 가동",
+        "appliance_heat": "가전 동작 또는 발열",
+        "cooking_heat": "조리 또는 열원 사용",
+        "cooling_off": "에어컨 냉방 종료",
+        "cooling_on": "에어컨 냉방 시작",
+        "door_closed": "현관 또는 방문 닫힘",
+        "door_open": "현관 또는 방문 열림",
+        "heating_off": "난방 종료",
+        "heating_on": "난방 시작",
         "hvac_on": "HVAC 가동",
+        "occupancy_enter": "귀가 또는 재실 시작",
+        "occupancy_leave": "외출 또는 부재 시작",
+        "refrigerator_event": "냉장고 이벤트",
+        "sensor_check": "온도 센서 점검",
+        "sensor_moved": "온도 센서 위치 변경",
         "window_open": "거실 창문 열림",
         "window_closed": "거실 창문 닫힘",
     }.get(text, text)

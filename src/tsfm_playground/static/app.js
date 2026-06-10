@@ -1668,22 +1668,7 @@ function buildTemperatureSpikeCsvDemo() {
         median: 24.72,
         high: 25.28,
       },
-      events: [
-        {
-          type: "temperature_spike_start",
-          label: "급격한 온도 상승",
-          timestamp: "2026-04-24T08:57:50",
-          sensor_id: "temperature_living",
-          description: "33.0°C 피크 시작",
-        },
-        {
-          type: "temperature_recovery",
-          label: "온도 회복 흐름",
-          timestamp: "2026-04-24T09:48:18",
-          sensor_id: "temperature_living",
-          description: "이상 피크 이후 정상 범위로 복귀 중",
-        },
-      ],
+      events: [],
       audit_note: "임시 CSV 원본에서 빈 줄을 제거하고 timestamp를 초 단위 ISO 형식으로 정규화한 온도 이상 샘플입니다.",
     },
   };
@@ -9655,8 +9640,11 @@ function syncModelOptionsFromTemperatureEvents() {
   }
   modelOptions.temperature_context = temperatureContext;
   $("model-options-input").value = JSON.stringify(modelOptions, null, 2);
+  refreshAfterTemperatureEventChange();
+}
+
+function refreshAfterTemperatureEventChange() {
   updateTemperatureEventControls();
-  refreshAfterControlChange();
 }
 
 function renderTemperatureEventRows(events) {
@@ -9672,9 +9660,14 @@ function createTemperatureEventRow(event = {}) {
   const row = document.createElement("div");
   row.className = "temperature-event-row";
   row.dataset.originalEvent = JSON.stringify(event || {});
-  const text = temperatureEventDisplayText(event);
+  const preset = temperatureEventPresetFor(event);
+  const text = temperatureEventDisplayText(event)
+    || (preset.type === "context_event" ? "" : preset.event || preset.label)
+    || "";
   row.append(
-    temperatureEventField("이벤트 내용", "event", text),
+    temperatureEventField("이벤트", "event", text, {
+      list: ensureTemperatureEventPresetDatalist(),
+    }),
     temperatureEventField("시간", "timestamp", datetimeLocalValue(event.timestamp), {
       type: "datetime-local",
       step: "60",
@@ -9690,6 +9683,147 @@ function createTemperatureEventRow(event = {}) {
   });
   row.appendChild(remove);
   return row;
+}
+
+const TEMPERATURE_EVENT_PRESETS = [
+  {
+    group: "직접",
+    type: "context_event",
+    label: "직접입력",
+    event: "",
+  },
+  {
+    group: "환기",
+    type: "window_open",
+    label: "창문 열림",
+    event: "거실 창문 열림 환기 시작 이벤트",
+  },
+  {
+    group: "환기",
+    type: "window_closed",
+    label: "창문 닫힘",
+    event: "거실 창문 닫힘 환기 종료 이벤트",
+  },
+  {
+    group: "공조",
+    type: "cooling_on",
+    label: "냉방 ON",
+    event: "에어컨 냉방 시작 이벤트",
+  },
+  {
+    group: "공조",
+    type: "cooling_off",
+    label: "냉방 OFF",
+    event: "에어컨 냉방 종료 이벤트",
+  },
+  {
+    group: "공조",
+    type: "heating_on",
+    label: "난방 ON",
+    event: "난방 시작 이벤트",
+  },
+  {
+    group: "공조",
+    type: "heating_off",
+    label: "난방 OFF",
+    event: "난방 종료 이벤트",
+  },
+  {
+    group: "가전/열원",
+    type: "cooking_heat",
+    label: "조리/열원",
+    event: "조리 또는 열원 사용 이벤트",
+  },
+  {
+    group: "가전/열원",
+    type: "appliance_heat",
+    label: "가전 동작",
+    event: "가전 동작 또는 발열 이벤트",
+  },
+  {
+    group: "가전/열원",
+    type: "refrigerator_event",
+    label: "냉장고/냉동고",
+    event: "냉장고 이벤트",
+  },
+  {
+    group: "출입/재실",
+    type: "door_open",
+    label: "문 열림",
+    event: "현관 또는 방문 열림 이벤트",
+  },
+  {
+    group: "출입/재실",
+    type: "door_closed",
+    label: "문 닫힘",
+    event: "현관 또는 방문 닫힘 이벤트",
+  },
+  {
+    group: "출입/재실",
+    type: "occupancy_enter",
+    label: "귀가/재실 시작",
+    event: "귀가 또는 재실 시작 이벤트",
+  },
+  {
+    group: "출입/재실",
+    type: "occupancy_leave",
+    label: "외출/부재 시작",
+    event: "외출 또는 부재 시작 이벤트",
+  },
+  {
+    group: "센서/운영",
+    type: "sensor_moved",
+    label: "센서 위치 변경",
+    event: "온도 센서 위치 변경 이벤트",
+  },
+  {
+    group: "센서/운영",
+    type: "sensor_check",
+    label: "센서 점검",
+    event: "온도 센서 점검 이벤트",
+  },
+];
+
+const TEMPERATURE_EVENT_PRESETS_BY_TYPE = new Map(
+  TEMPERATURE_EVENT_PRESETS.map((preset) => [preset.type, preset]),
+);
+const TEMPERATURE_EVENT_PRESETS_BY_TEXT = new Map(
+  TEMPERATURE_EVENT_PRESETS.flatMap((preset) => (
+    [preset.event, preset.label]
+      .filter((value) => String(value || "").trim())
+      .map((value) => [String(value).trim(), preset])
+  )),
+);
+const TEMPERATURE_EVENT_PRESET_DATALIST_ID = "temperature-event-preset-list";
+
+function temperatureEventPresetFor(event = {}) {
+  const type = String(event.type || "context_event").trim() || "context_event";
+  return TEMPERATURE_EVENT_PRESETS_BY_TYPE.get(type) || {
+    group: "기존",
+    type,
+    label: `기존 타입 · ${type}`,
+    event: "",
+  };
+}
+
+function temperatureEventPresetByText(text) {
+  return TEMPERATURE_EVENT_PRESETS_BY_TEXT.get(String(text || "").trim()) || null;
+}
+
+function ensureTemperatureEventPresetDatalist() {
+  if (document.getElementById(TEMPERATURE_EVENT_PRESET_DATALIST_ID)) {
+    return TEMPERATURE_EVENT_PRESET_DATALIST_ID;
+  }
+  const datalist = document.createElement("datalist");
+  datalist.id = TEMPERATURE_EVENT_PRESET_DATALIST_ID;
+  TEMPERATURE_EVENT_PRESETS.filter((preset) => preset.event).forEach((preset) => {
+    const option = document.createElement("option");
+    option.value = preset.event;
+    option.label = `${preset.group} · ${preset.label}`;
+    datalist.appendChild(option);
+  });
+  document.body.appendChild(datalist);
+  return TEMPERATURE_EVENT_PRESET_DATALIST_ID;
 }
 
 function temperatureEventDisplayText(event = {}) {
@@ -9724,9 +9858,14 @@ function readTemperatureEventRows() {
       const timestamp = normalizeEventTimestamp(temperatureEventRowValue(row, "timestamp"));
       if (!eventText) return null;
       const original = parseTemperatureEventRowOriginal(row);
+      const preset = temperatureEventPresetByText(eventText);
+      const originalType = String(original.type || "").trim();
+      const originalText = temperatureEventDisplayText(original);
+      const eventType = preset?.type
+        || (originalType && originalText === eventText ? originalType : "context_event");
       return {
         ...original,
-        type: original.type || "context_event",
+        type: eventType,
         event: eventText,
         label: eventText,
         ...(timestamp ? { timestamp } : {}),
@@ -9773,9 +9912,9 @@ function addTemperatureEventRow(event = null) {
 
 function defaultTemperatureInputEvent() {
   return {
-    type: "context_event",
-    event: "거실 창문 열림",
-    label: "거실 창문 열림",
+    type: "window_open",
+    event: "거실 창문 열림 환기 시작 이벤트",
+    label: "거실 창문 열림 환기 시작 이벤트",
     timestamp: defaultTemperatureEventTimestamp(),
   };
 }

@@ -798,7 +798,9 @@ def _run_temperature_anomaly(
     *,
     forecast: ForecastResponse | None = None,
 ) -> UsecaseResponse:
-    temperature_context = _temperature_context(req)
+    temperature_context = _temperature_context_with_named_events(
+        _temperature_context(req)
+    )
     series = _temperature_primary_series(req, temperature_context)
     values = list(series.values)
     median = statistics.median(values)
@@ -1006,6 +1008,23 @@ def _temperature_primary_series(
 def _temperature_context(req: UsecaseRequest) -> dict[str, Any]:
     raw = req.model_options.get("temperature_context")
     return raw if isinstance(raw, dict) else {}
+
+
+def _temperature_context_with_named_events(context: dict[str, Any]) -> dict[str, Any]:
+    raw_events = context.get("events")
+    if not isinstance(raw_events, list):
+        return context
+    events = [
+        dict(event)
+        for event in raw_events
+        if isinstance(event, dict) and _context_event_label(event)
+    ]
+    next_context = dict(context)
+    if events:
+        next_context["events"] = events
+    else:
+        next_context.pop("events", None)
+    return next_context
 
 
 def _temperature_inference_assessment(
@@ -2444,7 +2463,20 @@ def _context_event_type_label(event_type: str) -> str:
     return {
         "aircon_on": "에어컨 가동",
         "ac_on": "에어컨 가동",
+        "appliance_heat": "가전 동작 또는 발열",
+        "cooking_heat": "조리 또는 열원 사용",
+        "cooling_off": "에어컨 냉방 종료",
+        "cooling_on": "에어컨 냉방 시작",
+        "door_closed": "현관 또는 방문 닫힘",
+        "door_open": "현관 또는 방문 열림",
+        "heating_off": "난방 종료",
+        "heating_on": "난방 시작",
         "hvac_on": "HVAC 가동",
+        "occupancy_enter": "귀가 또는 재실 시작",
+        "occupancy_leave": "외출 또는 부재 시작",
+        "refrigerator_event": "냉장고 이벤트",
+        "sensor_check": "온도 센서 점검",
+        "sensor_moved": "온도 센서 위치 변경",
         "window_open": "거실 창문 열림",
         "window_closed": "거실 창문 닫힘",
     }.get(event_type, event_type)

@@ -366,8 +366,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TEMPERATURE_SPIKE_CSV_DEMO_ROWS" in resp.text
     assert "parseTemperatureSpikeCsvDemoRows" in resp.text
     assert "buildTemperatureSpikeCsvDemo" in resp.text
-    assert "temperature_spike_start" in resp.text
-    assert "급격한 온도 상승" in resp.text
+    assert "temperature_spike_start" not in resp.text
+    assert "급격한 온도 상승" not in resp.text
+    assert "events: []," in resp.text
     assert "임시 CSV 원본에서 빈 줄을 제거하고 timestamp를 초 단위 ISO 형식으로 정규화" in resp.text
     assert "temperature_living" in resp.text
     assert "temperature_spike_csv" in resp.text
@@ -493,13 +494,26 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "이탈 배율 ${formatTooltipNumber(segment.max_breach_score" not in resp.text
     assert "eventTitleText" in resp.text
     assert "입력 이벤트" in resp.text
-    assert "이벤트 내용" in resp.text
-    assert "temperature-event-type-options" not in resp.text
+    assert "이벤트" in resp.text
+    assert "이벤트 내용" not in resp.text
+    assert "이벤트 종류" not in resp.text
+    assert "TEMPERATURE_EVENT_PRESETS" in resp.text
+    assert "temperature-event-preset-list" in resp.text
+    assert "cooling_on" in resp.text
+    assert "refrigerator_event" in resp.text
+    assert "sensor_moved" in resp.text
     assert "temperatureEventDisplayText" in resp.text
     assert "description.includes(label)" in resp.text
     assert "parseTemperatureEventRowOriginal" in resp.text
     assert "if (!eventText) return null;" in resp.text
     assert "syncModelOptionsFromTemperatureEvents" in resp.text
+    assert "refreshAfterTemperatureEventChange" in resp.text
+    sync_start = resp.text.index("function syncModelOptionsFromTemperatureEvents()")
+    sync_end = resp.text.index("function refreshAfterTemperatureEventChange()", sync_start)
+    sync_body = resp.text[sync_start:sync_end]
+    assert "refreshAfterControlChange" not in sync_body
+    assert "syncTargetRangeToContextChange" not in sync_body
+    assert "clampTargetRangeToSelectedLength" not in sync_body
     assert "defaultTemperatureInputEvent" in resp.text
     assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
     assert "/api/usecases/temperature_anomaly/infer" in resp.text
@@ -1389,6 +1403,67 @@ def test_temperature_prompt_ignores_blank_generic_context_event():
     assert prompt["user"]["facts"]["exact_output_values"]["primary_context"] == "없음"
 
 
+def test_temperature_prompt_keeps_arbitrary_adjacent_generic_context_event():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": 100,
+            "timestamp": "2026-04-19T11:00:00",
+            "actual": 19.7,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "drop",
+            "breach_score": 9.0,
+        }
+    ]
+    assessment = {
+        "method": "rolling_forecast_quantile_band",
+        "band": {"low_key": "0.01", "high_key": "0.99"},
+        "band_basis_label": "98% TSFM 예측 구간",
+        "coverage": {"matched_points": 1, "length_mismatch": False},
+        "comparisons": comparisons,
+        "segment_summaries": _temperature_inference_segment_summaries(
+            comparisons,
+            {"matched_points": 1, "length_mismatch": False},
+            basis_label="98% TSFM 예측 구간",
+        ),
+    }
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="warning",
+        label="1 anomaly",
+        detector="context-band",
+        context={
+            "events": [
+                {
+                    "type": "context_event",
+                    "event": "안녕",
+                    "label": "안녕",
+                    "timestamp": "2026-04-19T11:00:00",
+                }
+            ],
+            "observed": {"timestamp": "2026-04-19T11:00:00", "value": 19.7},
+            "expected_range": {"low": 21.4, "median": 21.5, "high": 21.6},
+        },
+        anomaly_assessment=assessment,
+        events=[],
+        anomaly_point_count=1,
+    )
+
+    facts = prompt["user"]["facts"]
+    assert facts["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "안녕",
+            "timestamp": "2026-04-19T11:00:00",
+        }
+    ]
+    assert "안녕" in facts["exact_output_values"]["primary_context"]
+
+
 def test_temperature_usecase_ignores_blank_generic_context_event(client):
     payload = _temperature_inference_payload()
     payload["model_options"]["temperature_context"]["events"] = [
@@ -1405,6 +1480,122 @@ def test_temperature_usecase_ignores_blank_generic_context_event(client):
     assert body["raw"]["llm_prompt"]["user"]["facts"]["context_events"] == []
     assert [event for event in body["events"] if event["source"] == "input_context"] == []
     assert "주요 입력 이벤트" not in [metric["label"] for metric in body["metrics"]]
+
+
+def test_temperature_usecase_keeps_arbitrary_generic_context_event(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "context_event",
+            "event": "안녕",
+            "label": "안녕",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    input_events = [event for event in body["events"] if event["source"] == "input_context"]
+    assert [event["display_label"] for event in input_events] == ["안녕"]
+    assert body["raw"]["temperature_context"]["events"] == [
+        {
+            "type": "context_event",
+            "event": "안녕",
+            "label": "안녕",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "안녕",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+
+def test_temperature_usecase_keeps_meaningful_generic_context_event(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "context_event",
+            "event": "거실 창문 열림 환기 시작 이벤트",
+            "label": "거실 창문 열림 환기 시작 이벤트",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    input_events = [event for event in body["events"] if event["source"] == "input_context"]
+    assert [event["display_label"] for event in input_events] == [
+        "거실 창문 열림 환기 시작 이벤트"
+    ]
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert facts["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "거실 창문 열림 환기 시작 이벤트",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+
+def test_temperature_usecase_keeps_appliance_generic_context_event_for_timeline(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "context_event",
+            "event": "냉장고 이벤트",
+            "label": "냉장고 이벤트",
+            "timestamp": "2026-04-12T07:20:00",
+        }
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    input_events = [event for event in body["events"] if event["source"] == "input_context"]
+    assert [event["display_label"] for event in input_events] == ["냉장고 이벤트"]
+    assert body["raw"]["temperature_context"]["events"] == [
+        {
+            "type": "context_event",
+            "event": "냉장고 이벤트",
+            "label": "냉장고 이벤트",
+            "timestamp": "2026-04-12T07:20:00",
+        }
+    ]
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["context_events"] == []
+
+
+def test_temperature_usecase_labels_structured_context_event_types(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "cooking_heat",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    input_events = [event for event in body["events"] if event["source"] == "input_context"]
+    assert [event["label"] for event in input_events] == ["cooking_heat"]
+    assert [event["display_label"] for event in input_events] == ["조리 또는 열원 사용"]
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "조리 또는 열원 사용",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
 
 
 def test_temperature_usecase_reports_anomaly_event(client):
