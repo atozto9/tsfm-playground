@@ -547,3 +547,26 @@ test("nearestIndex + regionStats are index-surrogate aware (click/drag map to th
   const s = occ.regionStats(steps, 1, 3);
   assert.equal(s.count, 3);                                          // steps 1,2,3 in range (not 0)
 });
+
+test("orderFollowDevices: contact < motion < power/energy < temperature; power/energy capped to 2 (power first)", () => {
+  // caps = label -> type_id (motion0 contact1 temp2 power3 energy4 humidity5 switch6), house_0000-like
+  const caps = {
+    motion_1: 0, motion_2: 0, contact_1: 1,
+    temperature_1: 2, temperature_2: 2, temperature_3: 2,
+    power_1: 3, power_2: 3, energy_1: 4, energy_2: 4, humidity_1: 5, switch_1: 6,
+  };
+  const raw = ["motion_1", "motion_2", "contact_1", "temperature_1", "temperature_2",
+    "temperature_3", "power_1", "power_2", "energy_1", "energy_2", "humidity_1", "switch_1"];
+  assert.deepEqual(occ.orderFollowDevices(raw, caps), [
+    "contact_1", "motion_1", "motion_2", "power_1", "power_2",
+    "temperature_1", "temperature_2", "temperature_3", "humidity_1", "switch_1",
+  ]);  // energy_1/2 suppressed: power already filled the <=2 power/energy budget
+});
+
+test("orderFollowDevices: graceful — non-array -> [], empty caps -> stable original order, energy-only kept <=2", () => {
+  assert.deepEqual(occ.orderFollowDevices(null, {}), []);
+  assert.deepEqual(occ.orderFollowDevices(["a", "b"], {}), ["a", "b"]);
+  const caps = { energy_1: 4, energy_2: 4, energy_3: 4, contact_1: 1 };
+  assert.deepEqual(occ.orderFollowDevices(["energy_1", "energy_2", "energy_3", "contact_1"], caps),
+    ["contact_1", "energy_1", "energy_2"]);
+});

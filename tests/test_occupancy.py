@@ -225,7 +225,7 @@ def test_run_occupancy_usecase_orchestrator():
 
     resp = run_occupancy_usecase(OccupancyUsecaseRequest(decode_mode="door_reset"))
     assert resp.usecase_id == "occupancy_classification"
-    assert resp.title == "재실/비재실 분류"
+    assert resp.title == "재실/부재 분류"
     assert resp.kind == "classification"
     assert resp.status in ("ok", "warning")
     assert 0.0 <= resp.confidence <= 1.0
@@ -294,7 +294,7 @@ def test_api_occupancy_infer(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["usecase_id"] == "occupancy_classification"
-    assert body["title"] == "재실/비재실 분류"
+    assert body["title"] == "재실/부재 분류"
     assert body["kind"] == "classification"
     assert body["raw"]["occupancy"]["steps_columns"]["p_occupy"]
     assert body["raw"]["occupancy"]["decode_mode"] == "door_reset"

@@ -66,15 +66,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-occupancy-hero" in resp.text
-    assert "forecast_utils.js?v=20260610-occupancy-hero" in resp.text
-    assert "app.js?v=20260610-occupancy-hero" in resp.text
+    assert "app.css?v=20260610-occupancy-feedback" in resp.text
+    assert "forecast_utils.js?v=20260610-occupancy-feedback" in resp.text
+    assert "app.js?v=20260610-occupancy-feedback" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-occupancy-hero" in resp.text
+    assert "occupancy_utils.js?v=20260610-occupancy-feedback" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -469,9 +469,9 @@ def test_usecases_lists_demo_scenarios(client):
         "anomaly",
     ]
     capabilities = {item["id"]: item for item in body["usecases"]}
-    assert capabilities["occupancy_classification"]["title"] == "재실/비재실 분류"
+    assert capabilities["occupancy_classification"]["title"] == "재실/부재 분류"
     assert capabilities["occupancy_classification"]["summary"] == (
-        "다중 센서 임베딩을 기반으로 재실/비재실과 귀가/외출 여부를 추정합니다."
+        "다중 센서 임베딩을 기반으로 재실/부재와 귀가/외출 여부를 추정합니다."
     )
     assert capabilities["occupancy_classification"]["requires_forecast"] is False
     assert capabilities["occupancy_classification"]["llm_description"] is True

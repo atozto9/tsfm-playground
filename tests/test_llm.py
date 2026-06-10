@@ -205,11 +205,11 @@ def test_apply_llm_description_normalizes_occupancy_reference_note():
 
 def test_apply_llm_description_keeps_unoccupied_probability_neutral():
     response = apply_llm_description(
-        _occupancy_response(status_label="비재실", confidence_text="20.0%", label="unoccupied"),
-        StaticLlmManager("비재실이며, 확률은 20.0%로 높습니다."),
+        _occupancy_response(status_label="부재", confidence_text="20.0%", label="unoccupied"),
+        StaticLlmManager("부재이며, 확률은 20.0%로 높습니다."),
     )
 
-    assert response.text_description.startswith("현재 상태는 비재실이며, 재실 확률은 20.0%입니다.")
+    assert response.text_description.startswith("현재 상태는 부재이며, 재실 확률은 20.0%입니다.")
     assert "높습니다" not in response.text_description
     assert "door_reset" not in response.text_description
 

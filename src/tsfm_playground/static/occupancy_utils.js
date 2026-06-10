@@ -552,6 +552,35 @@
 
   // {device -> {capId, idx, total}}: per-capability ordinal + count (row order), so shadeForDevice can spread
   // a capability's devices across its hue band. PURE.
+  // Follow-card sensor order (team feedback): contact < motion < power/energy < temperature, then the rest.
+  // power+energy capped to <=2 (power first). PURE; stable within a rank; graceful when caps are absent.
+  // capId: motion0 contact1 temperature2 power3 energy4 humidity5 switch6.
+  function orderFollowDevices(devices, deviceCapability) {
+    const RANK = { 1: 0, 0: 1, 3: 2, 4: 2, 2: 3 };   // contact < motion < power/energy < temperature
+    const caps = deviceCapability || {};
+    const list = Array.isArray(devices) ? devices : [];
+    const capOf = (d) => (Object.prototype.hasOwnProperty.call(caps, d) ? caps[d] : undefined);
+    const rankOf = (d) => {
+      const c = capOf(d);
+      if (c === undefined || c === null) return 99;
+      if (c in RANK) return RANK[c];
+      return 90;
+    };
+    const ordered = list
+      .map((d, i) => ({ d, i, r: rankOf(d) }))
+      .sort((a, b) => (a.r - b.r) || (a.i - b.i))
+      .map((x) => x.d);
+    let kept = 0;   // cap power+energy combined to <=2, power first (step-1 puts all power before all energy)
+    return ordered.filter((d) => {
+      const c = capOf(d);
+      if (c === 3 || c === 4) {
+        if (kept >= 2) return false;
+        kept += 1;
+      }
+      return true;
+    });
+  }
+
   function deviceShadeIndex(devices, deviceCapability) {
     const dc = deviceCapability || {};
     const seen = {};
@@ -996,6 +1025,7 @@
     sensorRowRange,
     shadeForDevice,
     deviceShadeIndex,
+    orderFollowDevices,
     hslToHex,
     sensorLeadingGlowShape,
     comboKeyOf,

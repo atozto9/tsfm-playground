@@ -25,7 +25,7 @@ def build_occupancy_llm_prompt(
     sensors: list[dict[str, Any]],
     active_combo: list[int],
 ) -> dict[str, Any]:
-    status_label = "재실" if label == "occupied" else "비재실"
+    status_label = "재실" if label == "occupied" else "부재"
     enter = sum(1 for e in events if e.get("event") == "enter")
     leave = sum(1 for e in events if e.get("event") == "leave")
     auroc = metrics.get("auroc")
@@ -59,11 +59,11 @@ def build_occupancy_llm_prompt(
         "active_combo": list(active_combo),
         "decision_boundary": {
             "observed_facts": ["선택된 센서 capability의 활동 수준", "문 이벤트 발생 시점"],
-            "model_inference": ["p_occupy 곡선과 재실/비재실 판정"],
+            "model_inference": ["p_occupy 곡선과 재실/부재 판정"],
             "note": "GT 점유(y_state)는 정답 표시용일 뿐 모델 판단 근거가 아니다.",
         },
         "reasoning_guardrails": [
-            "p_occupy와 재실/비재실 판정은 모델 출력이며 GT(y_state)를 근거로 쓰지 않는다.",
+            "p_occupy와 재실/부재 판정은 모델 출력이며 GT(y_state)를 근거로 쓰지 않는다.",
             "참고용 모드는 GT를 누설할 수 있으므로 품질 근거로 쓰지 않는다.",
             "exact_output_values의 숫자/단위 문자열을 재계산하거나 바꾸지 않는다.",
             "payload에 없는 센서명, 시간, 원인을 만들지 않는다.",
@@ -81,7 +81,7 @@ def build_occupancy_llm_prompt(
         ),
         "user": {
             "instruction": (
-                "재실/비재실 판정 결과를 짧게 설명하라. "
+                "재실/부재 판정 결과를 짧게 설명하라. "
                 "첫 문장은 '현재 상태는 {status_label}이며, "
                 "재실 확률은 {confidence}입니다.' 형태로 "
                 "현재 상태와 재실 확률을 설명하라. 이어서 문 열림 이벤트 기준 귀가/외출 수를 "
@@ -95,7 +95,7 @@ def build_occupancy_llm_prompt(
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
                 "must_include": [
-                    "현재 재실/비재실 상태",
+                    "현재 재실/부재 상태",
                     "재실 확률",
                     "귀가/외출 이벤트 수",
                     "[참고] 정확도",

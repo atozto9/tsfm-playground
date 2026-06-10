@@ -644,7 +644,7 @@ def _run_occupancy_legacy(req: UsecaseRequest) -> UsecaseResponse:
         "최근 전력 부하, CO2, Wi-Fi activity가 기준 구간 대비 높아 재실 상태로 "
         "분류했습니다. 운영 데모에서는 이 설명 필드를 LLM 응답으로 교체할 수 있습니다."
         if occupied
-        else "최근 센서 신호가 기준 구간 대비 낮아 비재실 상태로 분류했습니다. "
+        else "최근 센서 신호가 기준 구간 대비 낮아 부재 상태로 분류했습니다. "
         "운영 데모에서는 이 설명 필드를 LLM 응답으로 교체할 수 있습니다."
     )
 

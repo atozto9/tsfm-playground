@@ -4042,7 +4042,7 @@ function renderOccupancyReadyState() {
     xaxis: { visible: false, fixedrange: true },
     yaxis: { visible: false, fixedrange: true },
     annotations: [{
-      text: "Run Usecase 를 누르면 재실/비재실 타임라인이 재생됩니다",
+      text: "Run Usecase 를 누르면 재실/부재 타임라인이 재생됩니다",
       showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5,
       font: { color: muted, size: 13 },
     }],
@@ -4248,8 +4248,8 @@ function occupancyPulsePatch(pb, now) {
 // from the client follow animation (occupancyPlaybackState().playing). The follow card NEVER reads
 // state.occStream for its animation — only the pill text does (INV-7).
 function occupancyPillState() {
-  if (state.occStream) return { cls: "is-live", text: "● LIVE · GPU 추론" };
-  if (occupancyPlaybackState().playing) return { cls: "is-follow", text: "● LIVE" };
+  if (state.occStream) return { cls: "is-live", text: "● Process · GPU 추론" };
+  if (occupancyPlaybackState().playing) return { cls: "is-follow", text: "● Process" };
   return { cls: "is-idle", text: "◌ 대기" };
 }
 
@@ -4324,10 +4324,12 @@ function buildFollowSensorRows() {
     return;
   }
   const arg = occupancySensorArg();
-  const devices = (arg && arg.devices && arg.devices.length) ? arg.devices
+  const rawDevices = (arg && arg.devices && arg.devices.length) ? arg.devices
     : Object.keys(cache.columns).filter((k) => k !== "timestamp_unix");
   const U = window.TSFMOccupancyUtils || {};
   const deviceCapability = (arg && arg.deviceCapability) || cache.device_capability || {};
+  // team feedback: order contact > motion > power/energy(<=2) > temperature for the 입력 센서 값 window
+  const devices = U.orderFollowDevices ? U.orderFollowDevices(rawDevices, deviceCapability) : rawDevices;
   if (cnt) cnt.textContent = `${devices.length}개`;
   const NS = "http://www.w3.org/2000/svg";
   devices.forEach((dev) => {
@@ -4539,7 +4541,7 @@ function updateOccupancyReadout(index) {
   const n = (sc.p_occupy || []).length;
   const ts = sc.timestamp && sc.timestamp[index] != null ? sc.timestamp[index] : `step ${index}`;
   const p = sc.p_occupy && sc.p_occupy[index] != null ? sc.p_occupy[index] : null;
-  const label = p != null && p >= 0.5 ? "재실" : "비재실";
+  const label = p != null && p >= 0.5 ? "재실" : "부재";
   const pText = p == null ? "--" : p.toFixed(2);
   readout.textContent = `${ts} · ${index + 1}/${n} · ${label} (p=${pText})`;
 }
@@ -4575,7 +4577,7 @@ function buildOccupancyStatusCard() {
   if (card.dataset.built !== "1") {
     card.innerHTML =
       '<div class="occ-status__head">'
-      + '<span class="occ-status__live"><i class="occ-status__livedot"></i>LIVE \u00b7 \uc9c0\uae08</span>'
+      + '<span class="occ-status__live"><i class="occ-status__livedot"></i>Process \u00b7 \uc9c0\uae08</span>'
       + '<span class="occ-status__clock">--</span></div>'
       + '<span class="occ-status__sheen" aria-hidden="true"></span>'
       + '<div class="occ-status__hero">'
@@ -5491,7 +5493,7 @@ function displayUsecaseLabel(response) {
     return segmentCount > 0 ? `${segmentCount}개 이상온도 구간` : "정상 온도";
   }
   if (response.usecase_id === "occupancy_classification") {
-    return response.label === "occupied" ? "재실" : "비재실";
+    return response.label === "occupied" ? "재실" : "부재";
   }
   return response.label;
 }
