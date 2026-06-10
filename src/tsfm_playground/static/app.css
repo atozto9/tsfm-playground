@@ -3055,7 +3055,33 @@ label textarea {
 .occ-combo-preset-chip:disabled { opacity: 0.45; cursor: default; }
 .occ-combo-mode-chip:disabled { opacity: 0.45; cursor: default; }
 .occupancy-combo-host .occupancy-sensor-toggles { flex-direction: column; align-items: stretch; }
-.occ-combo-custom { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+/* 직접 선택: capability cards tiled edge-to-edge — auto-fill keeps the grid dense at any panel width */
+.occ-combo-custom {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.occ-combo-custom .occupancy-device-group {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  padding: 8px 10px; border-radius: 8px;
+  background: var(--panel-bg, #fff);
+}
+.occ-combo-custom .occupancy-device-cap { display: flex; align-items: center; gap: 6px; }
+.occ-cap-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.occ-cap-count {
+  margin-left: auto; font-size: 10px; font-weight: 600; color: var(--muted, #657386);
+  background: color-mix(in srgb, var(--muted, #657386) 10%, transparent);
+  padding: 0 6px; border-radius: 999px;
+}
+.occ-combo-custom .occupancy-device-toggle {
+  display: flex; gap: 6px; align-items: center; font-size: 11px;
+  padding: 2px 4px; border-radius: 5px;
+}
+.occ-combo-custom .occupancy-device-toggle:hover {
+  background: color-mix(in srgb, var(--accent, #2866cc) 8%, transparent);
+}
 .occupancy-sensor-panel {
   display: flex; flex-direction: column; gap: 6px; align-items: stretch; justify-content: center;
   width: 100%; min-width: 0; box-sizing: border-box;

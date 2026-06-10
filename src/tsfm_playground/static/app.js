@@ -6752,13 +6752,6 @@ function renderOccupancyControls(response) {
   const allIds = sensors.map((s) => s.type_id).sort((a, b) => a - b);
   const availableCombos = occ.available_combos || [];
   const deviceState = occState.deviceState || (occState.deviceState = {});
-  if (!occState.comboDefaultsApplied) {   // first render: 스위치(cap 6)는 기본 제외 (state.sensorTypeIds와 일치)
-    occState.comboDefaultsApplied = true;
-    sensors.forEach((s) => {
-      if (s.type_id !== 6) return;
-      (s.devices || []).forEach((d) => { if (deviceState[d] === undefined) deviceState[d] = false; });
-    });
-  }
   // M-rev: sensor selection lives in a collapsible panel (default CLOSED) -> a clean toolbar; expand to pick.
   const sensorPanel = document.createElement("div");
   sensorPanel.className = "occupancy-sensor-panel";
@@ -6847,9 +6840,19 @@ function renderOccupancyControls(response) {
     group.className = "occupancy-device-group";
     const cap = document.createElement("span");
     cap.className = "occupancy-device-cap";
-    cap.textContent = sensor.display_name || sensor.capability;
-    group.appendChild(cap);
+    const dot = document.createElement("i");
+    dot.className = "occ-cap-dot";
+    if (window.TSFMOccupancyUtils.shadeForDevice) {
+      dot.style.background = window.TSFMOccupancyUtils.shadeForDevice(sensor.type_id, 0, 1);
+    }
+    const capName = document.createElement("span");
+    capName.textContent = sensor.display_name || sensor.capability;
     const devices = sensor.devices && sensor.devices.length ? sensor.devices : [sensor.capability];
+    const capCount = document.createElement("span");
+    capCount.className = "occ-cap-count";
+    capCount.textContent = String(devices.length);
+    cap.append(dot, capName, capCount);
+    group.appendChild(cap);
     devices.forEach((label) => {
       if (deviceState[label] === undefined) deviceState[label] = true;
       const item = document.createElement("label");
@@ -10430,8 +10433,8 @@ function withPowerRangeTariffPeriod(usecaseId, body) {
 function occupancyState() {
   if (!state.occupancy) {
     state.occupancy = {
-      decodeMode: "door_reset", sensorTypeIds: [0, 1, 2, 3, 4, 5], showSensors: true, sensorCache: null,
-      comboDefaultsApplied: false, autoplayAfterRun: false,
+      decodeMode: "door_reset", sensorTypeIds: null, showSensors: true, sensorCache: null,
+      autoplayAfterRun: false,
       sensorPanelOpen: true, timelineOpen: false, comboMode: "recommend",
       showGroundTruth: true,
     };

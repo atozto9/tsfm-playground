@@ -599,8 +599,8 @@
       : [];
     const seenKeys = new Set();
     const recommend = [
-      { label: "\uc2a4\uc704\uce58 \uc81c\uc678", ids: [0, 1, 2, 3, 4, 5].filter((i) => have.has(i)) },
       { label: "\uc804\uccb4 \uc13c\uc11c", ids: caps.map((c) => c.id).sort((a, b) => a - b) },
+      { label: "\uc2a4\uc704\uce58 \uc81c\uc678", ids: [0, 1, 2, 3, 4, 5].filter((i) => have.has(i)) },
       { label: "\ubaa8\uc158+\ub3c4\uc5b4", ids: [0, 1] },
       { label: "\ubaa8\uc158+\ub3c4\uc5b4+\ud30c\uc6cc", ids: [0, 1, 3] },
       { label: "\ub3c4\uc5b4+\uc628\ub3c4", ids: [1, 2] },
