@@ -187,6 +187,77 @@ class Chronos2Pipeline:
     ]
 
 
+def test_chronos2_backend_splits_model_and_predict_kwargs(tmp_path: Path, monkeypatch):
+    package = tmp_path / "chronos"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        """
+class Chronos2Pipeline:
+    load_calls = []
+    predict_calls = []
+
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        cls.load_calls.append((source, kwargs))
+        return cls()
+
+    def predict_df(self, df, **kwargs):
+        import pandas as pd
+        self.__class__.predict_calls.append(kwargs)
+        return pd.DataFrame([
+            {
+                "id": "a",
+                "timestamp": "2026-01-03",
+                "target_name": "value",
+                "predictions": 10.0,
+                "0.5": 10.0,
+            }
+        ])
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "chronos", raising=False)
+
+    backend = load_backend_from_settings(
+        BackendSettings(
+            name="chronos2",
+            library_path=str(tmp_path),
+            model_path="/tmp/chronos-2",
+            device="cpu",
+            backend_options={
+                "model_kwargs": {"attn_implementation": "eager"},
+                "predict_kwargs": {"batch_size": 16, "context_length": 512},
+            },
+        )
+    )
+    resp = backend.forecast(
+        ForecastRequest(
+            model_id="chronos2-amazon",
+            series=[
+                {
+                    "id": "a",
+                    "values": [1.0, 2.0],
+                    "timestamps": ["2026-01-01", "2026-01-02"],
+                }
+            ],
+            horizon=1,
+            quantiles=[0.5],
+        )
+    )
+
+    chronos = sys.modules["chronos"]
+    assert chronos.Chronos2Pipeline.load_calls == [
+        (
+            "/tmp/chronos-2",
+            {"attn_implementation": "eager", "device_map": "cpu"},
+        )
+    ]
+    assert chronos.Chronos2Pipeline.predict_calls[0]["batch_size"] == 16
+    assert chronos.Chronos2Pipeline.predict_calls[0]["context_length"] == 512
+    assert resp.forecasts[0].point == [10.0]
+
+
 def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
     calls = {}
 
@@ -234,6 +305,8 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
                 "transformers_version": "4.57.6",
                 "timeout_s": 123,
                 "persistent_worker": False,
+                "predict_kwargs": {"batch_size": 16},
+                "empty_cache_after_predict": True,
             },
         )
     )
@@ -262,6 +335,8 @@ def test_chronos2_isolated_backend_uses_pinned_worker(monkeypatch):
         {"id": "a", "timestamp": "2026-01-01", "value": 1.0},
         {"id": "a", "timestamp": "2026-01-02", "value": 2.0},
     ]
+    assert calls["input"]["predict_kwargs"] == {"batch_size": 16}
+    assert calls["input"]["empty_cache_after_predict"] is True
     assert calls["timeout"] == 123
     assert resp.raw["isolated"]["device"] == "cpu"
 

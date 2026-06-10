@@ -31,6 +31,11 @@ models:
       chronos_version: "2.2.2"
       transformers_version: "4.57.6"
       timeout_s: 300
+      # Temperature anomaly builds many horizon=1 rolling tasks; smaller batches keep MPS
+      # driver memory near the model footprint instead of retaining a large peak block.
+      predict_kwargs:
+        batch_size: 16
+      empty_cache_after_predict: true
 
 llm:
   enabled: true

@@ -168,6 +168,24 @@ def _move_chronos_pipeline_to_device(pipeline: Any, device: str | None) -> None:
     model.to(device)
 
 
+def _empty_torch_device_cache(device: str | None) -> None:
+    if not device:
+        return
+    try:
+        import torch
+    except ImportError:
+        return
+    if device.startswith("cuda"):
+        cuda = getattr(torch, "cuda", None)
+        if cuda is not None and hasattr(cuda, "empty_cache"):
+            cuda.empty_cache()
+        return
+    if device == "mps":
+        mps = getattr(torch, "mps", None)
+        if mps is not None and hasattr(mps, "empty_cache"):
+            mps.empty_cache()
+
+
 def _coerce_response(raw: Any) -> ForecastResponse:
     if isinstance(raw, ForecastResponse):
         return raw
@@ -263,6 +281,8 @@ class Chronos2ForecastBackend:
         self._pipeline: Any = None
         self._cfg: BackendSettings | None = None
         self._device: str | None = None
+        self._predict_kwargs: dict[str, Any] = {}
+        self._empty_cache_after_predict = False
 
     def load(self, cfg: BackendSettings) -> None:
         _ensure_library_path(cfg.library_path)
@@ -277,7 +297,12 @@ class Chronos2ForecastBackend:
                 "Could not import Chronos2Pipeline. Provide library_path for a local "
                 "chronos-forecasting checkout or install it in the environment."
             ) from exc
-        kwargs = dict(cfg.backend_options)
+        options = dict(cfg.backend_options)
+        self._empty_cache_after_predict = bool(options.pop("empty_cache_after_predict", False))
+        self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
+        kwargs = dict(options.pop("model_kwargs", {}))
+        if options:
+            kwargs.update(options)
         device = _resolve_chronos_torch_device(cfg.device)
         _apply_chronos_device(kwargs, device)
         self._pipeline = Chronos2Pipeline.from_pretrained(source, **kwargs)
@@ -305,7 +330,10 @@ class Chronos2ForecastBackend:
             id_column="id",
             timestamp_column="timestamp",
             target=req.target,
+            **self._predict_kwargs,
         )
+        if self._empty_cache_after_predict:
+            _empty_torch_device_cache(self._device)
         forecasts = _forecast_series_from_dataframe(pred_df, req)
         return ForecastResponse(
             forecasts=forecasts,
@@ -363,6 +391,16 @@ def _move_pipeline_to_device(pipeline, device):
     model.to(device)
 
 
+def _empty_device_cache(device):
+    if not device:
+        return
+    if str(device).startswith("cuda") and getattr(torch, "cuda", None) is not None:
+        torch.cuda.empty_cache()
+        return
+    if device == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+        torch.mps.empty_cache()
+
+
 pipeline = None
 pipeline_signature = None
 
@@ -413,11 +451,15 @@ def _handle(payload):
         target=payload["target"],
         **dict(payload.get("predict_kwargs") or {}),
     )
-    return {
+    out = {
         "columns": list(pred_df.columns),
         "device": device,
         "records": pred_df.to_dict(orient="records"),
     }
+    del pred_df
+    if payload.get("empty_cache_after_predict"):
+        _empty_device_cache(device)
+    return out
 
 
 for line in sys.stdin:
@@ -456,6 +498,7 @@ class Chronos2SubprocessForecastBackend:
         self._transformers_version = "4.57.6"
         self._timeout_s = 300.0
         self._persistent_worker = True
+        self._empty_cache_after_predict = False
         self._worker: subprocess.Popen[str] | None = None
         self._worker_lock = threading.Lock()
         self._worker_stderr_tail: deque[str] = deque(maxlen=120)
@@ -476,6 +519,7 @@ class Chronos2SubprocessForecastBackend:
         self._transformers_version = str(options.pop("transformers_version", "4.57.6"))
         self._timeout_s = float(options.pop("timeout_s", 300.0))
         self._persistent_worker = bool(options.pop("persistent_worker", True))
+        self._empty_cache_after_predict = bool(options.pop("empty_cache_after_predict", False))
         self._model_kwargs = dict(options.pop("model_kwargs", {}))
         self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
         if options:
@@ -490,6 +534,7 @@ class Chronos2SubprocessForecastBackend:
             "transformers": self._transformers_version,
             "configured_device": self._cfg.device if self._cfg else None,
             "persistent_worker": self._persistent_worker,
+            "empty_cache_after_predict": self._empty_cache_after_predict,
         }
 
     def forecast(self, req: ForecastRequest) -> ForecastResponse:
@@ -510,6 +555,7 @@ class Chronos2SubprocessForecastBackend:
             "future_records": future_records,
             "model_kwargs": self._model_kwargs,
             "predict_kwargs": self._predict_kwargs,
+            "empty_cache_after_predict": self._empty_cache_after_predict,
         }
         prep_time_s = prep.elapsed()
         timer = Timer()
