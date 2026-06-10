@@ -589,3 +589,29 @@ test("stepToSensorIndexMap: shorter sensor grid clamps; surrogate steps -> clipp
   assert.equal(occ.stepToSensorIndexMap([], [0, 300]).length, 0);
   assert.deepEqual(Array.from(occ.stepToSensorIndexMap([0, 300], [])), [0, 0]);
 });
+
+test("comboPresetGroups: groups filtered to present capabilities; door needs contact; solo counts devices", () => {
+  const sensors = [
+    { type_id: 0, capability: "motion", devices: ["motion_1", "motion_2"] },
+    { type_id: 1, capability: "contact", devices: ["contact_1"] },
+    { type_id: 2, capability: "temperature", devices: ["t1", "t2", "t3"] },
+    { type_id: 5, capability: "humidity", devices: ["h1"] },
+  ];
+  const g = occ.comboPresetGroups(sensors);
+  assert.deepEqual(g.solo.map((p) => p.ids), [[0], [1], [2], [5]]);
+  assert.ok(g.solo[0].label.includes("×2") && g.solo[2].label.includes("×3"));
+  assert.deepEqual(g.door.map((p) => p.ids), [[0, 1], [1, 2], [1, 5]]);
+  // power(3)/energy(4) absent -> presets needing them are dropped; the rest survive
+  assert.ok(g.recommend.every((p) => p.ids.every((i) => [0, 1, 2, 5].includes(i))));
+  assert.ok(g.recommend.some((p) => p.ids.join("-") === "0-1"));
+  // no-switch house: 스위치 제외 == 전체 센서 -> deduped to one chip
+  const keys = g.recommend.map((p) => p.ids.join("-"));
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test("comboPresetGroups: no contact -> empty door group; empty sensors -> all groups empty", () => {
+  const g = occ.comboPresetGroups([{ type_id: 0, capability: "motion", devices: ["m"] }]);
+  assert.deepEqual(g.door, []);
+  const e = occ.comboPresetGroups([]);
+  assert.deepEqual([e.recommend, e.solo, e.door], [[], [], []]);
+});

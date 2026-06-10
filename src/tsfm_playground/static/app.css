@@ -3028,6 +3028,34 @@ label textarea {
 .occupancy-device-group { transition: border-color 120ms, box-shadow 120ms; }
 .occupancy-device-group:hover { border-color: var(--accent, #2866cc); }
 /* collapsible sensor-select panel (default closed) */
+/* combo browser (side panel): mode tabs + preset chips + manual device toggles */
+.occupancy-combo-host { min-width: 0; display: flex; flex-direction: column; }
+.occ-combo-modes {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--muted, #657386) 8%, transparent);
+}
+.occ-combo-mode-chip {
+  font-size: 11px; padding: 4px 9px; border-radius: 7px; cursor: pointer;
+  border: 1px solid transparent; background: transparent; color: var(--muted, #657386);
+}
+.occ-combo-mode-chip.is-selected {
+  background: var(--panel-bg, #fff); color: var(--text, #172033);
+  border-color: var(--border, #d0d7e2); font-weight: 600;
+}
+.occ-combo-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.occ-combo-preset-chip {
+  font-size: 11.5px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border, #d0d7e2); background: var(--panel-bg, transparent);
+  color: var(--text, #172033);
+}
+.occ-combo-preset-chip.is-selected {
+  border-color: var(--accent, #2866cc); color: var(--accent, #2866cc);
+  box-shadow: inset 0 0 0 1px var(--accent, #2866cc); font-weight: 600;
+}
+.occ-combo-preset-chip:disabled { opacity: 0.45; cursor: default; }
+.occ-combo-mode-chip:disabled { opacity: 0.45; cursor: default; }
+.occupancy-combo-host .occupancy-sensor-toggles { flex-direction: column; align-items: stretch; }
+.occ-combo-custom { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
 .occupancy-sensor-panel {
   display: flex; flex-direction: column; gap: 6px; align-items: stretch; justify-content: center;
   width: 100%; min-width: 0; box-sizing: border-box;
@@ -3558,7 +3586,7 @@ label textarea {
 }
 .occupancy-controls-host {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   align-items: stretch;
   min-width: 0;

@@ -580,6 +580,41 @@
   // Follow-card sensor order (team feedback): contact < motion < power/energy < temperature, then the rest.
   // power+energy capped to <=2 (power first). PURE; stable within a rank; graceful when caps are absent.
   // capId: motion0 contact1 temperature2 power3 energy4 humidity5 switch6.
+  // Preset combo groups for the 센서 조합 panel (capability-level — the precomputed deltas are keyed by
+  // capability subsets). Filtered to the capabilities present in the house. PURE + node-testable.
+  function comboPresetGroups(sensors) {
+    const KO = { 0: "\ubaa8\uc158", 1: "\ub3c4\uc5b4", 2: "\uc628\ub3c4", 3: "\ud30c\uc6cc",
+                 4: "\uc5d0\ub108\uc9c0", 5: "\uc2b5\ub3c4", 6: "\uc2a4\uc704\uce58" };
+    const caps = (sensors || [])
+      .map((s) => ({ id: s.type_id, n: (s.devices || []).length || 1 }))
+      .filter((c) => KO[c.id] != null);
+    const have = new Set(caps.map((c) => c.id));
+    const solo = caps.map((c) => ({
+      label: `${KO[c.id]} \ub2e8\ub3c5${c.n > 1 ? ` \u00d7${c.n}` : ""}`, ids: [c.id],
+    }));
+    const door = have.has(1)
+      ? caps.filter((c) => c.id !== 1).map((c) => ({
+          label: `\ub3c4\uc5b4+${KO[c.id]}`, ids: [1, c.id].sort((a, b) => a - b),
+        }))
+      : [];
+    const seenKeys = new Set();
+    const recommend = [
+      { label: "\uc2a4\uc704\uce58 \uc81c\uc678", ids: [0, 1, 2, 3, 4, 5].filter((i) => have.has(i)) },
+      { label: "\uc804\uccb4 \uc13c\uc11c", ids: caps.map((c) => c.id).sort((a, b) => a - b) },
+      { label: "\ubaa8\uc158+\ub3c4\uc5b4", ids: [0, 1] },
+      { label: "\ubaa8\uc158+\ub3c4\uc5b4+\ud30c\uc6cc", ids: [0, 1, 3] },
+      { label: "\ub3c4\uc5b4+\uc628\ub3c4", ids: [1, 2] },
+      { label: "\uc2b5\ub3c4 \ub2e8\ub3c5", ids: [5] },
+    ].filter((p2) => p2.ids.length && p2.ids.every((i) => have.has(i)))
+      .filter((p2) => {   // a house without some capability can collapse two presets into one — dedupe
+        const k = p2.ids.join("-");
+        if (seenKeys.has(k)) return false;
+        seenKeys.add(k);
+        return true;
+      });
+    return { recommend, solo, door };
+  }
+
   function orderFollowDevices(devices, deviceCapability) {
     const RANK = { 1: 0, 0: 1, 3: 2, 4: 2, 2: 3 };   // contact < motion < power/energy < temperature
     const caps = deviceCapability || {};
@@ -1051,6 +1086,7 @@
     shadeForDevice,
     deviceShadeIndex,
     orderFollowDevices,
+    comboPresetGroups,
     stepToSensorIndexMap,
     hslToHex,
     sensorLeadingGlowShape,

@@ -6704,6 +6704,8 @@ function renderOccupancyControls(response) {
   if (!host || !occ) return;
   setupOccupancyExpand();
   host.innerHTML = "";
+  const comboHost = $("occupancy-combo-host");
+  if (comboHost) comboHost.innerHTML = "";
   const occState = occupancyState();
 
   const decodeWrap = document.createElement("div");
@@ -6780,8 +6782,66 @@ function renderOccupancyControls(response) {
     sensorBtn.classList.toggle("is-open", open);
     sensorBtn.setAttribute("aria-expanded", open ? "true" : "false");
   });
+  // Shared instant-apply: snapshot the playback (FIRST snapshot wins across rapid clicks), re-infer the
+  // new combo, and the final render resumes position/state seamlessly.
+  const applyComboRun = () => {
+    const pbNow = occupancyPlaybackState();
+    const prevRes = occState.comboResume;
+    occState.comboResume = prevRes
+      || { frac: pbNow.frac || 0, playing: !!pbNow.playing, reveal: !!pbNow.revealActive };
+    setStatus("선택한 센서 조합 적용 중…", "ok");
+    runSelectedUsecase({ keepComboResume: true });
+  };
+  // --- preset modes: 추천 조합 / 단독 센서 / 도어+조합 / 직접 선택 (space-efficient combo browser) ---
+  const PRESET_GROUPS = window.TSFMOccupancyUtils.comboPresetGroups
+    ? window.TSFMOccupancyUtils.comboPresetGroups(sensors) : { recommend: [], solo: [], door: [] };
+  const COMBO_MODES = [["recommend", "추천 조합"], ["solo", "단독 센서"],
+    ["door", "도어+조합"], ["custom", "직접 선택"]];
+  if (!occState.comboMode) occState.comboMode = "recommend";
+  const modeRow = document.createElement("div");
+  modeRow.className = "occ-combo-modes";
+  COMBO_MODES.forEach(([key, label]) => {
+    const b2 = document.createElement("button");
+    b2.type = "button";
+    b2.className = `occ-combo-mode-chip${occState.comboMode === key ? " is-selected" : ""}`;
+    b2.textContent = label;
+    b2.disabled = isBusy();   // mid-run rebuild would render from a null response and blank the panel
+    b2.addEventListener("click", () => {
+      occupancyState().comboMode = key;          // UI-only: rebuild the panel in the new mode
+      renderOccupancyControls(state.lastUsecaseResponse);
+    });
+    modeRow.appendChild(b2);
+  });
+  toggles.appendChild(modeRow);
+  if (occState.comboMode !== "custom") {
+    const curSel = (occState.sensorTypeIds && occState.sensorTypeIds.length
+      ? occState.sensorTypeIds : allIds).slice().sort((x, y) => x - y).join("-");
+    const presetWrap = document.createElement("div");
+    presetWrap.className = "occ-combo-presets";
+    (PRESET_GROUPS[occState.comboMode] || []).forEach((p2) => {
+      const ids = p2.ids.slice().sort((x, y) => x - y);
+      const active = ids.join("-") === curSel;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `occ-combo-preset-chip${active ? " is-selected" : ""}`;
+      chip.textContent = p2.label;
+      chip.disabled = isBusy()
+        || !window.TSFMOccupancyUtils.isComboAvailable(ids, allIds, availableCombos);
+      chip.addEventListener("click", () => {
+        if (active || isBusy()) return;
+        sensors.forEach((s) => (s.devices && s.devices.length ? s.devices : [s.capability])
+          .forEach((d) => { deviceState[d] = ids.includes(s.type_id); }));
+        occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
+        applyComboRun();
+      });
+      presetWrap.appendChild(chip);
+    });
+    toggles.appendChild(presetWrap);
+  }
   // One group per capability; per-DEVICE checkboxes (anonymized channel labels). The model masks at the
   // capability level, so device toggles fold down: a capability drops only when ALL its devices are off.
+  const customWrap = document.createElement("div");
+  customWrap.className = "occ-combo-custom";
   sensors.forEach((sensor) => {
     const group = document.createElement("div");
     group.className = "occupancy-device-group";
@@ -6815,25 +6875,18 @@ function renderOccupancyControls(response) {
           return;
         }
         occState.sensorTypeIds = ids.length === allIds.length ? null : ids;
-        // INSTANT apply (first-time-user friendly): the toggle re-infers right away and the playback
-        // position/state survive the swap — mid-play keeps playing the NEW combo from the same spot.
-        // Rapid toggles: keep the FIRST snapshot (the in-flight run may have reset pb meanwhile).
-        const pbNow = occupancyPlaybackState();
-        const prevRes = occState.comboResume;
-        occState.comboResume = prevRes
-          || { frac: pbNow.frac || 0, playing: !!pbNow.playing, reveal: !!pbNow.revealActive };
-        setStatus("선택한 센서 조합 적용 중…", "ok");
-        runSelectedUsecase({ keepComboResume: true });
+        applyComboRun();   // instant apply; playback position/state survive the swap
       });
       const txt = document.createElement("span");
       txt.textContent = label;
       item.append(box, txt);
       group.appendChild(item);
     });
-    toggles.appendChild(group);
+    customWrap.appendChild(group);
   });
+  if (occState.comboMode === "custom") toggles.appendChild(customWrap);
   sensorPanel.append(sensorBtn, toggles);
-  host.appendChild(sensorPanel);
+  (comboHost || host).appendChild(sensorPanel);   // the combo browser lives in the side panel's free space
 
   const pbState = occupancyPlaybackState();
   const stepCount = (occ.steps_columns.p_occupy || []).length;
@@ -10379,7 +10432,7 @@ function occupancyState() {
     state.occupancy = {
       decodeMode: "door_reset", sensorTypeIds: [0, 1, 2, 3, 4, 5], showSensors: true, sensorCache: null,
       comboDefaultsApplied: false, autoplayAfterRun: false,
-      sensorPanelOpen: false, timelineOpen: false,
+      sensorPanelOpen: true, timelineOpen: false, comboMode: "recommend",
       showGroundTruth: true,
     };
   }
