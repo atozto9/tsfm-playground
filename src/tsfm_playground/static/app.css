@@ -928,7 +928,27 @@ textarea {
   flex-wrap: wrap;
 }
 
-.power-month-head .power-chart-mode-segmented {
+.power-chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.power-interval-select {
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.power-month-head .power-chart-controls {
   margin-left: auto;
 }
 

@@ -145,7 +145,7 @@ def _occupancy_response(
 def test_apply_llm_description_keeps_deterministic_text_for_contract_echo():
     response = apply_llm_description(
         _power_response(),
-        StaticLlmManager('{"language": "ko", "must_include": ["현재 누적 kWh"]}'),
+        StaticLlmManager('{"language": "ko", "must_include": ["현재 누적 전력 사용량"]}'),
     )
 
     assert response.text_description == "deterministic description"
@@ -254,6 +254,30 @@ def test_apply_llm_description_corrects_month_only_current_date():
     assert (
         response.raw["llm"]["extra"]["date_validation"]["status"]
         == "corrected_current_date"
+    )
+
+
+def test_apply_llm_description_normalizes_power_usage_kwh_label():
+    response = apply_llm_description(
+        _power_response_with_bill_and_current_date(),
+        StaticLlmManager(
+            "2026년 6월 5일 현재 누적 kWh는 120 kWh이며 "
+            "월말 예측 kWh는 180 kWh입니다. 예상 전기요금은 24,200원입니다."
+        ),
+    )
+
+    assert "현재 누적 전력 사용량은 120 kWh" in response.text_description
+    assert "월말 예측 전력 사용량은 180 kWh" in response.text_description
+    assert "누적 kWh" not in response.text_description
+    assert "월말 예측 kWh" not in response.text_description
+    assert (
+        response.raw["llm"]["extra"]["usage_phrase_validation"]["status"]
+        == "normalized_usage_kwh_label"
+    )
+    assert (
+        response.raw["llm"]["extra"]["usage_phrase_original_text"]
+        == "2026년 6월 5일 현재 누적 kWh는 120 kWh이며 "
+        "월말 예측 kWh는 180 kWh입니다. 예상 전기요금은 24,200원입니다."
     )
 
 
