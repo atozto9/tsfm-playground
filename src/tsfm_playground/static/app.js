@@ -1,11 +1,7 @@
 const forecastUtils = window.TSFMForecastUtils;
-const themeUtils = window.TSFMThemeUtils;
 
 if (!forecastUtils) {
   throw new Error("forecast_utils.js failed to load.");
-}
-if (!themeUtils) {
-  throw new Error("theme_utils.js failed to load.");
 }
 
 const state = {
@@ -26,7 +22,6 @@ const state = {
   isRunningUsecase: false,
   isSwitching: false,
   isUploading: false,
-  themeMode: "system",
   defaultsApplied: false,
   horizonTouched: false,
   quantilesTouched: false,
@@ -726,21 +721,6 @@ function clearRunResults() {
   state.usecaseStreamingLlm = false;
 }
 
-function getStorage() {
-  try {
-    return window.localStorage;
-  } catch (_err) {
-    return null;
-  }
-}
-
-function getSystemPrefersDark() {
-  return !!(
-    window.matchMedia &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-}
-
 function getCssVar(name, fallback = "") {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
@@ -949,37 +929,6 @@ function setValidation(message, kind = "") {
   const node = $("validation-msg");
   node.textContent = message || "";
   node.className = `validation-msg ${kind}`.trim();
-}
-
-function applyTheme(mode, options = {}) {
-  state.themeMode = themeUtils.sanitizeThemeMode(mode);
-  const resolved = themeUtils.resolveTheme(state.themeMode, getSystemPrefersDark());
-  document.documentElement.dataset.theme = resolved;
-  document.documentElement.style.colorScheme = resolved;
-  document.querySelectorAll(".theme-input").forEach((input) => {
-    input.checked = input.value === state.themeMode;
-  });
-  const storage = getStorage();
-  if (storage && options.persist !== false) {
-    themeUtils.writeStoredTheme(storage, state.themeMode);
-  }
-  renderCharts();
-}
-
-function wireThemeControls() {
-  const storage = getStorage();
-  state.themeMode = storage ? themeUtils.readStoredTheme(storage) : "system";
-  document.querySelectorAll(".theme-input").forEach((input) => {
-    input.addEventListener("change", () => {
-      if (input.checked) applyTheme(input.value);
-    });
-  });
-  if (window.matchMedia) {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      if (state.themeMode === "system") applyTheme("system", { persist: false });
-    });
-  }
-  applyTheme(state.themeMode, { persist: false });
 }
 
 function selectedContextMode() {
@@ -6122,10 +6071,8 @@ function renderUsecaseResult() {
 
 function renderUsecaseControls() {
   const usecase = activeUsecase();
-  const summary = $("usecase-summary");
   const loadDemoButton = $("load-usecase-demo-btn");
   const runButton = $("run-usecase-btn");
-  if (summary) summary.textContent = usecase ? usecase.summary : "No usecase selected";
   if (loadDemoButton) loadDemoButton.disabled = isBusy() || !usecase;
   const validation = validateUsecaseForm({ silent: true });
   if (runButton) runButton.disabled = isBusy() || !usecase || !validation.ok;
@@ -6202,7 +6149,6 @@ function renderInfo() {
   const info = state.info;
   if (!info) {
     $("backend-info").textContent = "backend unknown";
-    $("runtime-label").textContent = "Runtime";
     return;
   }
   const activeModel = state.models.find((model) => model.active)
@@ -6216,9 +6162,6 @@ function renderInfo() {
   ].filter(Boolean).join(" · ");
   const loaded = info.loaded ? "ready" : "loads on run";
   const loadErrorText = info.extra && info.extra.load_error ? " · load failed" : "";
-  $("runtime-label").textContent = info.extra && info.extra.load_error
-    ? "Runtime issue"
-    : "Runtime ready";
   $("backend-info").textContent = `${modelLabel} · ${loaded} · ${capText}${loadErrorText}`;
   $("backend-info").title = [
     modelLabel,
@@ -8001,7 +7944,6 @@ function wireControls() {
 }
 
 async function init() {
-  wireThemeControls();
   wireControls();
   await refreshUsecases();
   await refreshInfo();

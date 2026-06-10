@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --page-bg: #f5f7fa;
@@ -35,41 +36,6 @@
   --shadow: 0 8px 22px rgba(31, 45, 67, 0.06);
 }
 
-:root[data-theme="dark"] {
-  --page-bg: #0f1319;
-  --panel-bg: #171c24;
-  --panel-alt: #202733;
-  --bg: var(--page-bg);
-  --soft-bg: var(--panel-alt);
-  --border: #2b3443;
-  --border-strong: #3a4658;
-  --text: #e8ebf0;
-  --muted: #a0a9b7;
-  --accent: #75a9ff;
-  --occ-band: rgba(117, 169, 255, 0.22);
-  --accent-strong: #3d6fc7;
-  --cta: #57c998;
-  --cta-strong: #2f8d69;
-  --ok: #63ca8b;
-  --warn: #ebb260;
-  --err: #ef7780;
-  --row-hover: rgba(117, 169, 255, 0.12);
-  --chart-line: #75a9ff;
-  --chart-band: rgba(99, 202, 139, 0.2);
-  --chart-grid: #2b3443;
-  --gt-line: #ebb260;
-  --temperature-actual-line: #e8ebf0;
-  --temperature-anomaly-fill: rgba(239, 119, 128, 0.18);
-  --temperature-anomaly-fill-critical: rgba(239, 119, 128, 0.28);
-  --temperature-anomaly-border: rgba(239, 119, 128, 0.5);
-  --range-fill: rgba(117, 169, 255, 0.16);
-  --range-border: rgba(117, 169, 255, 0.45);
-  --target-fill: rgba(235, 178, 96, 0.16);
-  --target-border: rgba(235, 178, 96, 0.55);
-  --target-strong: #a46513;
-  --shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
-}
-
 * {
   box-sizing: border-box;
 }
@@ -101,19 +67,6 @@ select {
   outline-offset: 2px;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel-bg);
-  box-shadow: var(--shadow);
-}
-
-.header-left,
-.header-right,
 .row,
 .section-head,
 .subsection-head,
@@ -123,18 +76,10 @@ select {
   gap: 10px;
 }
 
-.header-left,
 .section-head,
 .subsection-head,
-.title-stack,
-.header-title-stack {
+.title-stack {
   min-width: 0;
-}
-
-.header-right {
-  position: relative;
-  justify-content: flex-end;
-  flex-wrap: wrap;
 }
 
 h1,
@@ -164,16 +109,6 @@ h3 {
   gap: 2px;
 }
 
-.header-title-stack {
-  display: grid;
-  gap: 3px;
-}
-
-.header-subtitle {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .runtime-menu {
   position: relative;
 }
@@ -190,6 +125,11 @@ h3 {
   background: var(--panel-alt);
   cursor: pointer;
   list-style: none;
+}
+
+.runtime-summary-label {
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .runtime-summary::-webkit-details-marker {
@@ -278,20 +218,6 @@ textarea {
   color: var(--warn);
 }
 
-.theme-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.theme-label {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.theme-segmented,
 .context-segmented,
 .editor-mode-segmented,
 .draw-scope-segmented,
@@ -303,10 +229,6 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-alt);
-}
-
-.theme-segmented {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .context-segmented {
@@ -326,7 +248,6 @@ textarea {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.theme-input,
 .context-mode-input,
 .editor-mode-input,
 .draw-scope-input,
@@ -337,7 +258,6 @@ textarea {
   opacity: 0;
 }
 
-.theme-chip,
 .context-chip,
 .editor-mode-chip,
 .draw-scope-chip,
@@ -352,7 +272,6 @@ textarea {
   cursor: pointer;
 }
 
-.theme-input:checked + .theme-chip,
 .context-mode-input:checked + .context-chip,
 .editor-mode-input:checked + .editor-mode-chip,
 .draw-scope-input:checked + .draw-scope-chip,
@@ -370,7 +289,7 @@ textarea {
     "input result";
   gap: 14px;
   max-width: 1280px;
-  margin: 16px auto;
+  margin: 12px auto;
   padding: 0 18px 20px;
 }
 
@@ -434,7 +353,9 @@ textarea {
 }
 
 .usecase-head {
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 0;
 }
 
@@ -444,6 +365,10 @@ textarea {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.usecase-runtime {
+  flex: 0 0 auto;
 }
 
 .controls-collapse {
@@ -2226,15 +2151,6 @@ label textarea {
 
 @media (max-width: 900px) {
   .occupancy-topgrid { grid-template-columns: 1fr; }
-  .header,
-  .header-left {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .header-right {
-    justify-content: flex-start;
-  }
 
   .workbench {
     grid-template-columns: 1fr;
@@ -2318,6 +2234,15 @@ label textarea {
 }
 
 @media (max-width: 560px) {
+  .usecase-head .title-stack,
+  .usecase-actions {
+    flex: 1 1 100%;
+  }
+
+  .usecase-actions {
+    justify-content: flex-start;
+  }
+
   .input-toolbar button {
     flex: 1 1 calc(50% - 8px);
   }

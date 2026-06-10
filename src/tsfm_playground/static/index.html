@@ -1,77 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>tsfm-playground</title>
-  <script>
-    (function () {
-      var key = "tsfm-playground.theme";
-      var stored = "system";
-      try { stored = localStorage.getItem(key) || "system"; } catch (_err) {}
-      if (stored !== "light" && stored !== "dark" && stored !== "system") stored = "system";
-      var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var resolved = stored === "system" ? (prefersDark ? "dark" : "light") : stored;
-      document.documentElement.dataset.theme = resolved;
-      document.documentElement.style.colorScheme = resolved;
-    })();
-  </script>
-  <link rel="stylesheet" href="app.css?v=20260610-temperature-margin1" />
+  <link rel="stylesheet" href="app.css?v=20260610-compact-header" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="theme_utils.js?v=20260604-tier-schedule-tooltip" defer></script>
-  <script src="forecast_utils.js?v=20260610-temperature-margin1" defer></script>
-  <script src="occupancy_utils.js?v=20260610-temperature-margin1" defer></script>
-  <script src="occupancy_playback_utils.js?v=20260610-temperature-margin1" defer></script>
-  <script src="app.js?v=20260610-temperature-margin1" defer></script>
+  <script src="forecast_utils.js?v=20260610-compact-header" defer></script>
+  <script src="occupancy_utils.js?v=20260610-compact-header" defer></script>
+  <script src="occupancy_playback_utils.js?v=20260610-compact-header" defer></script>
+  <script src="app.js?v=20260610-compact-header" defer></script>
 </head>
 <body>
-  <header class="header">
-    <div class="header-left">
-      <div class="header-title-stack">
-        <h1>TSFM Usecase Demo</h1>
-        <span class="header-subtitle">Forecasting · Classification · Anomaly Detection</span>
-      </div>
-    </div>
-    <div class="header-right">
-      <details class="runtime-menu">
-        <summary class="runtime-summary">
-          <span class="runtime-dot" aria-hidden="true"></span>
-          <span id="runtime-label">Runtime</span>
-          <span id="switch-status" class="switch-status"></span>
-        </summary>
-        <div class="runtime-panel">
-          <label class="runtime-field">
-            <span>Engine</span>
-            <select id="model-select" disabled>
-              <option value="">loading models...</option>
-            </select>
-          </label>
-          <div id="backend-info" class="backend-info">loading backend...</div>
-        </div>
-      </details>
-      <div class="theme-control">
-        <span class="theme-label">View</span>
-        <div class="theme-segmented" role="radiogroup" aria-label="Theme mode">
-          <input class="theme-input" id="theme-system" type="radio" name="theme-mode" value="system" checked />
-          <label class="theme-chip" for="theme-system">System</label>
-          <input class="theme-input" id="theme-light" type="radio" name="theme-mode" value="light" />
-          <label class="theme-chip" for="theme-light">Light</label>
-          <input class="theme-input" id="theme-dark" type="radio" name="theme-mode" value="dark" />
-          <label class="theme-chip" for="theme-dark">Dark</label>
-        </div>
-      </div>
-    </div>
-  </header>
-
   <main class="workbench">
     <section class="pane usecase-pane">
       <div class="section-head usecase-head">
         <div class="title-stack">
-          <h2>Usecase Scenario</h2>
-          <span id="usecase-summary" class="hint">loading usecases...</span>
+          <h2>TSFM Usecase Demo</h2>
+          <span id="usecase-summary" class="hint">Forecasting · Classification · Anomaly Detection</span>
         </div>
         <div class="usecase-actions">
+          <details class="runtime-menu usecase-runtime">
+            <summary class="runtime-summary" aria-label="Runtime settings" title="Runtime settings">
+              <span class="runtime-dot" aria-hidden="true"></span>
+              <span class="runtime-summary-label">Engine</span>
+              <span id="switch-status" class="switch-status" aria-live="polite"></span>
+            </summary>
+            <div class="runtime-panel">
+              <label class="runtime-field">
+                <span>Engine</span>
+                <select id="model-select" disabled>
+                  <option value="">loading models...</option>
+                </select>
+              </label>
+              <div id="backend-info" class="backend-info">loading backend...</div>
+            </div>
+          </details>
           <button type="button" id="load-usecase-demo-btn">Load Data</button>
           <button type="button" id="run-usecase-btn" class="primary">Run Usecase</button>
         </div>
