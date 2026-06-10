@@ -562,6 +562,9 @@ const TEMPERATURE_DEMO_HORIZON = 16;
 const TEMPERATURE_DEMO_CONTEXT_START = 280;
 const TEMPERATURE_DEMO_CONTEXT_END = 473;
 const TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END;
+const TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH = 192;
+const OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH;
+const TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE = TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
@@ -1039,15 +1042,30 @@ function clampTargetRangeToSelectedLength() {
     if (state.targetRangeStart != null || state.targetRangeEnd != null) clearTargetRange();
     return;
   }
-  state.targetRangeStart = Math.max(0, Math.min(length - 1, range.startIndex));
+  const usecaseId = activeUsecase()?.id || "";
+  const minStart = minTargetStartForUsecase(usecaseId, length);
+  state.targetRangeStart = Math.max(minStart, Math.min(length - 1, range.startIndex));
   state.targetRangeEnd = Math.max(
     state.targetRangeStart + 1,
     Math.min(length, range.endIndex),
   );
 }
 
+function isOccupancyTemperature1Series(series) {
+  if (!series) return false;
+  return series.sourceId === "occupancy_temperature_1_demo"
+    || String(series.name || "").trim() === OCCUPANCY_TEMPERATURE_1_SERIES_NAME;
+}
+
+function defaultTemperatureAnomalyContextLength() {
+  const target = selectedTemperatureTargetSeries();
+  return isOccupancyTemperature1Series(target)
+    ? OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH
+    : TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH;
+}
+
 function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
-  if (usecaseId === "temperature_anomaly") return 192;
+  if (usecaseId === "temperature_anomaly") return defaultTemperatureAnomalyContextLength();
   const range = forecastUtils.resolveContextSpec(selectedSeries(), readContextOptions());
   if (range.ok && range.context && range.context.mode === "range") {
     const start = Number(range.context.startIndex);
@@ -1058,6 +1076,22 @@ function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
   }
   if (usecaseId === "power_tax_forecast") return 100;
   return Math.min(120, Math.max(1, shortestSelectedLength()));
+}
+
+function anomalyContextSizeValue(maxContext = null) {
+  const node = $("anomaly-context-size-input");
+  const max = Number.isInteger(maxContext) && maxContext > 0 ? maxContext : null;
+  const raw = Number(node?.value);
+  let value = node && node.value.trim() && Number.isInteger(raw) && raw > 0
+    ? raw
+    : defaultContextLengthForUsecase("temperature_anomaly");
+  if (max != null) value = Math.min(value, max);
+  return Math.max(1, value);
+}
+
+function minTargetStartForUsecase(usecaseId = activeUsecase()?.id || "", length = shortestSelectedLength()) {
+  if (length <= 0 || usecaseId !== "temperature_anomaly") return 0;
+  return Math.max(0, Math.min(length - 1, anomalyContextSizeValue(length - 1)));
 }
 
 function setContextRange(start, end) {
@@ -1107,7 +1141,8 @@ function powerMonthEndExclusiveIndex(anchorIndex) {
 function normalizedTargetRangeForUsecase(startIndex, endIndex, usecaseId = activeUsecase()?.id || "") {
   const length = shortestSelectedLength();
   if (length <= 0) return null;
-  const start = Math.max(0, Math.min(length - 1, Math.min(startIndex, endIndex)));
+  const minStart = minTargetStartForUsecase(usecaseId, length);
+  const start = Math.max(minStart, Math.min(length - 1, Math.min(startIndex, endIndex)));
   let end = Math.min(length, Math.max(startIndex, endIndex) + 1);
   if (usecaseId === "power_tax_forecast") {
     const monthEnd = powerMonthEndExclusiveIndex(start);
@@ -1196,18 +1231,24 @@ function updateContextControls() {
   const mode = selectedContextMode();
   $("context-mode-control").hidden = anomaly;
   $("anomaly-context-size-field").hidden = !anomaly;
+  $("anomaly-context-size-input").placeholder = String(
+    defaultContextLengthForUsecase("temperature_anomaly"),
+  );
   $("context-tail-field").hidden = anomaly || mode !== "tail";
   $("context-range-fields").hidden = anomaly || mode !== "range";
 }
 
-function ensureAnomalyContextSizeDefault(maxContext = null) {
+function ensureAnomalyContextSizeDefault(maxContext = null, options = {}) {
   const node = $("anomaly-context-size-input");
   const max = Number.isInteger(maxContext) && maxContext > 0 ? maxContext : null;
   const fallback = max == null
     ? defaultContextLengthForUsecase("temperature_anomaly")
     : Math.min(defaultContextLengthForUsecase("temperature_anomaly"), max);
   const raw = Number(node.value);
-  if (!node.value.trim() || !Number.isInteger(raw) || raw <= 0) {
+  const shouldPreferSeriesDefault = Boolean(options.preferSeriesDefault)
+    && fallback > raw
+    && raw <= Math.max(TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH, TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE);
+  if (!node.value.trim() || !Number.isInteger(raw) || raw <= 0 || shouldPreferSeriesDefault) {
     node.value = String(Math.max(1, fallback));
     return;
   }
@@ -1333,7 +1374,8 @@ function setDefaultTemperatureTargetRangeForSeries(series) {
     { startIndex, endIndex },
     { applyContext: false, forceHorizon: true, usecaseId: "temperature_anomaly" },
   );
-  ensureAnomalyContextSizeDefault(startIndex);
+  ensureAnomalyContextSizeDefault(startIndex, { preferSeriesDefault: true });
+  clampTargetRangeToSelectedLength();
 }
 
 function upsertUsecaseDemoSeries(definition) {
@@ -2295,8 +2337,19 @@ function selectedTimestampMillis() {
 function inputChartXAxisForSeries(series) {
   const items = (series || []).filter((item) => Array.isArray(item.values) && item.values.length);
   if (!items.length) return { title: "" };
+  const length = Math.min(...items.map((item) => item.values.length));
+  if (length < 2) return { title: "" };
+  const minSelectableIndex = minTargetStartForUsecase("temperature_anomaly", length);
+  const rangeStartIndex = Math.max(0, Math.min(length - 1, minSelectableIndex));
+  const axisStartIndex = rangeStartIndex < length - 1
+    ? rangeStartIndex
+    : Math.max(0, length - 2);
   if (!items.every((item) => item.timestamps && item.timestamps.length === item.values.length)) {
-    return { title: "" };
+    return {
+      title: "",
+      autorange: false,
+      range: [axisStartIndex, Math.max(axisStartIndex + 1, length - 1)],
+    };
   }
   let minItem = null;
   let maxItem = null;
@@ -2313,11 +2366,12 @@ function inputChartXAxisForSeries(series) {
   const timestampCount = items.reduce((total, item) => total + item.timestamps.length, 0);
   if (parsedCount !== timestampCount) return { title: "" };
   if (!minItem || !maxItem || minItem.millis === maxItem.millis) return { title: "" };
+  const timestamped = items[0];
   return {
     title: "",
     type: "date",
     autorange: false,
-    range: [minItem.timestamp, maxItem.timestamp],
+    range: [timestamped.timestamps[axisStartIndex], timestamped.timestamps[length - 1]],
   };
 }
 
@@ -2329,6 +2383,16 @@ function inputChartAxisRangeMillis(target) {
   const start = parseAxisMillis(range[0]);
   const end = parseAxisMillis(range[1]);
   return start != null && end != null && start !== end ? [start, end] : null;
+}
+
+function inputChartAxisRangeIndex(target) {
+  const range = target && target._fullLayout && target._fullLayout.xaxis
+    ? target._fullLayout.xaxis.range
+    : null;
+  if (!range || range.length < 2) return null;
+  const start = Number(range[0]);
+  const end = Number(range[1]);
+  return Number.isFinite(start) && Number.isFinite(end) && start !== end ? [start, end] : null;
 }
 
 function nearestTimestampIndex(millis, value) {
@@ -2361,6 +2425,11 @@ function chartIndexFromClientX(clientX) {
     const axisValue = axisRange[0] + (ratio * (axisRange[1] - axisRange[0]));
     return nearestTimestampIndex(millis, axisValue);
   }
+  const indexRange = inputChartAxisRangeIndex(target);
+  if (indexRange) {
+    const axisValue = indexRange[0] + (ratio * (indexRange[1] - indexRange[0]));
+    return Math.round(Math.max(0, Math.min(length - 1, axisValue)));
+  }
   return Math.round(ratio * (length - 1));
 }
 
@@ -2376,6 +2445,15 @@ function chartXPosition(index) {
     const ratio = Math.max(
       0,
       Math.min(1, (millis[boundedIndex] - axisRange[0]) / (axisRange[1] - axisRange[0])),
+    );
+    return plotArea.left + (ratio * plotArea.width);
+  }
+  const indexRange = inputChartAxisRangeIndex(target);
+  if (indexRange) {
+    const boundedIndex = Math.max(0, Math.min(length - 1, index));
+    const ratio = Math.max(
+      0,
+      Math.min(1, (boundedIndex - indexRange[0]) / (indexRange[1] - indexRange[0])),
     );
     return plotArea.left + (ratio * plotArea.width);
   }
@@ -6251,6 +6329,7 @@ function validateTemperatureAnomalyForm(options = {}) {
   if (!quantiles.ok) {
     return { ok: false, error: quantiles.error, options: null };
   }
+  clampTargetRangeToSelectedLength();
   const range = selectedTargetRange();
   const targetWindow = targetForecastWindowForUsecase("temperature_anomaly", range);
   if (!range || !targetWindow) {
@@ -7495,6 +7574,7 @@ async function uploadFiles(files) {
 function refreshAfterControlChange() {
   updateContextControls();
   syncTargetRangeToContextChange();
+  clampTargetRangeToSelectedLength();
   updateForecastButton();
   renderInputChart();
 }

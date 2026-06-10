@@ -287,6 +287,12 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "2026-04-19T13:30:00" in resp.text
     assert "contextMode: \"range\"" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH" in resp.text
+    assert "isOccupancyTemperature1Series" in resp.text
+    assert "defaultTemperatureAnomalyContextLength" in resp.text
+    assert "minTargetStartForUsecase" in resp.text
+    assert "preferSeriesDefault" in resp.text
+    assert "inputChartAxisRangeIndex" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text
     assert "TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END" in resp.text
