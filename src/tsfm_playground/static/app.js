@@ -2,6 +2,8 @@ const forecastUtils = window.TSFMForecastUtils;
 const temperaturePlaybackUtils = window.TSFMTemperatureAnomalyPlayback;
 const occupancyTemperature1Demo = window.TSFMOccupancyTemperature1Demo;
 const occupancyProbabilityDemo = window.TSFMOccupancyProbabilityDemo;
+const temperatureOccupancyProbabilityDemo = window.TSFMTemperatureOccupancyProbabilityDemo;
+const temperatureTmp1Demo = window.TSFMTemperatureTmp1Demo;
 
 if (!forecastUtils) {
   throw new Error("forecast_utils.js failed to load.");
@@ -588,6 +590,8 @@ const OCCUPANCY_TEMPERATURE_1_CONTEXT_START =
   OCCUPANCY_TEMPERATURE_1_TARGET_START - OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH;
 const OCCUPANCY_TEMPERATURE_1_CONTEXT_END = OCCUPANCY_TEMPERATURE_1_TARGET_START;
 const OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID = "occupancy_probability_tmp_csv";
+const TEMPERATURE_OCCUPANCY_PROBABILITY_SOURCE_ID =
+  "occupancy_probability_tmp_csv_temperature_grid";
 const OCCUPANCY_PROBABILITY_THRESHOLD = 0.5;
 const OCCUPANCY_PROBABILITY_TIME_MATCH_MAX_MS = 15 * 60 * 1000;
 const TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE = TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START;
@@ -596,6 +600,7 @@ const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
 const TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_ID = "temperature_spike_csv_demo";
+const TEMPERATURE_SPIKE_CSV_SERIES_NAME = "temp_case1";
 const TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_LENGTH = 512;
 const TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE = 320;
 const TEMPERATURE_SPIKE_CSV_DEMO_TARGET_HORIZON = 96;
@@ -609,6 +614,8 @@ const TEMPERATURE_SPIKE_CSV_DEMO_SAMPLE_ID = "temperature-spike-csv-2026-04-20__
 const TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_FILE = "temperature_spike_20260420_20260426.csv";
 const TEMPERATURE_SPIKE_CSV_DEMO_START_TIMESTAMP = "2026-04-20T14:58:08";
 const TEMPERATURE_SPIKE_CSV_DEMO_END_TIMESTAMP = "2026-04-26T23:52:32";
+const TEMPERATURE_TMP_1_CSV_DEMO_SOURCE_ID = "temperature_tmp_1_csv_demo";
+const TEMPERATURE_TMP_1_CSV_SERIES_NAME = "temp_case2";
 const OCCUPANCY_SENSORS_ENDPOINT = "/api/usecases/occupancy_classification/sensors";
 const OCCUPANCY_TEMPERATURE_1_SERIES_NAME = "temperature_1";
 const TEMPERATURE_DEMO_LIVING_OVERRIDES = {
@@ -1647,7 +1654,7 @@ function buildTemperatureSpikeCsvDemo() {
     living: parsed.values,
     context: {
       source: {
-        dataset: "temperature_spike_csv",
+        dataset: TEMPERATURE_SPIKE_CSV_SERIES_NAME,
         file: TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_FILE,
         sample_id: TEMPERATURE_SPIKE_CSV_DEMO_SAMPLE_ID,
         source_start_index: 0,
@@ -1984,10 +1991,18 @@ function isTemperatureSpikeCsvSeries(series) {
   return !!series && series.sourceId === TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_ID;
 }
 
+function isTemperatureTmp1CsvSeries(series) {
+  return !!series && series.sourceId === TEMPERATURE_TMP_1_CSV_DEMO_SOURCE_ID;
+}
+
+function isTemperatureSpikeResolutionSeries(series) {
+  return isTemperatureSpikeCsvSeries(series) || isTemperatureTmp1CsvSeries(series);
+}
+
 function defaultTemperatureAnomalyContextLength() {
   const target = selectedTemperatureTargetSeries();
   if (isOccupancyTemperature1Series(target)) return OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH;
-  if (isTemperatureSpikeCsvSeries(target)) return TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE;
+  if (isTemperatureSpikeResolutionSeries(target)) return TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE;
   if (String(target?.name || "").trim() === "temperature_living") {
     return TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE;
   }
@@ -2312,7 +2327,7 @@ function defaultTemperatureTargetRangeForSeries(series) {
     );
     return { startIndex, endIndex };
   }
-  if (isTemperatureSpikeCsvSeries(series)) {
+  if (isTemperatureSpikeResolutionSeries(series)) {
     const length = series.values.length;
     const startIndex = Math.max(
       0,
@@ -2343,25 +2358,43 @@ function temperatureContextWithoutInputEvents(context) {
   return next;
 }
 
-function occupancyProbabilityDemoIsUsable() {
-  return !!occupancyProbabilityDemo
-    && Array.isArray(occupancyProbabilityDemo.timestamps)
-    && Array.isArray(occupancyProbabilityDemo.pOccupy)
-    && occupancyProbabilityDemo.timestamps.length === occupancyProbabilityDemo.pOccupy.length;
+function temperatureTmp1DemoIsUsable() {
+  return !!temperatureTmp1Demo
+    && Array.isArray(temperatureTmp1Demo.values)
+    && Array.isArray(temperatureTmp1Demo.timestamps)
+    && temperatureTmp1Demo.values.length === temperatureTmp1Demo.timestamps.length
+    && temperatureTmp1Demo.values.length > TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START;
+}
+
+function occupancyProbabilityDemoIsUsable(demo = occupancyProbabilityDemo) {
+  return !!demo
+    && Array.isArray(demo.timestamps)
+    && Array.isArray(demo.pOccupy)
+    && demo.timestamps.length === demo.pOccupy.length;
+}
+
+function temperatureOccupancyProbabilityDemoForGrid() {
+  return occupancyProbabilityDemoIsUsable(temperatureOccupancyProbabilityDemo)
+    && temperatureOccupancyProbabilityDemo.sourceId === TEMPERATURE_OCCUPANCY_PROBABILITY_SOURCE_ID
+    ? temperatureOccupancyProbabilityDemo
+    : null;
 }
 
 let occupancyProbabilityTimestampMsCache = null;
 
-function occupancyProbabilityTimestampMsValues() {
-  if (!occupancyProbabilityDemoIsUsable()) return [];
+function occupancyProbabilityTimestampMsValues(demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  if (!occupancyProbabilityDemoIsUsable(demo)) {
+    occupancyProbabilityTimestampMsCache = null;
+    return [];
+  }
   if (
     !occupancyProbabilityTimestampMsCache
-    || occupancyProbabilityTimestampMsCache.source !== occupancyProbabilityDemo
+    || occupancyProbabilityTimestampMsCache.source !== demo
   ) {
     occupancyProbabilityTimestampMsCache = {
-      source: occupancyProbabilityDemo,
+      source: demo,
       matchCache: new Map(),
-      values: occupancyProbabilityDemo.timestamps.map((timestamp) => {
+      values: demo.timestamps.map((timestamp) => {
         const ms = Date.parse(timestamp);
         return Number.isFinite(ms) ? ms : null;
       }),
@@ -2370,9 +2403,12 @@ function occupancyProbabilityTimestampMsValues() {
   return occupancyProbabilityTimestampMsCache.values;
 }
 
-function nearestOccupancyProbabilityIndexByTimestamp(timestamp) {
+function nearestOccupancyProbabilityIndexByTimestamp(
+  timestamp,
+  demo = temperatureOccupancyProbabilityDemoForGrid(),
+) {
   if (!timestamp) return null;
-  occupancyProbabilityTimestampMsValues();
+  occupancyProbabilityTimestampMsValues(demo);
   const cache = occupancyProbabilityTimestampMsCache;
   if (cache?.matchCache?.has(timestamp)) return cache.matchCache.get(timestamp);
   const targetMs = Date.parse(timestamp);
@@ -2395,74 +2431,111 @@ function nearestOccupancyProbabilityIndexByTimestamp(timestamp) {
   return resolved;
 }
 
-function occupancyProbabilityEventType(index) {
-  const name = String(occupancyProbabilityDemo?.yEventName?.[index] || "").toLowerCase();
-  if (name.includes("enter")) return "enter";
-  if (name.includes("leave")) return "leave";
-  return name || "stay";
+function occupancyProbabilityEventTypeForName(name) {
+  const normalized = String(name || "").toLowerCase();
+  if (normalized.includes("enter")) return "enter";
+  if (normalized.includes("leave")) return "leave";
+  return normalized || "stay";
 }
 
-function occupancyProbabilityEventLabel(index) {
-  const type = occupancyProbabilityEventType(index);
+function occupancyProbabilityEventLabelForName(name) {
+  const type = occupancyProbabilityEventTypeForName(name);
   if (type === "enter") return "입실";
   if (type === "leave") return "외출";
   return "유지";
 }
 
-function occupancyProbabilityAtIndex(index) {
-  if (!occupancyProbabilityDemoIsUsable() || !Number.isInteger(index)) return null;
-  const probability = numericValue(occupancyProbabilityDemo.pOccupy[index]);
+function occupancyProbabilityEventType(index, demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  const name = String(demo?.yEventName?.[index] || "").toLowerCase();
+  return occupancyProbabilityEventTypeForName(name);
+}
+
+function occupancyProbabilityEventLabel(index, demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  const type = occupancyProbabilityEventType(index, demo);
+  if (type === "enter") return "입실";
+  if (type === "leave") return "외출";
+  return "유지";
+}
+
+function occupancyProbabilityAtIndex(index, demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  if (!occupancyProbabilityDemoIsUsable(demo) || !Number.isInteger(index)) return null;
+  const probability = numericValue(demo.pOccupy[index]);
   if (probability == null) return null;
-  const stateValue = numericValue(occupancyProbabilityDemo.yState?.[index]);
+  const stateValue = numericValue(demo.yState?.[index]);
   return {
     index,
-    timestamp: occupancyProbabilityDemo.timestamps[index] || "",
+    timestamp: demo.timestamps[index] || "",
     probability,
     occupied: probability >= OCCUPANCY_PROBABILITY_THRESHOLD,
     groundTruthOccupied: stateValue == null ? null : stateValue >= 0.5,
-    doorEvent: Number(occupancyProbabilityDemo.doorEventExists?.[index] || 0) >= 1,
-    eventType: occupancyProbabilityEventType(index),
-    eventLabel: occupancyProbabilityEventLabel(index),
+    doorEvent: Number(demo.doorEventExists?.[index] || 0) >= 1,
+    eventType: occupancyProbabilityEventType(index, demo),
+    eventLabel: occupancyProbabilityEventLabel(index, demo),
   };
 }
 
-function occupancyProbabilityIndexForPoint(point) {
-  const byTimestamp = nearestOccupancyProbabilityIndexByTimestamp(point?.timestamp);
+function occupancyProbabilityIndexForPoint(point, demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  const byTimestamp = nearestOccupancyProbabilityIndexByTimestamp(point?.timestamp, demo);
   if (byTimestamp != null) return byTimestamp;
   const index = Number(point?.index);
   return Number.isInteger(index) ? index : null;
 }
 
-function occupancyProbabilityAtPoint(point) {
-  const index = occupancyProbabilityIndexForPoint(point);
-  return index == null ? null : occupancyProbabilityAtIndex(index);
+function occupancyProbabilityAtPoint(point, demo = temperatureOccupancyProbabilityDemoForGrid()) {
+  const index = occupancyProbabilityIndexForPoint(point, demo);
+  return index == null ? null : occupancyProbabilityAtIndex(index, demo);
 }
 
-function occupancyProbabilityTargetSummary(startIndex, endIndex) {
-  if (!occupancyProbabilityDemoIsUsable()) return null;
-  const start = Math.max(0, Math.min(occupancyProbabilityDemo.pOccupy.length - 1, startIndex));
-  const end = Math.max(start + 1, Math.min(occupancyProbabilityDemo.pOccupy.length, endIndex));
-  const points = occupancyProbabilityDemo.pOccupy
+function occupancyProbabilityTargetSummary(
+  startIndex,
+  endIndex,
+  demo = temperatureOccupancyProbabilityDemoForGrid(),
+) {
+  if (!occupancyProbabilityDemoIsUsable(demo)) return null;
+  const start = Math.max(0, Math.min(demo.pOccupy.length - 1, startIndex));
+  const end = Math.max(start + 1, Math.min(demo.pOccupy.length, endIndex));
+  const points = demo.pOccupy
     .slice(start, end)
     .map((value) => numericValue(value))
     .filter((value) => value != null);
   if (!points.length) return null;
-  const events = [];
-  for (let index = start; index < end; index += 1) {
-    if (Number(occupancyProbabilityDemo.doorEventExists?.[index] || 0) < 1) continue;
-    const sample = occupancyProbabilityAtIndex(index);
-    if (!sample) continue;
-    events.push({
-      timestamp: sample.timestamp,
-      label: sample.eventLabel,
-      type: sample.eventType,
-      p_occupy: Number(sample.probability.toFixed(4)),
-    });
+  const startMs = Date.parse(demo.timestamps[start] || "");
+  const endMs = Date.parse(demo.timestamps[Math.max(start, end - 1)] || "");
+  const events = Array.isArray(demo.events)
+    ? demo.events
+      .filter((event) => {
+        const eventMs = Date.parse(event?.timestamp || "");
+        return Number.isFinite(startMs)
+          && Number.isFinite(endMs)
+          && Number.isFinite(eventMs)
+          && eventMs >= startMs
+          && eventMs <= endMs;
+      })
+      .map((event) => ({
+        timestamp: event.timestamp,
+        aligned_timestamp: event.aligned_timestamp,
+        label: occupancyProbabilityEventLabelForName(event.label),
+        type: occupancyProbabilityEventTypeForName(event.label),
+        p_occupy: Number(numericValue(event.p_occupy)?.toFixed(4)),
+      }))
+    : [];
+  if (!events.length) {
+    for (let index = start; index < end; index += 1) {
+      if (Number(demo.doorEventExists?.[index] || 0) < 1) continue;
+      const sample = occupancyProbabilityAtIndex(index, demo);
+      if (!sample) continue;
+      events.push({
+        timestamp: sample.timestamp,
+        label: sample.eventLabel,
+        type: sample.eventType,
+        p_occupy: Number(sample.probability.toFixed(4)),
+      });
+    }
   }
   const occupiedPoints = points.filter((value) => value >= OCCUPANCY_PROBABILITY_THRESHOLD).length;
   const average = points.reduce((sum, value) => sum + value, 0) / points.length;
   return {
-    source_id: occupancyProbabilityDemo.sourceId || OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID,
+    source_id: demo.sourceId || OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID,
     threshold: OCCUPANCY_PROBABILITY_THRESHOLD,
     start_index: start,
     end_index: end,
@@ -2493,7 +2566,11 @@ function occupancyTemperature1DemoContext() {
   const contextStart = Math.max(0, targetStart - OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH);
   const targetValues = occupancyTemperature1Demo.values.slice(targetStart, targetEnd);
   const targetTimestamps = occupancyTemperature1Demo.timestamps.slice(targetStart, targetEnd);
-  const occupancySummary = occupancyProbabilityTargetSummary(targetStart, targetEnd);
+  const occupancySummary = occupancyProbabilityTargetSummary(
+    targetStart,
+    targetEnd,
+    occupancyProbabilityDemo,
+  );
   return {
     source: {
       dataset: "occupancy_classification",
@@ -2525,6 +2602,112 @@ function occupancyTemperature1DemoContext() {
     },
     paired_occupancy_probability: occupancySummary,
     events: [],
+  };
+}
+
+function temperatureSpikeCsvDemoContext() {
+  const context = cloneTemperatureContext(TEMPERATURE_SPIKE_CSV_DEMO.context);
+  if (!context) return null;
+  const targetStart = Math.max(
+    0,
+    Math.min(TEMPERATURE_SPIKE_CSV_DEMO.living.length - 1, TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START),
+  );
+  const targetEnd = Math.max(
+    targetStart + 1,
+    Math.min(TEMPERATURE_SPIKE_CSV_DEMO.living.length, TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END),
+  );
+  context.actual_window = {
+    series_name: TEMPERATURE_SPIKE_CSV_SERIES_NAME,
+    start_index: targetStart,
+    values: TEMPERATURE_SPIKE_CSV_DEMO.living.slice(targetStart, targetEnd),
+    timestamps: TEMPERATURE_SPIKE_CSV_DEMO.timestamps.slice(targetStart, targetEnd),
+  };
+  context.anomaly_inference = {
+    enabled: true,
+    context_length: TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE,
+    target_start_index: targetStart,
+    target_end_index: targetEnd,
+    min_breach_c: TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C,
+  };
+  context.paired_occupancy_probability = occupancyProbabilityTargetSummary(targetStart, targetEnd);
+  return context;
+}
+
+function temperatureTmp1DemoContext() {
+  if (!temperatureTmp1DemoIsUsable()) return null;
+  const length = temperatureTmp1Demo.values.length;
+  const targetStart = Math.max(
+    0,
+    Math.min(length - 1, TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START),
+  );
+  const targetEnd = Math.max(
+    targetStart + 1,
+    Math.min(length, TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END),
+  );
+  const contextStart = Math.max(0, targetStart - TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE);
+  const contextValues = temperatureTmp1Demo.values.slice(contextStart, targetStart)
+    .filter((value) => Number.isFinite(value));
+  const sortedContext = [...contextValues].sort((left, right) => left - right);
+  const targetValues = temperatureTmp1Demo.values.slice(targetStart, targetEnd);
+  const targetTimestamps = temperatureTmp1Demo.timestamps.slice(targetStart, targetEnd);
+  let observedIndex = targetStart;
+  let observedValue = targetValues[0];
+  targetValues.forEach((value, offset) => {
+    if (value > observedValue) {
+      observedValue = value;
+      observedIndex = targetStart + offset;
+    }
+  });
+  const quantile = (ratio, fallback) => {
+    if (!sortedContext.length) return fallback;
+    const index = Math.max(0, Math.min(
+      sortedContext.length - 1,
+      Math.round((sortedContext.length - 1) * ratio),
+    ));
+    return sortedContext[index];
+  };
+  return {
+    source: {
+      dataset: TEMPERATURE_TMP_1_CSV_SERIES_NAME,
+      file: temperatureTmp1Demo.source?.file || "tmp_1.csv",
+      sample_id: temperatureTmp1Demo.sourceId || TEMPERATURE_TMP_1_CSV_DEMO_SOURCE_ID,
+      source_start_index: 0,
+      source_end_index: length - 1,
+      start_timestamp: temperatureTmp1Demo.timestamps[0] || "",
+      end_timestamp: temperatureTmp1Demo.timestamps[length - 1] || "",
+      interpolation: temperatureTmp1Demo.source?.interpolation || "linear_to_temperature_spike_csv_timestamps",
+      target_source_id: temperatureTmp1Demo.source?.targetSourceId || TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_ID,
+    },
+    room: "living",
+    context_points: targetStart - contextStart,
+    target_points: targetEnd - targetStart,
+    actual_window: {
+      series_name: temperatureTmp1Demo.name || TEMPERATURE_TMP_1_CSV_SERIES_NAME,
+      start_index: targetStart,
+      values: targetValues,
+      timestamps: targetTimestamps,
+    },
+    observed: {
+      timestamp: temperatureTmp1Demo.timestamps[observedIndex] || "",
+      value: observedValue,
+      direction: "rise",
+      anomaly_score: 1.0,
+    },
+    expected_range: {
+      low: quantile(0.01, 23.63),
+      median: quantile(0.5, 24.75),
+      high: quantile(0.99, 25.41),
+    },
+    anomaly_inference: {
+      enabled: true,
+      context_length: targetStart - contextStart,
+      target_start_index: targetStart,
+      target_end_index: targetEnd,
+      min_breach_c: TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C,
+    },
+    paired_occupancy_probability: occupancyProbabilityTargetSummary(targetStart, targetEnd),
+    events: [],
+    audit_note: "tmp_1.csv를 temperature_spike_csv timestamp grid에 선형 보간해 해상도를 맞춘 온도 이상 샘플입니다.",
   };
 }
 
@@ -2566,7 +2749,7 @@ function applyTemperatureContextForSeries(series) {
 function defaultRealtimeTemperatureContext() {
   const target = selectedTemperatureTargetSeries();
   if (target?.temperatureContext) return target.temperatureContext;
-  return TEMPERATURE_SPIKE_CSV_DEMO.context;
+  return temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context;
 }
 
 function realtimeTemperatureModelOptions(context = defaultRealtimeTemperatureContext()) {
@@ -2578,6 +2761,7 @@ function realtimeTemperatureModelOptions(context = defaultRealtimeTemperatureCon
 function applyTemperatureRealtimeDefaults() {
   if (!isTemperatureAnomalyMode()) return;
   const target = state.series.find(isTemperatureSpikeCsvSeries)
+    || state.series.find(isTemperatureTmp1CsvSeries)
     || state.series.find(isOccupancyTemperature1Series);
   if (!target) return;
   enforceTemperatureAnomalySingleSelection(target.id);
@@ -5060,7 +5244,8 @@ function updateTemperatureOccupancyGraphFrame(frame) {
 }
 
 function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
-  if (!chart || !occupancyProbabilityDemoIsUsable()) return null;
+  const probabilityDemo = temperatureOccupancyProbabilityDemoForGrid();
+  if (!chart || !occupancyProbabilityDemoIsUsable(probabilityDemo)) return null;
   const root = document.createElement("div");
   root.className = "temperature-occupancy-graph";
   root.dataset.flowMode = "follow";
@@ -10313,25 +10498,29 @@ function powerDemoDefinitions() {
 function temperatureDemoDefinitions() {
   const definitions = [
     {
-      sourceId: SYNTHETIC_TEMPERATURE_DEMO_SOURCE_ID,
-      name: "temperature_living",
-      values: SYNTHETIC_TEMPERATURE_DEMO.living,
-      timestamps: SYNTHETIC_TEMPERATURE_DEMO.timestamps,
-      enabled: false,
-      temperatureContext: SYNTHETIC_TEMPERATURE_DEMO.context,
-    },
-    {
       sourceId: TEMPERATURE_SPIKE_CSV_DEMO_SOURCE_ID,
-      name: "temperature_spike_csv",
+      name: TEMPERATURE_SPIKE_CSV_SERIES_NAME,
       values: TEMPERATURE_SPIKE_CSV_DEMO.living,
       timestamps: TEMPERATURE_SPIKE_CSV_DEMO.timestamps,
       enabled: true,
-      temperatureContext: TEMPERATURE_SPIKE_CSV_DEMO.context,
+      temperatureContext: temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
     },
   ];
-  const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: false });
-  if (occupancyTemperature) definitions.push(occupancyTemperature);
+  const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: false });
+  if (tmp1Temperature) definitions.push(tmp1Temperature);
   return definitions;
+}
+
+function temperatureTmp1DemoDefinition(options = {}) {
+  if (!temperatureTmp1DemoIsUsable()) return null;
+  return {
+    sourceId: temperatureTmp1Demo.sourceId || TEMPERATURE_TMP_1_CSV_DEMO_SOURCE_ID,
+    name: temperatureTmp1Demo.name || TEMPERATURE_TMP_1_CSV_SERIES_NAME,
+    values: temperatureTmp1Demo.values,
+    timestamps: temperatureTmp1Demo.timestamps,
+    enabled: options.enabled === true,
+    temperatureContext: temperatureTmp1DemoContext(),
+  };
 }
 
 function occupancyTemperature1DemoDefinition(options = {}) {
@@ -10370,7 +10559,9 @@ function realtimeTemperatureDemoConfig() {
     contextSize: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE,
     targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
     targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
-    modelOptions: realtimeTemperatureModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context),
+    modelOptions: realtimeTemperatureModelOptions(
+      temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
+    ),
     series: temperatureDemoDefinitions(),
   };
 }
@@ -10418,7 +10609,9 @@ function usecaseDemoConfig(usecaseId) {
       contextSize: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE,
       targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
       targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
-      modelOptions: temperatureDemoModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context),
+      modelOptions: temperatureDemoModelOptions(
+        temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
+      ),
       series: temperatureDemoDefinitions(),
     };
   }

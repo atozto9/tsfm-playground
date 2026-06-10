@@ -1569,8 +1569,8 @@ textarea {
 
 .temperature-live-chart {
   align-self: stretch;
-  gap: 8px;
-  padding: 9px 10px;
+  gap: 6px;
+  padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel-bg) 88%, var(--panel-alt));
@@ -1584,7 +1584,7 @@ textarea {
 
 .temperature-live-chart .temperature-compact-flow-spark,
 .temperature-live-chart .temperature-occupancy-spark {
-  height: 104px;
+  height: 56px;
 }
 
 .temperature-live-head {

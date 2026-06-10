@@ -80,13 +80,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260611-occupancy-align3" in resp.text
-    assert "forecast_utils.js?v=20260611-occupancy-align3" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260611-occupancy-align3" in resp.text
-    assert "occupancy_probability_demo.js?v=20260611-occupancy-align3" in resp.text
-    assert "app.js?v=20260611-occupancy-align3" in resp.text
+    assert "app.css?v=20260611-temp-occ-align" in resp.text
+    assert "forecast_utils.js?v=20260611-temp-occ-align" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260611-temp-occ-align" in resp.text
+    assert "occupancy_probability_demo.js?v=20260611-temp-occ-align" in resp.text
+    assert "temperature_tmp_1_demo.js?v=20260611-temp-occ-align" in resp.text
+    assert "temperature_occupancy_probability_demo.js?v=20260611-temp-occ-align" in resp.text
+    assert "app.js?v=20260611-temp-occ-align" in resp.text
     assert (
-        "temperature_anomaly_playback_utils.js?v=20260611-occupancy-align3"
+        "temperature_anomaly_playback_utils.js?v=20260611-temp-occ-align"
         in resp.text
     )
     assert 'id="forecast-controls-details"' in resp.text
@@ -94,7 +96,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260611-occupancy-align3" in resp.text
+    assert "occupancy_utils.js?v=20260611-temp-occ-align" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'class="occupancy-main-panel"' in resp.text
     assert 'class="occupancy-side-panel"' in resp.text
@@ -158,6 +160,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert "grid-template-columns: minmax(460px, 1.14fr) minmax(300px, 0.86fr);" in resp.text
     assert ".temperature-live-card {\n  display: grid;" in resp.text
     assert ".temperature-live-chart {\n  align-self: stretch;" in resp.text
+    assert "  gap: 6px;\n  padding: 7px 10px;" in resp.text
     assert (
         ".temperature-live-chart .temperature-anomaly-graph,\n"
         ".temperature-live-chart .temperature-occupancy-graph {\n"
@@ -165,6 +168,12 @@ def test_app_css_preserves_hidden_controls(client):
         in resp.text
     )
     assert ".temperature-anomaly-graph-compact svg {\n  min-height: 0;" in resp.text
+    assert (
+        ".temperature-live-chart .temperature-compact-flow-spark,\n"
+        ".temperature-live-chart .temperature-occupancy-spark {\n"
+        "  height: 56px;"
+        in resp.text
+    )
     assert ".temperature-compact-flow-head {\n  display: flex;" in resp.text
     assert ".temperature-compact-flow-spark {\n  display: block;" in resp.text
     assert ".temperature-compact-lane-bg {\n  fill:" in resp.text
@@ -363,6 +372,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "temperature-spike-csv-2026-04-20__2026-04-26" in resp.text
     assert "temperature_spike_csv_demo" in resp.text
     assert "temperature_spike_20260420_20260426.csv" in resp.text
+    assert "temperature_tmp_1_csv_demo" in resp.text
+    assert "temp_case1" in resp.text
+    assert "temp_case2" in resp.text
     assert "TEMPERATURE_SPIKE_CSV_DEMO_ROWS" in resp.text
     assert "parseTemperatureSpikeCsvDemoRows" in resp.text
     assert "buildTemperatureSpikeCsvDemo" in resp.text
@@ -371,7 +383,7 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "events: []," in resp.text
     assert "임시 CSV 원본에서 빈 줄을 제거하고 timestamp를 초 단위 ISO 형식으로 정규화" in resp.text
     assert "temperature_living" in resp.text
-    assert "temperature_spike_csv" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_SERIES_NAME = \"temp_case1\"" in resp.text
     assert "function temperatureContextWithoutInputEvents" in resp.text
     assert "next.events = [];" in resp.text
     assert (
@@ -385,23 +397,33 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "enabled: false" in resp.text
     assert "enabled: true" in resp.text
     assert "enabled: options.enabled === true" in resp.text
-    assert (
-        "modelOptions: realtimeTemperatureModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context)"
-        in resp.text
-    )
+    assert "modelOptions: realtimeTemperatureModelOptions(" in resp.text
     assert "const occupancyTemperature1Demo = window.TSFMOccupancyTemperature1Demo;" in resp.text
     assert "const occupancyProbabilityDemo = window.TSFMOccupancyProbabilityDemo;" in resp.text
-    assert "function occupancyTemperature1DemoDefinition(options = {})" in resp.text
     assert (
-        "const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: false });"
-        in resp.text
-    )
+        "const temperatureOccupancyProbabilityDemo = "
+        "window.TSFMTemperatureOccupancyProbabilityDemo;"
+    ) in resp.text
+    assert "const temperatureTmp1Demo = window.TSFMTemperatureTmp1Demo;" in resp.text
+    assert "function temperatureTmp1DemoDefinition(options = {})" in resp.text
+    assert "function temperatureTmp1DemoContext()" in resp.text
+    assert "function temperatureTmp1DemoIsUsable()" in resp.text
+    assert "const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: false });" in resp.text
+    assert "function occupancyTemperature1DemoDefinition(options = {})" in resp.text
+    assert "const occupancyTemperature = occupancyTemperature1DemoDefinition" not in resp.text
     assert "function occupancyTemperature1DemoContext()" in resp.text
+    assert "function temperatureSpikeCsvDemoContext()" in resp.text
     assert "function occupancyProbabilityTargetSummary" in resp.text
-    assert "function nearestOccupancyProbabilityIndexByTimestamp(timestamp)" in resp.text
-    assert "function occupancyProbabilityAtPoint(point)" in resp.text
+    assert "function nearestOccupancyProbabilityIndexByTimestamp(" in resp.text
+    assert "function temperatureOccupancyProbabilityDemoForGrid()" in resp.text
+    assert "    : occupancyProbabilityDemo;" not in resp.text
+    assert "    : null;" in resp.text
+    assert "occupancyProbabilityTimestampMsCache = null;" in resp.text
+    assert "function occupancyProbabilityAtPoint(point" in resp.text
     assert "paired_occupancy_probability" in resp.text
     assert "OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID" in resp.text
+    assert "TEMPERATURE_OCCUPANCY_PROBABILITY_SOURCE_ID" in resp.text
+    assert "occupancy_probability_tmp_csv_temperature_grid" in resp.text
     assert "OCCUPANCY_SENSORS_ENDPOINT" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_SERIES_NAME" in resp.text
     assert "timestampUnixToIsoSecond" not in resp.text
@@ -448,6 +470,8 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "defaultTemperatureTargetRangeForSeries" in resp.text
     assert "isOccupancyTemperature1Series" in resp.text
     assert "isTemperatureSpikeCsvSeries" in resp.text
+    assert "isTemperatureTmp1CsvSeries" in resp.text
+    assert "isTemperatureSpikeResolutionSeries" in resp.text
     assert "defaultTemperatureAnomalyContextLength" in resp.text
     assert "anomalyContextSizeTouched: false" in resp.text
     assert "return TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE" in resp.text
@@ -714,6 +738,97 @@ def test_temperature_demo_sources_full_occupancy_temperature_1(client):
     assert static_timestamps[1340] == "2026-04-25T04:19:50"
     assert static_timestamps[1547] == "2026-04-25T20:59:50"
     assert static_timestamps[-1] == "2026-04-26T21:21:41"
+
+
+def test_temperature_tmp_1_demo_fixture_matches_spike_resolution(client):
+    static_resp = client.get("/temperature_tmp_1_demo.js")
+    assert static_resp.status_code == 200
+    assert "window.TSFMTemperatureTmp1Demo" in static_resp.text
+    assert 'schemaVersion: "temperature_tmp_1_demo.v1"' in static_resp.text
+    assert 'sourceId: "temperature_tmp_1_csv_demo"' in static_resp.text
+    assert 'name: "temp_case2"' in static_resp.text
+    assert 'file: "tmp_1.csv"' in static_resp.text
+    assert 'originalPointCount: 911' in static_resp.text
+    assert 'interpolatedPointCount: 906' in static_resp.text
+    assert 'interpolation: "linear_to_temperature_spike_csv_timestamps"' in static_resp.text
+    assert 'edgePolicy: "clamp"' in static_resp.text
+    assert 'targetSourceId: "temperature_spike_csv_demo"' in static_resp.text
+
+    values_match = re.search(
+        r"values: \[\n(?P<body>.*?)\n  \],\n  timestamps:",
+        static_resp.text,
+        re.S,
+    )
+    timestamps_match = re.search(r"timestamps: \[\n(?P<body>.*?)\n  \]", static_resp.text, re.S)
+    assert values_match is not None
+    assert timestamps_match is not None
+    static_values = [
+        float(item)
+        for item in re.findall(r"-?\d+(?:\.\d+)?", values_match.group("body"))
+    ]
+    static_timestamps = re.findall(r'"(2026-[^"]+)"', timestamps_match.group("body"))
+
+    assert len(static_values) == len(static_timestamps) == 906
+    assert static_timestamps[0] == "2026-04-20T14:58:08"
+    assert static_timestamps[512] == "2026-04-24T05:46:04"
+    assert static_timestamps[569] == "2026-04-24T15:21:22"
+    assert static_timestamps[-1] == "2026-04-26T23:52:32"
+    assert static_values[0] == 25.19
+    assert static_values[512] == 24.09
+    assert static_values[569] == 33.0
+    assert static_values[-1] == 26.44
+    assert min(static_values) == 22.77
+    assert max(static_values) == 33.0
+
+
+def test_temperature_occupancy_probability_demo_matches_temperature_resolution(client):
+    static_resp = client.get("/temperature_occupancy_probability_demo.js")
+    assert static_resp.status_code == 200
+    assert "window.TSFMTemperatureOccupancyProbabilityDemo" in static_resp.text
+    assert 'schemaVersion: "temperature_occupancy_probability_demo.v1"' in static_resp.text
+    assert 'sourceId: "occupancy_probability_tmp_csv_temperature_grid"' in static_resp.text
+    assert '"temperature_spike_csv_demo"' in static_resp.text
+    assert '"temperature_tmp_1_csv_demo"' in static_resp.text
+    assert 'originalPointCount: 1849' in static_resp.text
+    assert 'resampledPointCount: 906' in static_resp.text
+    assert 'interpolation: "linear_to_temperature_spike_csv_timestamps"' in static_resp.text
+    assert 'categoricalPolicy: "nearest"' in static_resp.text
+    assert (
+        'eventPolicy: "nearest_temperature_timestamp_with_original_event_metadata"'
+        in static_resp.text
+    )
+    assert 'edgePolicy: "clamp"' in static_resp.text
+
+    def list_body(key: str) -> str:
+        match = re.search(rf"{key}: \[\n(?P<body>.*?)\n  \]", static_resp.text, re.S)
+        assert match is not None
+        return match.group("body")
+
+    timestamps = re.findall(r'"(2026-[^"]+)"', list_body("timestamps"))
+    probabilities = [
+        float(item)
+        for item in re.findall(r"-?\d+(?:\.\d+)?", list_body("pOccupy"))
+    ]
+    y_state = [int(item) for item in re.findall(r"\b\d+\b", list_body("yState"))]
+    door_events = [
+        int(item)
+        for item in re.findall(r"\b\d+\b", list_body("doorEventExists"))
+    ]
+
+    assert len(timestamps) == len(probabilities) == len(y_state) == len(door_events) == 906
+    assert timestamps[0] == "2026-04-20T14:58:08"
+    assert timestamps[512] == "2026-04-24T05:46:04"
+    assert timestamps[569] == "2026-04-24T15:21:22"
+    assert timestamps[-1] == "2026-04-26T23:52:32"
+    assert probabilities[0] == 0.8863
+    assert probabilities[512] == 0.9461
+    assert probabilities[569] == 0.0078
+    assert probabilities[-1] == 0.8667
+    assert min(probabilities) == 0.0039
+    assert max(probabilities) == 0.9961
+    assert sum(door_events) == 40
+    assert 'Object.freeze({"source_index":0,"target_index":2' in static_resp.text
+    assert 'Object.freeze({"source_index":1848,"target_index":890' in static_resp.text
 
 
 def test_occupancy_probability_demo_fixture_pairs_with_temperature_1(client):
