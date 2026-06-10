@@ -1190,10 +1190,13 @@
     const traces = [];
     for (const [index, item] of (series || []).entries()) {
       const values = item.values || [];
+      const startIndex = Number.isInteger(item.startIndex) && item.startIndex >= 0
+        ? item.startIndex
+        : 0;
       const timestamps = item.timestamps && item.timestamps.length === values.length
         ? item.timestamps
         : null;
-      const xFull = timestamps || values.map((_value, index) => index);
+      const xFull = timestamps || values.map((_value, index) => startIndex + index);
       traces.push({
         type: "scatter",
         mode: "lines",
@@ -1202,7 +1205,7 @@
         y: values,
         opacity: item.enabled ? 0.38 : 0.18,
         line: { width: 1 },
-        meta: { role: "input-full", seriesId: seriesKey(item), seriesIndex: index, startIndex: 0 },
+        meta: { role: "input-full", seriesId: seriesKey(item), seriesIndex: index, startIndex },
       });
       if (!item.enabled || !context || context.mode === "full") continue;
       const selected = applyContextSelection(values, timestamps, context);

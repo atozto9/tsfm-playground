@@ -302,7 +302,7 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "const chartSeries = anomalyMode ? selectedSeries() : state.series;" in resp.text
     assert "anomalyMode ? inputChartXAxisForSeries(chartSeries) : { title: \"\" }" in resp.text
     assert "autorange: false" in resp.text
-    assert "buildInputContextTraces(chartSeries, anomalyMode ? null : context)" in resp.text
+    assert "buildInputContextTraces(traceSeries, anomalyMode ? null : context)" in resp.text
     assert "rangeAxisBounds(chartSeries, targetContext)" in resp.text
     assert "2026-04-15T21:40:00" in resp.text
     assert "2026-04-19T13:30:00" in resp.text
@@ -313,6 +313,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "defaultTemperatureAnomalyContextLength" in resp.text
     assert "minTargetStartForUsecase" in resp.text
     assert "preferSeriesDefault" in resp.text
+    assert "inputChartPreviewSeriesForAnomaly" in resp.text
+    assert "traceSeries = anomalyMode" in resp.text
+    assert "inputChartPreviewSeriesForAnomaly(chartSeries) : chartSeries" in resp.text
     assert "inputChartAxisRangeIndex" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text

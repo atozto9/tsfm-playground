@@ -738,6 +738,25 @@ test("buildInputContextTraces overlays the selected context", () => {
   assert.deepEqual(traces[1].y, [2, 3]);
 });
 
+test("buildInputContextTraces preserves original indexes for sliced preview series", () => {
+  const traces = utils.buildInputContextTraces(
+    [{ id: "a", name: "A", values: [3, 4, 5], enabled: true, startIndex: 2 }],
+    null,
+  );
+
+  assert.equal(traces.length, 1);
+  assert.deepEqual(traces[0].x, [2, 3, 4]);
+  assert.deepEqual(traces[0].y, [3, 4, 5]);
+  assert.equal(traces[0].meta.startIndex, 2);
+
+  const selected = utils.rangeFromSelectedPoints([
+    { data: traces[0], pointIndex: 1 },
+  ]);
+  assert.equal(selected.ok, true);
+  assert.equal(selected.startIndex, 3);
+  assert.equal(selected.endIndex, 4);
+});
+
 test("buildInputContextTraces hides markers for long selected context", () => {
   const values = Array.from({ length: 140 }, (_item, index) => index);
   const traces = utils.buildInputContextTraces(

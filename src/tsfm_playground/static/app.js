@@ -2393,6 +2393,25 @@ function inputChartXAxisForSeries(series) {
   };
 }
 
+function inputChartPreviewSeriesForAnomaly(series) {
+  return (series || []).map((item) => {
+    const values = Array.isArray(item.values) ? item.values : [];
+    const startIndex = Math.max(
+      0,
+      Math.min(values.length, minTargetStartForUsecase("temperature_anomaly", values.length)),
+    );
+    const timestamps = item.timestamps && item.timestamps.length === values.length
+      ? item.timestamps.slice(startIndex)
+      : null;
+    return {
+      ...item,
+      values: values.slice(startIndex),
+      timestamps,
+      startIndex,
+    };
+  });
+}
+
 function inputChartAxisRangeMillis(target) {
   const range = target && target._fullLayout && target._fullLayout.xaxis
     ? target._fullLayout.xaxis.range
@@ -2579,7 +2598,8 @@ function renderInputChart() {
     context = fallback.ok ? fallback.context : null;
   }
   const chartSeries = anomalyMode ? selectedSeries() : state.series;
-  const traces = forecastUtils.buildInputContextTraces(chartSeries, anomalyMode ? null : context);
+  const traceSeries = anomalyMode ? inputChartPreviewSeriesForAnomaly(chartSeries) : chartSeries;
+  const traces = forecastUtils.buildInputContextTraces(traceSeries, anomalyMode ? null : context);
   const target = $("input-chart");
   if (target) target.classList.toggle("range-selecting", selectedSeries().length > 0);
   const rangeLayout = { shapes: [], annotations: [] };
