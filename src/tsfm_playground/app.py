@@ -564,6 +564,7 @@ def create_app(
     async def run_temperature_anomaly_infer_usecase_endpoint(
         request: Request,
         body: TemperatureAnomalyUsecaseRequest,
+        llm: bool = True,
     ) -> UsecaseResponse:
         if body.target_end_index - body.target_start_index > settings.forecast.max_horizon:
             raise HTTPException(
@@ -587,11 +588,12 @@ def create_app(
                     forecast=forecast_result,
                 )
             )
-            result = await anyio.to_thread.run_sync(
-                apply_llm_description,
-                result,
-                _llm_manager(request),
-            )
+            if llm:
+                result = await anyio.to_thread.run_sync(
+                    apply_llm_description,
+                    result,
+                    _llm_manager(request),
+                )
             return result
         except (RuntimeError, ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -600,6 +602,7 @@ def create_app(
     async def run_temperature_anomaly_infer_usecase_stream_endpoint(
         request: Request,
         body: TemperatureAnomalyUsecaseRequest,
+        llm: bool = True,
     ) -> StreamingResponse:
         if body.target_end_index - body.target_start_index > settings.forecast.max_horizon:
             raise HTTPException(
@@ -623,7 +626,7 @@ def create_app(
                 result = run_temperature_anomaly_usecase(body, forecast=forecast_result)
                 yield _json_stream_event("usecase", response=_model_payload(result))
                 prompt = result.raw.get("llm_prompt")
-                if isinstance(prompt, dict):
+                if llm and isinstance(prompt, dict):
                     yield _json_stream_event("llm_start", message="Generating LLM description")
                     final_llm = None
                     for llm_result in _llm_manager(request).stream(prompt):

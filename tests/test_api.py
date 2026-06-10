@@ -318,6 +318,7 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "defaultTemperatureInputEvent" in resp.text
     assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
     assert "/api/usecases/temperature_anomaly/infer" in resp.text
+    assert "?llm=false" in resp.text
     assert "Anomaly Detection" in resp.text
     assert "Run Detection" in resp.text
     assert "runPrimaryAction" in resp.text
@@ -1434,6 +1435,29 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
     assert body["raw"]["temperature_context"]["events"][0]["label"] == "거실 창문 열림"
 
 
+def test_temperature_anomaly_usecase_infer_endpoint_can_skip_llm():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = _temperature_anomaly_usecase_infer_payload()
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/temperature_anomaly/infer?llm=false", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["usecase_id"] == "temperature_anomaly"
+    assert body["forecast"]["backend"] == "fake"
+    assert body["raw"]["detector"] == "rolling-forecast-quantile-band"
+    assert "llm" not in body["raw"]
+    assert body["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
+        "temperature_forecast_band_anomaly"
+    )
+
+
 def test_temperature_anomaly_forecast_request_regularizes_irregular_context_timestamps():
     from tsfm_playground.schemas import TemperatureAnomalyUsecaseRequest, TimeSeriesIn
     from tsfm_playground.usecases import temperature_anomaly_forecast_request
@@ -1580,6 +1604,38 @@ def test_temperature_anomaly_usecase_infer_stream_runs_forecast_stage():
     assert done["raw"]["llm"]["status"] == "generated"
     assert done["forecast"]["backend"] == "fake"
     assert done["raw"]["detector"] == "rolling-forecast-quantile-band"
+
+
+def test_temperature_anomaly_usecase_infer_stream_can_skip_llm():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = _temperature_anomaly_usecase_infer_payload()
+
+    with TestClient(app) as test_client:
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/infer/stream?llm=false",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    event_names = [event["event"] for event in events]
+    assert "forecast" in event_names
+    assert "usecase" in event_names
+    assert "llm_start" not in event_names
+    assert "llm_delta" not in event_names
+    assert "llm_done" not in event_names
+    assert event_names[-1] == "done"
+    done = events[-1]["response"]
+    assert "llm" not in done["raw"]
+    assert done["raw"]["detector"] == "rolling-forecast-quantile-band"
+    assert done["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
+        "temperature_forecast_band_anomaly"
+    )
 
 
 def test_temperature_anomaly_infer_endpoint_slides_fixed_context(client):

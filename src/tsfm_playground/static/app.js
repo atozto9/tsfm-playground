@@ -2591,6 +2591,7 @@ function renderResultChart() {
   if (usecaseResponse?.usecase_id === "temperature_anomaly") {
     if (target) {
       prepareResultChartContainer(target, "temperature-panel");
+      target.replaceChildren();
       const panel = renderTemperatureAnomalyPanel(usecaseResponse);
       if (panel) {
         target.appendChild(panel);
@@ -6607,15 +6608,19 @@ function handleUsecaseStreamEvent(event) {
 
 async function runUsecaseWithStream(usecaseId, body) {
   let basePath;
+  let requestQuery = "";
   if (usecaseId === "temperature_anomaly") {
     basePath = "/api/usecases/temperature_anomaly/infer";
+    requestQuery = "?llm=false";
   } else if (usecaseId === "occupancy_classification") {
     basePath = "/api/usecases/occupancy_classification/infer";
   } else {
     basePath = `/api/usecases/${usecaseId}/run`;
   }
+  const requestPath = `${basePath}${requestQuery}`;
+  const streamPath = `${basePath}/stream${requestQuery}`;
   if (!window.ReadableStream || !window.TextDecoder) {
-    state.lastUsecaseResponse = await api(basePath, {
+    state.lastUsecaseResponse = await api(requestPath, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -6652,7 +6657,7 @@ async function runUsecaseWithStream(usecaseId, body) {
   };
   if (controller) streamOptions.signal = controller.signal;
   try {
-    await apiStream(`${basePath}/stream`, streamOptions, (event) => {
+    await apiStream(streamPath, streamOptions, (event) => {
       if (event.event === "llm_start" || event.event === "llm_delta") {
         armLlmTimer();
       } else if (
