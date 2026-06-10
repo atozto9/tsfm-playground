@@ -269,6 +269,25 @@ def _write_real_artifacts(out: Path, art: dict, quantize: str, combos_kind: str,
     n = len(unix)
     save_shared_timeline(art["timeline"], out / "timeline.parquet")
     sensor_df = art["sensor_df"]
+    # alignment guard: the sensor frame must share the timeline grid row-by-row, and door events
+    # near the window end must have landed (the legacy uniform-bin bug shifted sensors one row
+    # earlier per inserted door row and left the tail flat) — fail the build loudly instead of
+    # shipping misaligned artifacts.
+    if len(sensor_df) != n or not np.array_equal(
+        sensor_df["timestamp_unix"].to_numpy(), np.asarray(unix, dtype="int64")
+    ):
+        raise SystemExit(
+            "alignment guard: sensors timestamp grid != timeline grid (row-by-row mismatch)")
+    tl = art["timeline"]
+    if "door_event_exists" in tl.columns and float(tl["door_event_exists"].tail(50).sum()) > 0:
+        state_cols = [c for c in sensor_df.columns
+                      if c.rsplit("_", 1)[0] in ("motion", "contact", "switch")]
+        tail = sensor_df[state_cols].tail(50).to_numpy() if state_cols else np.ones(1)
+        tail_sum = float(np.abs(tail).sum())
+        if tail_sum == 0.0:
+            raise SystemExit(
+                "alignment guard: door events exist in the final 50 rows but every state-cap "
+                "sensor cell is flat there (uniform-bin starvation signature)")
     save_sensor_frame(sensor_df, out / "sensors.parquet")
     combos = _combos(combos_kind)
     rng = np.random.default_rng(seed + 2)

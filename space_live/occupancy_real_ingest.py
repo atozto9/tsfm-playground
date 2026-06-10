@@ -71,7 +71,11 @@ def _sensor_frame_per_device(merged: pd.DataFrame, unix: np.ndarray,
     start = int(unix[0])
     df = merged[(merged["unix"] >= start) & (merged["unix"] <= int(unix[-1]) + STEP_SECONDS)].copy()
     df["val"] = df["value"].map(_coerce_value)
-    df["cell"] = ((df["unix"] - start) // STEP_SECONDS).clip(0, n - 1).astype(int)
+    # As-of assignment against the ACTUAL export grid (1800 stay rows @300s PLUS door rows inserted at
+    # exact event times): each event -> the latest grid row at-or-before its true timestamp. The previous
+    # uniform formula ((unix-start)//STEP) used a 300s BIN as a ROW index, so every inserted door row pushed
+    # all later sensor values one row EARLIER (lead growing 0->47 rows, median 21) and starved the tail.
+    df["cell"] = np.clip(np.searchsorted(unix, df["unix"].to_numpy(), side="right") - 1, 0, n - 1).astype(int)
     cols: dict[str, np.ndarray] = {"timestamp_unix": unix.astype("int64")}
     for cap, lmap in label_map.items():
         analog = cap not in _STATE_CAPS
@@ -112,7 +116,11 @@ def _ground_truth(csv_dir: Path, unix: np.ndarray):
     de = pd.read_csv(Path(csv_dir) / "house_0000_door_event.csv")
     de["unix"] = _csv_unix(de["timestamp"])
     for u, label in zip(de["unix"].to_numpy(), de["label"].astype(str), strict=True):
-        cell = int(round((int(u) - start) / STEP_SECONDS))
+        # as-of row on the actual grid (same fix as _sensor_frame_per_device); keep excluding events
+        # outside the export window instead of clipping them onto the edge rows.
+        if int(u) < start or int(u) > int(unix[-1]) + STEP_SECONDS:
+            continue
+        cell = int(np.searchsorted(unix, int(u), side="right") - 1)
         if 0 <= cell < n:
             door[cell] = 1.0
             up = label.upper()
