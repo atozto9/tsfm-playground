@@ -311,6 +311,11 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH" in resp.text
     assert "isOccupancyTemperature1Series" in resp.text
     assert "defaultTemperatureAnomalyContextLength" in resp.text
+    assert "anomalyContextSizeTouched: false" in resp.text
+    assert "return TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE" in resp.text
+    assert "!state.anomalyContextSizeTouched" in resp.text
+    assert "state.anomalyContextSizeTouched = true" in resp.text
+    assert "state.anomalyContextSizeTouched = false" in resp.text
     assert "minTargetStartForUsecase" in resp.text
     assert "preferSeriesDefault" in resp.text
     assert "inputChartPreviewSeriesForAnomaly" in resp.text

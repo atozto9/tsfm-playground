@@ -34,6 +34,7 @@ const state = {
   powerIntervalBand: "0.05:0.95",
   targetRangeStart: null,
   targetRangeEnd: null,
+  anomalyContextSizeTouched: false,
   temperatureDemoLoadToken: 0,
   editingSeriesId: null,
   isEditorOpen: false,
@@ -1066,9 +1067,11 @@ function isOccupancyTemperature1Series(series) {
 
 function defaultTemperatureAnomalyContextLength() {
   const target = selectedTemperatureTargetSeries();
-  return isOccupancyTemperature1Series(target)
-    ? OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH
-    : TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH;
+  if (isOccupancyTemperature1Series(target)) return OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH;
+  if (String(target?.name || "").trim() === "temperature_living") {
+    return TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE;
+  }
+  return TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH;
 }
 
 function defaultContextLengthForUsecase(usecaseId = activeUsecase()?.id || "") {
@@ -1256,8 +1259,8 @@ function ensureAnomalyContextSizeDefault(maxContext = null, options = {}) {
     : Math.min(defaultContextLengthForUsecase("temperature_anomaly"), max);
   const raw = Number(node.value);
   const shouldPreferSeriesDefault = Boolean(options.preferSeriesDefault)
-    && fallback > raw
-    && raw <= Math.max(TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH, TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE);
+    && !state.anomalyContextSizeTouched
+    && raw !== fallback;
   if (!node.value.trim() || !Number.isInteger(raw) || raw <= 0 || shouldPreferSeriesDefault) {
     node.value = String(Math.max(1, fallback));
     return;
@@ -7644,6 +7647,7 @@ function loadUsecaseDemo() {
   $("context-start-input").value = demo.contextStart == null ? "" : String(demo.contextStart);
   $("context-end-input").value = demo.contextEnd == null ? "" : String(demo.contextEnd);
   $("anomaly-context-size-input").value = demo.contextSize == null ? "" : String(demo.contextSize);
+  state.anomalyContextSizeTouched = false;
   $("anomaly-margin-input").value = demo.minBreachC == null
     ? String(TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C)
     : String(demo.minBreachC);
@@ -7768,12 +7772,15 @@ function wireContextControls() {
     "context-tail-input",
     "context-start-input",
     "context-end-input",
-    "anomaly-context-size-input",
     "anomaly-margin-input",
     "quantiles-input",
     "target-input",
   ].forEach((id) => {
     $(id).addEventListener("input", refreshAfterControlChange);
+  });
+  $("anomaly-context-size-input").addEventListener("input", () => {
+    state.anomalyContextSizeTouched = true;
+    refreshAfterControlChange();
   });
   $("model-options-input").addEventListener("input", () => {
     syncTemperatureEventControlsFromModelOptions({ preserveOnInvalid: true });
@@ -7804,6 +7811,7 @@ function wireContextControls() {
     $("context-start-input").value = "";
     $("context-end-input").value = "";
     $("anomaly-context-size-input").value = "";
+    state.anomalyContextSizeTouched = false;
     setContextMode("full");
     refreshAfterControlChange();
   });
