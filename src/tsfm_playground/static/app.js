@@ -4351,11 +4351,15 @@ function buildFollowSensorRows() {
     fill.setAttribute("class", "occ-spark-fill occ-spark-sensor-fill");   // single tone via CSS
     const path = document.createElementNS(NS, "path");
     path.setAttribute("class", "occ-spark-path occ-spark-sensor");        // single tone via CSS
+    const veil = document.createElementNS(NS, "rect");
+    veil.setAttribute("class", "occ-future-veil");
+    veil.setAttribute("x", "93"); veil.setAttribute("y", "0");
+    veil.setAttribute("width", "7"); veil.setAttribute("height", "16");
     const nowLine = document.createElementNS(NS, "line");
     nowLine.setAttribute("class", "occ-now-line");
     nowLine.setAttribute("x1", "93"); nowLine.setAttribute("y1", "0");
     nowLine.setAttribute("x2", "93"); nowLine.setAttribute("y2", "16");
-    svg.append(fill, path, nowLine);
+    svg.append(fill, path, veil, nowLine);
     row.append(name, svg);
     host.appendChild(row);
     pb.followSensorRows.push({ col, path, fill, vmin, vmax });
@@ -4396,7 +4400,15 @@ function updateFollowCardFrame(index) {
   const m = idx - lo + 1;
   const slice = (arr) => (arr || []).slice(lo, idx + 1);
   const setPath = (id, path) => { const el = $(id); if (el) el.setAttribute("d", path); };
-  const NOW_X = 93;   // curves end here; the empty right gutter makes the playhead read as "now"
+  // The playhead sits at NOW_X; predictions stop THERE (past+present only), while the GT shading and the
+  // raw sensor signals continue into 93..100 at the SAME per-step density as a dimmed "future preview"
+  // (replay knows the future), so the window is full-bleed on both edges instead of an empty right margin.
+  const NOW_X = 93;
+  const dxStep = m > 1 ? NOW_X / (m - 1) : 0;
+  const fut = dxStep > 0 ? Math.min(n - 1 - idx, Math.floor((100 - NOW_X) / dxStep)) : 0;
+  const mext = m + fut;
+  const wext = dxStep > 0 ? dxStep * (mext - 1) : NOW_X;
+  const sliceExt = (arr) => (arr || []).slice(lo, idx + fut + 1);
   const probLine = occSparkPath(slice(sc.p_occupy), 0, 1, NOW_X);
   const enterLine = occSparkPath(slice(sc.p_enter), 0, 1, NOW_X);
   const leaveLine = occSparkPath(slice(sc.p_leave), 0, 1, NOW_X);
@@ -4418,7 +4430,7 @@ function updateFollowCardFrame(index) {
   setNow("occ-follow-prob-now-halo", probTip);
   setNow("occ-follow-enter-now", tipAt(enterLine));
   setNow("occ-follow-leave-now", tipAt(leaveLine));
-  const gtRects = pb.followGt !== false ? occGtSpansSvg(slice(sc.y_state), m, NOW_X) : "";
+  const gtRects = pb.followGt !== false ? occGtSpansSvg(sliceExt(sc.y_state), mext, wext) : "";
   const gP = $("occ-follow-prob-gt"); if (gP) gP.innerHTML = gtRects;
   const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();
   const probVal = $("occ-follow-prob-val");
@@ -4431,12 +4443,13 @@ function updateFollowCardFrame(index) {
     const col = r.col;
     if (!col || !col.length) { r.path.setAttribute("d", ""); if (r.fill) r.fill.setAttribute("d", ""); return; }
     const map = (i) => Math.max(0, Math.min(col.length - 1, Math.round(i / (n - 1 || 1) * (col.length - 1))));
-    const s = col.slice(map(lo), map(idx) + 1).map(Number);
+    const s = col.slice(map(lo), map(Math.min(n - 1, idx + fut)) + 1).map(Number);
     const vmin = Number.isFinite(r.vmin) ? r.vmin : 0;
     const vmax = Number.isFinite(r.vmax) && r.vmax !== vmin ? r.vmax : vmin + 1;
-    const ld = occSparkPath(s, vmin, vmax, 93, 16);   // keep the same NOW gutter as the prob/event windows
+    const wEnd = wext.toFixed(2);   // sensors share the future preview; the veil dims the 93..100 part
+    const ld = occSparkPath(s, vmin, vmax, wext, 16);
     r.path.setAttribute("d", ld);
-    if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L93 16 L0 16 Z` : "");
+    if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L${wEnd} 16 L0 16 Z` : "");
   });
 }
 

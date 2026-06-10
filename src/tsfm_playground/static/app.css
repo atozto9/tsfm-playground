@@ -2544,6 +2544,7 @@ label textarea {
 /* prediction-point tips: zero-length round-cap lines render as PERFECT px circles even under the
    non-uniform viewBox stretch (vector-effect keeps the stroke in screen px). The 재실 확률 tip carries a
    soft expanding halo (same cadence family as the status-card live dot); the 귀가/외출 tips stay static. */
+.occ-future-veil { fill: color-mix(in srgb, var(--panel-bg, #fff) 60%, transparent); }
 .occ-now-line {
   stroke: color-mix(in srgb, var(--accent, #2866cc) 45%, transparent);
   stroke-width: 1.25; vector-effect: non-scaling-stroke;
