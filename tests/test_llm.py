@@ -142,6 +142,33 @@ def _occupancy_response(
     )
 
 
+def _temperature_response() -> UsecaseResponse:
+    return UsecaseResponse(
+        usecase_id="temperature_anomaly",
+        title="Temperature",
+        kind="anomaly",
+        status="warning",
+        label="1 anomaly",
+        confidence=None,
+        text_description="deterministic description",
+        raw={
+            "llm_prompt": {
+                "user": {
+                    "facts": {
+                        "exact_output_values": {
+                            "representative_time": "2026년 04월 19일 11시",
+                            "cause_candidate": (
+                                "거실 창문 열림 환기 시작 이벤트 이후 실내 온도 하락이 "
+                                "이어져 환기 영향이 우선 검토할 원인 후보입니다."
+                            ),
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+
 def test_apply_llm_description_keeps_deterministic_text_for_contract_echo():
     response = apply_llm_description(
         _power_response(),
@@ -279,6 +306,68 @@ def test_apply_llm_description_normalizes_power_usage_kwh_label():
         == "2026년 6월 5일 현재 누적 kWh는 120 kWh이며 "
         "월말 예측 kWh는 180 kWh입니다. 예상 전기요금은 24,200원입니다."
     )
+
+
+def test_apply_llm_description_normalizes_temperature_time_and_cause_phrase():
+    response = apply_llm_description(
+        _temperature_response(),
+        StaticLlmManager(
+            "2026-04-19T11:00:00에 19.7 °C가 기준 밖으로 벗어났습니다. "
+            "입력 이벤트 '거실 창문 열림 환기 시작 이벤트'와 온도 변화의 시간 관계가 "
+            "확인될 수 있으나, 원인 후보는 확정되지 않습니다."
+        ),
+    )
+
+    assert "2026년 04월 19일 11시" in response.text_description
+    assert "2026-04-19T11:00:00" not in response.text_description
+    assert (
+        "거실 창문 열림 환기 시작 이벤트 이후 실내 온도 하락이 이어져 "
+        "환기 영향이 우선 검토할 원인 후보입니다."
+    ) in response.text_description
+    assert "시간 관계가 확인될 수 있으나" not in response.text_description
+    assert (
+        response.raw["llm"]["extra"]["temperature_validation"]["status"]
+        == "normalized_temperature_text"
+    )
+    assert response.raw["llm"]["extra"]["temperature_validation"]["fixes"] == [
+        "normalized_cause_candidate",
+        "normalized_iso_timestamp",
+    ]
+    assert "temperature_original_text" in response.raw["llm"]["extra"]
+
+
+def test_fake_llm_uses_temperature_template_for_forecast_band_anomaly():
+    manager = LlmManager(LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"))
+    result = manager.generate(
+        {
+            "user": {
+                "facts": {
+                    "scenario": "temperature_forecast_band_anomaly",
+                    "exact_output_values": {
+                        "representative_time": "2026년 04월 19일 11시",
+                        "observed_temperature": "19.7 °C",
+                        "reference_band": "21.4~21.6 °C",
+                        "direction": "하락",
+                        "anomaly_count": "1개",
+                        "anomaly_duration_summary": "1개 구간 (단일 시점)",
+                        "detection_basis": "90% TSFM 예측 구간 밖",
+                        "temperature_deviation": "1.7 °C 낮음",
+                        "primary_context": "입력 이벤트 · 10:55 · 거실 창문 열림",
+                        "cause_candidate": (
+                            "거실 창문 열림 이후 실내 온도 하락이 이어져 "
+                            "환기 영향이 우선 검토할 원인 후보입니다."
+                        ),
+                    },
+                }
+            }
+        }
+    )
+
+    assert result.status == "generated"
+    assert "이상온도" in result.text
+    assert "2026년 04월 19일 11시" in result.text
+    assert "환기 영향이 우선 검토할 원인 후보" in result.text
+    assert "kWh" not in result.text
 
 
 def test_llm_manager_stream_emits_deltas_and_final_result():
