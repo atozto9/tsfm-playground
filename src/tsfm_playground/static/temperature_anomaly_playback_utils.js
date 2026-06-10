@@ -196,6 +196,68 @@
     return `초당 ${rounded} point`;
   }
 
+  function timestampMs(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(value || ""));
+    if (!match) return null;
+    const [, year, month, day, hour, minute] = match.map(Number);
+    return Date.UTC(year, month - 1, day, hour, minute);
+  }
+
+  function eventTimelineToleranceMs(pointsWithTime, explicitToleranceMs) {
+    const explicit = Number(explicitToleranceMs);
+    if (Number.isFinite(explicit) && explicit >= 0) return explicit;
+    const deltas = pointsWithTime
+      .slice(1)
+      .map((item, index) => item.ms - pointsWithTime[index].ms)
+      .filter((delta) => Number.isFinite(delta) && delta > 0)
+      .sort((left, right) => left - right);
+    if (!deltas.length) return 0;
+    return deltas[Math.floor(deltas.length / 2)] / 2;
+  }
+
+  function nearestTimelinePoint(pointsWithTime, eventMs) {
+    return pointsWithTime.reduce((best, item) => {
+      const distance = Math.abs(item.ms - eventMs);
+      return !best || distance < best.distance ? { point: item.point, distance } : best;
+    }, null)?.point || null;
+  }
+
+  function inputEventTimelineItems(events, chart, options) {
+    if (!Array.isArray(events) || !events.length || !chart?.points?.length) return [];
+    const points = chart.points;
+    const maxOffset = Math.max(1, points.length - 1);
+    const pointByIndex = new Map(points.map((point) => [toInt(point.index), point]));
+    const pointsWithTime = points
+      .map((point) => ({ point, ms: timestampMs(point.timestamp) }))
+      .filter((item) => item.ms != null)
+      .sort((left, right) => left.ms - right.ms);
+    const firstMs = pointsWithTime[0]?.ms;
+    const lastMs = pointsWithTime.at(-1)?.ms;
+    const toleranceMs = eventTimelineToleranceMs(pointsWithTime, options?.toleranceMs);
+
+    return events
+      .map((event) => {
+        const eventMs = timestampMs(event?.timestamp);
+        let point = null;
+        if (eventMs != null && firstMs != null && lastMs != null) {
+          if (eventMs < firstMs - toleranceMs || eventMs > lastMs + toleranceMs) {
+            return null;
+          }
+          point = nearestTimelinePoint(pointsWithTime, eventMs);
+        } else {
+          point = pointByIndex.get(toInt(event?.index)) || null;
+        }
+        if (!point) return null;
+        return {
+          event,
+          point,
+          xRatio: point.offset / maxOffset,
+        };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.point.offset - right.point.offset);
+  }
+
   return {
     normalizeSegments,
     segmentAtIndex,
@@ -208,5 +270,6 @@
     offsetForIndex,
     advanceFrac,
     playbackRateLabel,
+    inputEventTimelineItems,
   };
 });

@@ -80,18 +80,18 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-temperature-flow-replay" in resp.text
-    assert "forecast_utils.js?v=20260610-temperature-flow-replay" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-flow-replay" in resp.text
-    assert "occupancy_probability_demo.js?v=20260610-temperature-flow-replay" in resp.text
-    assert "app.js?v=20260610-temperature-flow-replay" in resp.text
-    assert "temperature_anomaly_playback_utils.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "app.css?v=20260610-temperature-event-lane" in resp.text
+    assert "forecast_utils.js?v=20260610-temperature-event-lane" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-event-lane" in resp.text
+    assert "occupancy_probability_demo.js?v=20260610-temperature-event-lane" in resp.text
+    assert "app.js?v=20260610-temperature-event-lane" in resp.text
+    assert "temperature_anomaly_playback_utils.js?v=20260610-temperature-event-lane" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-temperature-flow-replay" in resp.text
+    assert "occupancy_utils.js?v=20260610-temperature-event-lane" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -580,13 +580,18 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "detectionScoreTooltip" not in resp.text
     assert "탐지 점수 계산" not in resp.text
     assert "temperature-segment-list" in resp.text
+    assert "temperatureInputEventTimelineItems" in resp.text
+    assert "appendTemperatureInputEventLane" in resp.text
+    assert "temperature-input-event-lane-bg" in resp.text
+    assert "temperature-input-event-caption" in resp.text
+    assert '"이상온도 탐지 구간과 입력 이벤트 타임라인 그래프"' in resp.text
     assert "renderTemperatureSummaryPanel" in resp.text
     assert "renderTemperatureNarrativePanel" in resp.text
     assert "temperature-summary-panel" in resp.text
     assert "temperature-narrative-panel" in resp.text
-    assert "temperature-input-events-panel" in resp.text
     assert "temperatureDetectedEvents.forEach" in resp.text
-    assert "renderTemperatureInputEventsPanel(temperatureInputEvents)" in resp.text
+    assert "temperature-input-events-panel" not in resp.text
+    assert "renderTemperatureInputEventsPanel" not in resp.text
     assert 'label: "required series"' not in resp.text
     assert "usecase.required_series.forEach" not in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
@@ -703,7 +708,10 @@ def test_temperature_usecase_reference_layout_css(client):
     assert ".temperature-summary-panel" in resp.text
     assert ".temperature-narrative-panel" in resp.text
     assert ".temperature-summary-row" in resp.text
-    assert ".temperature-input-events-panel" in resp.text
+    assert ".temperature-input-event-lane-bg" in resp.text
+    assert ".temperature-input-event-caption" in resp.text
+    assert ".temperature-anomaly-swatch.temperature-anomaly-event" in resp.text
+    assert ".temperature-input-events-panel" not in resp.text
     assert ".temperature-usecase-result-ready .temperature-anomaly-graph svg" in resp.text
     assert ".temperature-occupancy-graph" in resp.text
     assert ".temperature-occupancy-prob-path" in resp.text
@@ -1239,6 +1247,80 @@ def test_temperature_llm_prompt_uses_mixed_segment_direction_without_comparison_
     assert "비교 채널" not in prompt["user"]["instruction"]
 
 
+def test_temperature_llm_prompt_uses_only_anomaly_adjacent_context_events():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": 100,
+            "timestamp": "2026-04-19T11:00:00",
+            "actual": 19.7,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "drop",
+            "breach_score": 9.0,
+        },
+        {
+            "index": 101,
+            "timestamp": "2026-04-19T11:10:00",
+            "actual": 19.8,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "drop",
+            "breach_score": 8.0,
+        },
+    ]
+    assessment = {
+        "method": "rolling_forecast_quantile_band",
+        "band": {"low_key": "0.01", "high_key": "0.99"},
+        "band_basis_label": "98% TSFM 예측 구간",
+        "coverage": {"matched_points": 2, "length_mismatch": False},
+        "comparisons": comparisons,
+        "segment_summaries": _temperature_inference_segment_summaries(
+            comparisons,
+            {"matched_points": 2, "length_mismatch": False},
+            basis_label="98% TSFM 예측 구간",
+        ),
+    }
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="warning",
+        label="1 anomaly",
+        detector="rolling-forecast-quantile-band",
+        context={
+            "events": [
+                {
+                    "type": "cleaning_done",
+                    "label": "오전 청소 종료",
+                    "timestamp": "2026-04-19T07:00:00",
+                },
+                {
+                    "type": "window_open",
+                    "label": "거실 창문 열림",
+                    "timestamp": "2026-04-19T10:45:00",
+                },
+            ]
+        },
+        anomaly_assessment=assessment,
+        events=[],
+        anomaly_point_count=2,
+    )
+
+    facts = prompt["user"]["facts"]
+    assert facts["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "거실 창문 열림",
+            "timestamp": "2026-04-19T10:45:00",
+        }
+    ]
+    facts_json = json.dumps(facts, ensure_ascii=False)
+    assert "오전 청소 종료" not in facts_json
+    assert "context_events는 이상 구간 인접 입력 이벤트만 포함" in facts_json
+
+
 def test_temperature_prompt_ignores_blank_generic_context_event():
     from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
 
@@ -1667,6 +1749,41 @@ def _temperature_anomaly_usecase_infer_payload():
             "comparison": {"temperature_bed1_at_anchor": 21.4},
         },
     }
+
+
+def test_temperature_usecase_keeps_input_events_but_prompts_only_adjacent_events(client):
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["events"] = [
+        {
+            "type": "cleaning_done",
+            "label": "오전 청소 종료",
+            "timestamp": "2026-04-12T09:40:00",
+        },
+        {
+            "type": "window_open",
+            "label": "거실 창문 열림",
+            "timestamp": "2026-04-12T10:30:00",
+        },
+    ]
+
+    resp = client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    input_events = [event for event in body["events"] if event["source"] == "input_context"]
+    assert [event["display_label"] for event in input_events] == [
+        "오전 청소 종료",
+        "거실 창문 열림",
+    ]
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    assert facts["context_events"] == [
+        {
+            "source": "provided_input_context",
+            "event": "거실 창문 열림",
+            "timestamp": "2026-04-12T10:30:00",
+        }
+    ]
+    assert "오전 청소 종료" not in json.dumps(facts, ensure_ascii=False)
 
 
 def test_temperature_usecase_sliding_inference_moves_context_window(client):

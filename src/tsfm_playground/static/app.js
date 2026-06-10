@@ -4253,41 +4253,6 @@ function renderEventItem(event) {
   return item;
 }
 
-function renderTemperatureInputEventsPanel(events) {
-  if (!events.length) return null;
-  const panel = document.createElement("div");
-  panel.className = "event-item temperature-input-events-panel";
-  const head = document.createElement("div");
-  head.className = "event-head";
-  const label = document.createElement("span");
-  label.className = "event-label";
-  label.textContent = "입력 이벤트";
-  head.append(
-    label,
-    renderStatusBadge(
-      "event-severity",
-      "info",
-      events[0]?.severity_reason || STATUS_DEFAULT_REASONS.info,
-    ),
-  );
-  panel.appendChild(head);
-
-  const list = document.createElement("div");
-  list.className = "temperature-input-events-list";
-  events.forEach((event) => {
-    const row = document.createElement("div");
-    row.className = "temperature-input-event-row";
-    const time = eventPositionLabel(event);
-    const labelText = event.display_label || event.label || "context event";
-    const title = document.createElement("strong");
-    title.textContent = compactParts(["입력 이벤트", time, labelText]);
-    row.appendChild(title);
-    list.appendChild(row);
-  });
-  panel.appendChild(list);
-  return panel;
-}
-
 function removePowerSummaryMetrics() {
   document
     .querySelectorAll(
@@ -5234,17 +5199,137 @@ function appendTemperatureAxisTicks(svg, chart, box, options = {}) {
   });
 }
 
+function temperatureInputEventKind(event = {}) {
+  const text = [
+    event.display_label,
+    event.label,
+    event.description,
+    event.event,
+  ].map((value) => String(value || "").toLowerCase()).join(" ");
+  if (/닫|종료|close|end|off/.test(text)) return "end";
+  if (/열|시작|open|start|on/.test(text)) return "start";
+  return "point";
+}
+
+function temperatureInputEventTimelineItems(events, chart) {
+  return temperaturePlaybackUtils.inputEventTimelineItems(events, chart)
+    .map((item) => ({
+      ...item,
+      kind: temperatureInputEventKind(item.event),
+      label: item.event.display_label
+        || item.event.label
+        || temperatureEventDisplayText(item.event)
+        || "context event",
+      time: eventPositionLabel(item.event),
+    }));
+}
+
+function appendTemperatureInputEventLane(svg, chart, box, items) {
+  if (!items.length) return;
+  const lane = { top: box.top + box.height + 34, height: 30 };
+  const railY = lane.top + 15;
+  svg.appendChild(svgNode("rect", {
+    class: "temperature-input-event-lane-bg",
+    x: box.left,
+    y: lane.top,
+    width: box.width,
+    height: lane.height,
+    rx: 6,
+  }));
+  const laneLabel = svgNode("text", {
+    class: "temperature-input-event-lane-label",
+    x: box.left - 8,
+    y: railY + 3,
+    "text-anchor": "end",
+  });
+  laneLabel.textContent = "입력 이벤트";
+  svg.appendChild(laneLabel);
+  svg.appendChild(svgNode("line", {
+    class: "temperature-input-event-rail",
+    x1: box.left,
+    x2: box.left + box.width,
+    y1: railY,
+    y2: railY,
+  }));
+  items.forEach((item, index) => {
+    const x = box.left + (Math.max(0, Math.min(1, item.xRatio)) * box.width);
+    const kindClass = `is-${item.kind}`;
+    svg.appendChild(svgNode("line", {
+      class: `temperature-input-event-guide ${kindClass}`,
+      x1: x.toFixed(1),
+      x2: x.toFixed(1),
+      y1: box.top + box.height,
+      y2: lane.top,
+    }));
+    svg.appendChild(svgNode("line", {
+      class: `temperature-input-event-stem ${kindClass}`,
+      x1: x.toFixed(1),
+      x2: x.toFixed(1),
+      y1: (railY - 9).toFixed(1),
+      y2: (railY + 9).toFixed(1),
+    }));
+    const marker = svgNode("circle", {
+      class: `temperature-input-event-marker ${kindClass}`,
+      cx: x.toFixed(1),
+      cy: railY,
+      r: 4.2,
+    });
+    const title = svgNode("title");
+    title.textContent = compactParts(["입력 이벤트", item.time, item.label]);
+    marker.appendChild(title);
+    svg.appendChild(marker);
+    const label = svgNode("text", {
+      class: "temperature-input-event-time",
+      x: x.toFixed(1),
+      y: (railY + (index % 2 === 0 ? -10 : 18)).toFixed(1),
+      "text-anchor": "middle",
+    });
+    label.textContent = item.time;
+    svg.appendChild(label);
+  });
+}
+
+function renderTemperatureInputEventCaption(items) {
+  if (!items.length) return null;
+  const caption = document.createElement("div");
+  caption.className = "temperature-input-event-caption";
+  const title = document.createElement("span");
+  title.className = "temperature-input-event-caption-label";
+  title.textContent = "입력 이벤트";
+  caption.appendChild(title);
+  items.slice(0, 4).forEach((item) => {
+    const row = document.createElement("span");
+    row.className = "temperature-input-event-caption-item";
+    const mark = document.createElement("span");
+    mark.className = `temperature-input-event-caption-mark is-${item.kind}`;
+    const text = document.createElement("span");
+    text.textContent = compactParts([item.time, item.label]);
+    row.append(mark, text);
+    caption.appendChild(row);
+  });
+  if (items.length > 4) {
+    const more = document.createElement("span");
+    more.className = "temperature-input-event-caption-more";
+    more.textContent = `외 ${items.length - 4}개`;
+    caption.appendChild(more);
+  }
+  return caption;
+}
+
 function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
   chart = chart || buildTemperatureAnomalyChart(assessment);
   if (!chart) return null;
   const compact = options.compact === true;
   if (compact) return renderTemperatureCompactPlaybackGraph(chart, options);
+  const inputEventItems = temperatureInputEventTimelineItems(options.inputEvents || [], chart);
   const root = document.createElement("div");
   root.className = "temperature-anomaly-graph";
   const svg = svgNode("svg", {
-    viewBox: "0 0 360 178",
+    viewBox: inputEventItems.length ? "0 0 360 218" : "0 0 360 178",
     role: "img",
-    "aria-label": "이상온도 탐지 구간 그래프",
+    "aria-label": inputEventItems.length
+      ? "이상온도 탐지 구간과 입력 이벤트 타임라인 그래프"
+      : "이상온도 탐지 구간 그래프",
   });
   const box = { left: 48, top: 14, width: 302, height: 126 };
   [0, 0.5, 1].forEach((ratio) => {
@@ -5271,7 +5356,7 @@ function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
     y1: box.top + box.height,
     y2: box.top + box.height,
   }));
-  appendTemperatureAxisTicks(svg, chart, box);
+  appendTemperatureAxisTicks(svg, chart, box, { labelY: inputEventItems.length ? 160 : 166 });
   appendTemperatureSegmentRects(svg, chart, box);
   svg.appendChild(svgNode("path", {
     class: "temperature-anomaly-band",
@@ -5325,6 +5410,7 @@ function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
   });
   yBottom.textContent = formatTemperatureValue(chart.min, 1);
   svg.append(yTop, yBottom);
+  appendTemperatureInputEventLane(svg, chart, box, inputEventItems);
   root.appendChild(svg);
   if (options.playback) {
     root.dataset.boxLeft = String(box.left);
@@ -5332,6 +5418,8 @@ function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
     root.dataset.boxTop = String(box.top);
     root.dataset.boxHeight = String(box.height);
   }
+  const eventCaption = renderTemperatureInputEventCaption(inputEventItems);
+  if (eventCaption) root.appendChild(eventCaption);
 
   const legend = document.createElement("div");
   legend.className = "temperature-anomaly-legend";
@@ -5340,7 +5428,8 @@ function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
     ["actual", "실측 온도"],
     ["median", temperatureAssessmentUsesForecast(assessment) ? "예측 중앙값" : "context 중앙값"],
     ["range", "이상 구간"],
-  ].forEach(([id, text]) => {
+    inputEventItems.length ? ["event", "입력 이벤트"] : null,
+  ].filter(Boolean).forEach(([id, text]) => {
     const item = document.createElement("span");
     item.className = "temperature-anomaly-legend-item";
     const swatch = document.createElement("span");
@@ -6111,8 +6200,10 @@ function renderTemperatureSegmentList(assessment) {
   return list;
 }
 
-function appendTemperatureSummaryContent(root, assessment, chart) {
-  const graph = renderTemperatureAnomalyGraph(assessment, chart);
+function appendTemperatureSummaryContent(root, assessment, chart, options = {}) {
+  const graph = renderTemperatureAnomalyGraph(assessment, chart, {
+    inputEvents: options.inputEvents || [],
+  });
   if (graph) root.appendChild(graph);
   const segmentList = renderTemperatureSegmentList(assessment);
   if (segmentList) root.appendChild(segmentList);
@@ -6205,6 +6296,9 @@ function renderTemperatureAnomalyPanel(response, options = {}) {
   }
   const chart = buildTemperatureAnomalyChart(assessment);
   if (!chart) return null;
+  const inputEvents = Array.isArray(response.events)
+    ? response.events.filter((event) => event.source === "input_context")
+    : [];
   const panel = document.createElement("div");
   panel.className = "temperature-anomaly-panel";
   const head = document.createElement("div");
@@ -6224,7 +6318,7 @@ function renderTemperatureAnomalyPanel(response, options = {}) {
     panel.appendChild(renderTemperatureRealtimePane(assessment, chart));
     initTemperaturePlayback(response, assessment, chart, panel);
   } else {
-    appendTemperatureSummaryContent(panel, assessment, chart);
+    appendTemperatureSummaryContent(panel, assessment, chart, { inputEvents });
   }
   return panel;
 }
@@ -8482,9 +8576,6 @@ function renderUsecaseResult() {
   const temperatureDetectedEvents = response.usecase_id === "temperature_anomaly"
     ? response.events.filter((event) => event.source !== "input_context")
     : [];
-  const temperatureInputEvents = response.usecase_id === "temperature_anomaly"
-    ? response.events.filter((event) => event.source === "input_context")
-    : [];
   const metricItems = response.usecase_id === "power_tax_forecast" ? [] : response.metrics;
   if (response.usecase_id === "power_tax_forecast") {
     renderPowerSummaryMetrics(response, powerSummary);
@@ -8528,10 +8619,7 @@ function renderUsecaseResult() {
     renderFollowCard(response);
   }
   if (!powerMonthlyPanel && !isOccupancy && response.events.length) {
-    if (response.usecase_id === "temperature_anomaly") {
-      const inputPanel = renderTemperatureInputEventsPanel(temperatureInputEvents);
-      if (inputPanel) events.appendChild(inputPanel);
-    } else {
+    if (response.usecase_id !== "temperature_anomaly") {
       response.events.forEach((event) => events.appendChild(renderEventItem(event)));
     }
   } else if (!powerMonthlyPanel && !temperatureAnomalyPanel && !isOccupancy) {

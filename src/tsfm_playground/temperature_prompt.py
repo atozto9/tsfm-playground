@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .schemas import UsecaseEvent
@@ -40,6 +40,8 @@ _MUST_NOT_INCLUDE = [
     "records",
     "field name",
 ]
+_CONTEXT_EVENT_ADJACENCY = timedelta(minutes=30)
+_CONTEXT_EVENT_INDEX_MARGIN = 3
 
 
 def _assessment_uses_forecast(assessment: dict[str, Any] | None) -> bool:
@@ -80,8 +82,13 @@ def build_temperature_llm_prompt(
     )
     representative = _representative_anomaly(anomaly_assessment, context, anomaly_events)
     anomaly_segments = _compact_anomaly_segments(anomaly_assessment, anomaly_events)
-    context_events = _compact_context_events(context)
-    cause_candidates = _cause_candidates(context, representative)
+    context_events = _compact_context_events(
+        context,
+        anomaly_assessment=anomaly_assessment,
+        anomaly_events=anomaly_events,
+        representative=representative,
+    )
+    cause_candidates = _cause_candidates(context_events, representative)
     detection = {
         "status": status,
         "label": label,
@@ -158,7 +165,10 @@ def build_temperature_llm_prompt(
                 "여러 이상 구간이 있으면 anomaly_segments와 segment_summary를 사용해 "
                 "각 구간을 빠뜨리지 않는다."
             ),
-            "context_events는 원인 후보를 좁히는 근거로만 사용한다.",
+            (
+                "context_events는 이상 구간 인접 입력 이벤트만 포함하며 "
+                "원인 후보를 좁히는 근거로만 사용한다."
+            ),
             "payload에 없는 센서명, 온도값, 시간, 원인, 조치 내역을 만들지 않는다.",
             "exact_output_values의 숫자/단위/시간 문자열을 재계산하거나 반올림하지 않는다.",
             (
@@ -863,13 +873,28 @@ def _comparison_to_fact(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compact_context_events(context: dict[str, Any]) -> list[dict[str, Any]]:
+def _compact_context_events(
+    context: dict[str, Any],
+    *,
+    anomaly_assessment: dict[str, Any] | None = None,
+    anomaly_events: list[UsecaseEvent] | None = None,
+    representative: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     raw_events = context.get("events")
     if not isinstance(raw_events, list):
         return []
+    windows = _context_event_adjacency_windows(
+        anomaly_assessment,
+        anomaly_events or [],
+        representative,
+    )
     compact = []
     for event in raw_events:
         if not isinstance(event, dict):
+            continue
+        if windows and not _is_context_event_adjacent(event, windows):
+            continue
+        if not windows and (anomaly_assessment is not None or anomaly_events is not None):
             continue
         event_text = _context_event_name(event)
         if not event_text:
@@ -885,11 +910,10 @@ def _compact_context_events(context: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _cause_candidates(
-    context: dict[str, Any],
+    context_events: list[dict[str, Any]],
     representative: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    context_events = _compact_context_events(context)
     if context_events:
         candidates.append(
             {
@@ -910,6 +934,103 @@ def _cause_candidates(
             }
         )
     return candidates
+
+
+def _context_event_adjacency_windows(
+    assessment: dict[str, Any] | None,
+    anomaly_events: list[UsecaseEvent],
+    representative: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    windows: list[dict[str, Any]] = []
+    summaries = (
+        assessment.get("segment_summaries")
+        if isinstance(assessment, dict)
+        else None
+    )
+    if isinstance(summaries, list):
+        for summary in summaries:
+            if not isinstance(summary, dict):
+                continue
+            windows.append(
+                {
+                    "start_index": _int_or_none(summary.get("start_index")),
+                    "end_index": _int_or_none(summary.get("end_index")),
+                    "start_time": _parse_prompt_datetime(summary.get("start_timestamp")),
+                    "end_time": _parse_prompt_datetime(summary.get("end_timestamp")),
+                }
+            )
+        windows = _valid_context_event_windows(windows)
+    if not windows:
+        for event in anomaly_events:
+            event_time = _parse_prompt_datetime(event.timestamp)
+            windows.append(
+                {
+                    "start_index": event.index,
+                    "end_index": event.index,
+                    "start_time": event_time,
+                    "end_time": event_time,
+                }
+            )
+        windows = _valid_context_event_windows(windows)
+    if not windows and representative:
+        representative_time = _parse_prompt_datetime(representative.get("timestamp"))
+        representative_index = _int_or_none(representative.get("index"))
+        windows.append(
+            {
+                "start_index": representative_index,
+                "end_index": representative_index,
+                "start_time": representative_time,
+                "end_time": representative_time,
+            }
+        )
+        windows = _valid_context_event_windows(windows)
+    return windows
+
+
+def _valid_context_event_windows(windows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        window
+        for window in windows
+        if window.get("start_index") is not None
+        or window.get("end_index") is not None
+        or window.get("start_time") is not None
+        or window.get("end_time") is not None
+    ]
+
+
+def _is_context_event_adjacent(event: dict[str, Any], windows: list[dict[str, Any]]) -> bool:
+    event_time = _parse_prompt_datetime(event.get("timestamp"))
+    event_index = _int_or_none(event.get("index"))
+    for window in windows:
+        start_index = window.get("start_index")
+        end_index = window.get("end_index")
+        if event_index is not None and (
+            start_index is not None or end_index is not None
+        ):
+            low_index = start_index if start_index is not None else end_index
+            high_index = end_index if end_index is not None else start_index
+            if (
+                low_index is not None
+                and high_index is not None
+                and low_index - _CONTEXT_EVENT_INDEX_MARGIN
+                <= event_index
+                <= high_index + _CONTEXT_EVENT_INDEX_MARGIN
+            ):
+                return True
+        start_time = window.get("start_time")
+        end_time = window.get("end_time")
+        if event_time is not None and (start_time is not None or end_time is not None):
+            low_time = start_time or end_time
+            high_time = end_time or start_time
+            if (
+                low_time is not None
+                and high_time is not None
+                and low_time - _CONTEXT_EVENT_ADJACENCY
+                <= event_time
+                <= high_time + _CONTEXT_EVENT_ADJACENCY
+            ):
+                return True
+    return False
 
 
 def _cause_evidence(
@@ -1029,6 +1150,19 @@ def _short_timestamp_time(timestamp: str) -> str:
     return timestamp.split("T", 1)[1][:5] if "T" in timestamp else timestamp
 
 
+def _parse_prompt_datetime(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
 def _format_korean_timestamp(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
@@ -1133,6 +1267,13 @@ def _prediction_interval_label(
 def _round_float(value: Any, *, digits: int = 2) -> float | None:
     number = _float_or_none(value)
     return None if number is None else round(number, digits)
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float_or_none(value: Any) -> float | None:
