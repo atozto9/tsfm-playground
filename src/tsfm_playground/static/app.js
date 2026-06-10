@@ -1141,6 +1141,44 @@ function applyDefaultContextForTarget(usecaseId = activeUsecase()?.id || "") {
   setContextRange(Math.max(0, contextEnd - contextLength), contextEnd);
 }
 
+function syncTargetRangeToContextChange() {
+  const mode = selectedContextMode();
+  if (mode !== "range") return;
+
+  const range = selectedTargetRange();
+  if (!range) return;
+
+  const usecaseId = activeUsecase()?.id || "";
+  const forecastWindow = targetForecastWindowForUsecase(usecaseId, range);
+  if (!forecastWindow) return;
+
+  const oldContextEnd = forecastWindow.startIndex;
+  const newContextEnd = Number($("context-end-input").value);
+  if (!Number.isInteger(newContextEnd) || newContextEnd <= 0 || newContextEnd === oldContextEnd) return;
+
+  const length = shortestSelectedLength();
+  if (length <= 0) return;
+
+  if (usecaseId === "power_tax_forecast") {
+    const newTargetStart = Math.max(0, Math.min(length - 1, newContextEnd - 1));
+    const monthAnchor = Math.min(newContextEnd, length - 1);
+    const monthEnd = powerMonthEndExclusiveIndex(monthAnchor);
+    const newTargetEnd = monthEnd != null
+      ? Math.max(newTargetStart + 1, monthEnd)
+      : Math.min(length, range.endIndex);
+    state.targetRangeStart = newTargetStart;
+    state.targetRangeEnd = newTargetEnd;
+  } else {
+    const delta = newContextEnd - oldContextEnd;
+    const newTargetStart = Math.max(0, Math.min(length - 1, range.startIndex + delta));
+    const newTargetEnd = Math.max(newTargetStart + 1, Math.min(length, range.endIndex + delta));
+    state.targetRangeStart = newTargetStart;
+    state.targetRangeEnd = newTargetEnd;
+  }
+
+  syncHorizonToTargetRange({ force: true, usecaseId });
+}
+
 function setTargetRange(range, options = {}) {
   if (!range) {
     clearTargetRange();
@@ -7451,6 +7489,7 @@ async function uploadFiles(files) {
 
 function refreshAfterControlChange() {
   updateContextControls();
+  syncTargetRangeToContextChange();
   updateForecastButton();
   renderInputChart();
 }
