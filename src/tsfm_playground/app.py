@@ -98,6 +98,16 @@ def _llm_manager(request: Request) -> LlmManager:
     return manager
 
 
+def _release_forecast_backend_before_llm(request: Request, model_id: str) -> None:
+    try:
+        released = _manager(request).release_for_llm(model_id)
+    except Exception:
+        logger.warning("Failed to release forecast backend before LLM load.", exc_info=True)
+        return
+    if released:
+        logger.info("Released forecast backend %s before LLM load.", model_id)
+
+
 def _get_session(request: Request) -> Session:
     if hasattr(request.state, "_session"):
         return request.state._session
@@ -772,6 +782,11 @@ def create_app(
                 )
             )
             if llm:
+                await anyio.to_thread.run_sync(
+                    _release_forecast_backend_before_llm,
+                    request,
+                    body.model_id or session.model_id,
+                )
                 result = await anyio.to_thread.run_sync(
                     apply_llm_description,
                     result,
@@ -815,6 +830,7 @@ def create_app(
                 yield _json_stream_event("usecase", response=_model_payload(result))
                 prompt = result.raw.get("llm_prompt")
                 if llm and isinstance(prompt, dict):
+                    _release_forecast_backend_before_llm(request, body.model_id or session.model_id)
                     yield _json_stream_event("llm_start", message="Generating LLM description")
                     final_llm = None
                     for llm_result in _llm_manager(request).stream(prompt):
@@ -1104,6 +1120,11 @@ def create_app(
                 )
             result = run_usecase(usecase_id, body, forecast=forecast_result)
             if usecase_uses_llm_description(usecase_id):
+                await anyio.to_thread.run_sync(
+                    _release_forecast_backend_before_llm,
+                    request,
+                    model_id,
+                )
                 result = await anyio.to_thread.run_sync(
                     apply_llm_description,
                     result,
@@ -1155,6 +1176,7 @@ def create_app(
                 if usecase_uses_llm_description(usecase_id):
                     prompt = result.raw.get("llm_prompt")
                     if isinstance(prompt, dict):
+                        _release_forecast_backend_before_llm(request, model_id)
                         yield _json_stream_event("llm_start", message="Generating LLM description")
                         final_llm = None
                         for llm_result in _llm_manager(request).stream(prompt):

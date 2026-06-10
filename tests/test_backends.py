@@ -6,7 +6,11 @@ import sys
 from pathlib import Path
 
 from tsfm_playground import backends as backend_module
-from tsfm_playground.backends import _forecast_series_from_dataframe, load_backend_from_settings
+from tsfm_playground.backends import (
+    ModelManager,
+    _forecast_series_from_dataframe,
+    load_backend_from_settings,
+)
 from tsfm_playground.config import BackendSettings
 from tsfm_playground.schemas import ForecastRequest
 
@@ -444,6 +448,61 @@ def test_chronos2_isolated_backend_reuses_persistent_worker(monkeypatch):
     assert first.forecasts[0].point == [21.0]
     assert second.forecasts[0].point == [22.0]
     assert second.raw["isolated"]["device"] == "mps"
+
+
+def test_model_manager_releases_backend_only_when_configured_for_llm(monkeypatch):
+    class ReleasableBackend:
+        name = "fake"
+        source_ref = "fake://release"
+        capabilities = backend_module.BackendCapabilities()
+        closed = False
+
+        def load(self, _cfg):
+            return None
+
+        def close(self):
+            self.closed = True
+
+        def forecast(self, req):
+            raise AssertionError("forecast is not needed")
+
+    created = []
+
+    def fake_load(_cfg):
+        backend = ReleasableBackend()
+        created.append(backend)
+        return backend
+
+    monkeypatch.setattr(backend_module, "load_backend_from_settings", fake_load)
+    manager = ModelManager(
+        [
+            backend_module.ModelEntry(
+                id="hold",
+                label="Hold",
+                backend="fake",
+                backend_options={},
+            ),
+            backend_module.ModelEntry(
+                id="release",
+                label="Release",
+                backend="fake",
+                backend_options={"release_after_forecast_for_llm": True},
+            ),
+        ]
+    )
+
+    manager.ensure_loaded("hold")
+    held_backend = created[-1]
+    manager.ensure_loaded("release")
+    released_backend = created[-1]
+
+    assert manager.release_for_llm("hold") is False
+    assert held_backend.closed is False
+    assert manager._slot("hold").loaded is True
+
+    assert manager.release_for_llm("release") is True
+    assert released_backend.closed is True
+    assert manager._slot("release").loaded is False
 
 
 class FakeColumn(list):

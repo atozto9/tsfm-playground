@@ -36,6 +36,7 @@ models:
       predict_kwargs:
         batch_size: 16
       empty_cache_after_predict: true
+      release_after_forecast_for_llm: true
 
 llm:
   enabled: true

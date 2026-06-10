@@ -299,6 +299,7 @@ class Chronos2ForecastBackend:
             ) from exc
         options = dict(cfg.backend_options)
         self._empty_cache_after_predict = bool(options.pop("empty_cache_after_predict", False))
+        options.pop("release_after_forecast_for_llm", None)
         self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
         kwargs = dict(options.pop("model_kwargs", {}))
         if options:
@@ -313,6 +314,10 @@ class Chronos2ForecastBackend:
 
     def info_extra(self) -> dict[str, Any]:
         return {"adapter": "Chronos2Pipeline.predict_df", "device": self._device}
+
+    def close(self) -> None:
+        self._pipeline = None
+        _empty_torch_device_cache(self._device)
 
     def forecast(self, req: ForecastRequest) -> ForecastResponse:
         if self._pipeline is None:
@@ -520,6 +525,7 @@ class Chronos2SubprocessForecastBackend:
         self._timeout_s = float(options.pop("timeout_s", 300.0))
         self._persistent_worker = bool(options.pop("persistent_worker", True))
         self._empty_cache_after_predict = bool(options.pop("empty_cache_after_predict", False))
+        options.pop("release_after_forecast_for_llm", None)
         self._model_kwargs = dict(options.pop("model_kwargs", {}))
         self._predict_kwargs = dict(options.pop("predict_kwargs", {}))
         if options:
@@ -583,6 +589,9 @@ class Chronos2SubprocessForecastBackend:
         if not self._persistent_worker:
             return self._run_worker_once(payload)
         return self._run_persistent_worker(payload)
+
+    def close(self) -> None:
+        self._stop_worker()
 
     def _worker_command(self) -> list[str]:
         return [
@@ -1111,6 +1120,12 @@ def load_backend_from_settings(cfg: BackendSettings) -> ForecastBackend:
     return backend
 
 
+def _close_backend(backend: ForecastBackend) -> None:
+    close = getattr(backend, "close", None)
+    if callable(close):
+        close()
+
+
 def _capabilities_for_entry(entry: ModelEntry) -> BackendCapabilities:
     backend_cls = BACKENDS.get(entry.backend)
     capabilities = getattr(backend_cls, "capabilities", None)
@@ -1186,6 +1201,22 @@ class ModelManager:
             if response.context is None:
                 response = response.model_copy(update={"context": req.context})
             return response
+
+    def release(self, model_id: str) -> bool:
+        slot = self._slot(model_id)
+        with slot.lock:
+            backend = slot.backend
+            if backend is None:
+                return False
+            _close_backend(backend)
+            slot.backend = None
+            return True
+
+    def release_for_llm(self, model_id: str) -> bool:
+        slot = self._slot(model_id)
+        if not bool(slot.entry.backend_options.get("release_after_forecast_for_llm", False)):
+            return False
+        return self.release(model_id)
 
     def list_models(self, active_model_id: str) -> list[ModelInfo]:
         return [
