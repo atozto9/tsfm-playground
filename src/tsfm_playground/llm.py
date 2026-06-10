@@ -151,7 +151,10 @@ class FakeTextGenerator:
             "temperature_forecast_band_anomaly",
         }:
             return self._generate_temperature_anomaly(facts)
-        if facts.get("scenario") == "temperature_segment_playback_event":
+        if facts.get("scenario") in {
+            "temperature_segment_playback_event",
+            "temperature_realtime_segment_event",
+        }:
             return self._generate_temperature_segment_event(facts)
         if facts.get("scenario") == "monthly_power_bill_forecast":
             return self._generate_power_bill(facts)

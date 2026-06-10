@@ -5456,8 +5456,17 @@ function cancelTemperatureRaf() {
   }
 }
 
+function abortTemperatureSegmentStreams(pb = state.temperaturePlayback) {
+  if (!pb?.segmentStreamControllers) return;
+  pb.segmentStreamControllers.forEach((controller) => {
+    try { controller.abort(); } catch (_err) { /* AbortController.abort never throws in practice */ }
+  });
+  pb.segmentStreamControllers.clear();
+}
+
 function resetTemperaturePlayback() {
   cancelTemperatureRaf();
+  abortTemperatureSegmentStreams();
   state.temperaturePlayback = null;
 }
 
@@ -5466,6 +5475,7 @@ function temperaturePlaybackState(response = null) {
   const key = response ? temperaturePlaybackResponseKey(response) : "";
   if (!state.temperaturePlayback || (key && state.temperaturePlayback.responseKey !== key)) {
     cancelTemperatureRaf();
+    abortTemperatureSegmentStreams();
     state.temperaturePlayback = {
       responseKey: key,
       playing: false,
@@ -5478,6 +5488,7 @@ function temperaturePlaybackState(response = null) {
       eventState: TP.createEventState(),
       descriptions: {},
       descriptionLog: [],
+      segmentStreamControllers: new Set(),
       view: selectedTemperatureAnomalyView(),
       panel: null,
       assessment: null,
@@ -5654,27 +5665,71 @@ function triggerTemperatureSegmentDescription(trigger) {
   renderTemperaturePlaybackDescription();
   setStatus(`이상온도 ${temperatureSegmentPhaseLabel(trigger.phase)} 설명 생성 중`);
   const responseKey = pb.responseKey;
-  api("/api/usecases/temperature_anomaly/segment-description", {
-    method: "POST",
-    body: JSON.stringify(temperatureSegmentDescriptionRequestBody(trigger)),
-  })
-    .then((data) => {
-      if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
-      entry.status = "done";
-      entry.text = data.text_description || entry.text;
-      entry.fallback = !!data.fallback;
-      entry.llm = data.llm || null;
-      setStatus(`이상온도 ${temperatureSegmentPhaseLabel(trigger.phase)} 설명 완료`, "ok");
-      renderTemperaturePlaybackDescription();
+  const body = JSON.stringify(temperatureSegmentDescriptionRequestBody(trigger));
+  const applyDone = (data, streamedText = "") => {
+    if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
+    entry.status = "done";
+    entry.text = data.text_description || streamedText || entry.text;
+    entry.fallback = !!data.fallback;
+    entry.llm = data.llm || null;
+    setStatus(`이상온도 ${temperatureSegmentPhaseLabel(trigger.phase)} 설명 완료`, "ok");
+    renderTemperaturePlaybackDescription();
+  };
+  if (!window.ReadableStream || !window.TextDecoder) {
+    api("/api/usecases/temperature_anomaly/segment-description", {
+      method: "POST",
+      body,
     })
-    .catch((err) => {
-      if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
-      entry.status = "done";
-      entry.fallback = true;
-      entry.text = `설명 생성 실패: ${err.message}`;
-      setStatus(entry.text, "warn");
+      .then((data) => applyDone(data))
+      .catch((err) => {
+        if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
+        entry.status = "done";
+        entry.fallback = true;
+        entry.text = `설명 생성 실패: ${err.message}`;
+        setStatus(entry.text, "warn");
+        renderTemperaturePlaybackDescription();
+      });
+    return;
+  }
+  let streamedText = "";
+  const controller = window.AbortController ? new AbortController() : null;
+  if (controller) pb.segmentStreamControllers?.add(controller);
+  const streamOptions = {
+    method: "POST",
+    body,
+  };
+  if (controller) streamOptions.signal = controller.signal;
+  apiStream("/api/usecases/temperature_anomaly/segment-description/stream", streamOptions, (event) => {
+    if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
+    if (event.event === "segment_llm_start") {
+      entry.status = "loading";
+      entry.text = "LLM 설명 생성 중";
       renderTemperaturePlaybackDescription();
-    });
+      return;
+    }
+    if (event.event === "segment_llm_delta") {
+      streamedText += event.text || "";
+      entry.text = streamedText || "LLM 설명 생성 중";
+      renderTemperaturePlaybackDescription();
+      return;
+    }
+    if (event.event === "segment_llm_done") {
+      applyDone(event.response || {}, streamedText);
+      return;
+    }
+    if (event.event === "error") {
+      throw new Error(event.detail || "segment description failed");
+    }
+  }).catch((err) => {
+    if (!state.temperaturePlayback || state.temperaturePlayback.responseKey !== responseKey) return;
+    entry.status = "done";
+    entry.fallback = true;
+    entry.text = streamedText || `설명 생성 실패: ${err.message}`;
+    setStatus(entry.text, "warn");
+    renderTemperaturePlaybackDescription();
+  }).finally(() => {
+    if (controller) pb.segmentStreamControllers?.delete(controller);
+  });
 }
 
 function updateTemperaturePlaybackReadout(frame) {
@@ -9727,9 +9782,11 @@ async function runSelectedUsecase(options = {}) {
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
     state.occStream = null;  // P15-M1: drop any stale stream from a prior run before this one starts
-    const streamResult = await runUsecaseWithStream(usecase.id, body, {
-      llm: options.llm !== false,
-    });
+    const initialLlm = options.llm !== false && !(
+      usecase.id === "temperature_anomaly"
+      && selectedTemperatureAnomalyView() === "realtime"
+    );
+    const streamResult = await runUsecaseWithStream(usecase.id, body, { llm: initialLlm });
     if (state.lastUsecaseResponse) {
       setStatus(
         streamResult?.llmTimedOut ? "usecase done · LLM timeout" : "usecase done",

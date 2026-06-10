@@ -572,24 +572,115 @@ def _temperature_segment_llm_prompt(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, object]:
     exact = _temperature_segment_exact_values(body)
+    phase_purpose = (
+        "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 설명"
+        if body.phase == "start"
+        else "방금 완료된 이상 구간을 누적 결과 기준으로 정리"
+    )
+    if body.phase == "start":
+        sentence_plan = [
+            {
+                "role": "checkpoint",
+                "must_use_exact_fields": [
+                    "phase_label",
+                    "time_range",
+                    "observed_temperature",
+                ],
+                "purpose": "현재 재생 지점에서 새 이상 구간이 감지되었음을 설명",
+            },
+            {
+                "role": "evidence",
+                "must_use_exact_fields": [
+                    "reference_basis",
+                    "temperature_deviation",
+                ],
+                "purpose": "기준 구간과 이탈 온도만 근거로 제시",
+            },
+            {
+                "role": "next_watch",
+                "must_use_exact_fields": ["severity_reason"],
+                "purpose": "구간이 진행 중이므로 원인과 종료를 단정하지 않음",
+            },
+        ]
+    else:
+        sentence_plan = [
+            {
+                "role": "checkpoint",
+                "must_use_exact_fields": [
+                    "phase_label",
+                    "time_range",
+                    "duration",
+                ],
+                "purpose": "방금 종료된 이상 구간의 시간 범위와 지속 시간을 설명",
+            },
+            {
+                "role": "evidence",
+                "must_use_exact_fields": [
+                    "direction",
+                    "observed_temperature",
+                    "temperature_deviation",
+                    "reference_basis",
+                ],
+                "purpose": "누적된 구간 관측값과 기준 이탈을 요약",
+            },
+            {
+                "role": "next_watch",
+                "must_use_exact_fields": ["severity_reason"],
+                "purpose": "이후 정상 복귀 여부를 계속 확인한다고 표현",
+            },
+        ]
     return {
-        "schema_version": "temperature_segment_playback_prompt.v1",
+        "schema_version": "temperature_realtime_segment_prompt.v2",
         "system": (
-            "You explain one temperature anomaly playback event in Korean. "
-            "Use only the supplied facts. Do not claim a confirmed root cause."
+            "You write a concise Korean real-time operator note for one temperature "
+            "anomaly playback checkpoint. Use only the supplied facts. The playback "
+            "only knows points reached so far. Do not mention unseen future points or "
+            "claim a confirmed root cause."
         ),
         "user": {
             "instruction": (
-                "실시간 재생 중 멈춘 이상온도 이벤트를 한두 문장으로 설명하세요. "
-                "운영자가 바로 확인할 수 있게 관측 온도, 기준, 이탈 정도를 포함하세요."
+                "실시간 탐지 재생 중 현재 도달한 이상온도 이벤트를 1~2문장으로 설명하라. "
+                "facts.narrative_plan 순서대로 현재 체크포인트, 관측 온도, 기준, 이탈 정도를 "
+                "짧게 말하고, 시작 이벤트에서는 종료/원인을 단정하지 말라. "
+                "숫자, 단위, 시간, 구간, '이상 시작/이상 종료' 표현은 "
+                "exact_output_values 문자열을 그대로 복사하라."
             ),
             "facts": {
-                "scenario": "temperature_segment_playback_event",
+                "scenario": "temperature_realtime_segment_event",
+                "response_mode": {
+                    "language": "ko",
+                    "audience": "demo_operator",
+                    "format": "plain_text",
+                    "length": "1~2 sentences",
+                    "timing": "on_demand_playback_checkpoint",
+                },
                 "exact_output_values": exact,
-                "segment": body.segment,
-                "assessment": body.assessment,
+                "narrative_plan": {
+                    "goal": phase_purpose,
+                    "sentence_order": sentence_plan,
+                    "future_visibility": (
+                        "current_and_past_points_only"
+                        if body.phase == "start"
+                        else "completed_segment_only"
+                    ),
+                },
+                "reference": {
+                    "method": body.assessment.get("method"),
+                    "basis_label": exact["reference_basis"],
+                    "phase": body.phase,
+                    "segment_id": exact["segment_id"],
+                },
             },
             "output_contract": {
+                "tone": "realtime_operator_brief",
+                "must_copy_exact_values": [
+                    "phase_label",
+                    "time_range",
+                    "observed_temperature",
+                    "temperature_deviation",
+                    "reference_basis",
+                ],
+                "sentence_plan": sentence_plan,
                 "must_include": [
                     exact["phase_label"],
                     exact["time_range"],
@@ -599,6 +690,8 @@ def _temperature_segment_llm_prompt(
                 "must_not_include": [
                     "확정 원인",
                     "고장으로 단정",
+                    "아직 지나가지 않은 미래 구간",
+                    "필드명",
                     "JSON",
                     "Markdown",
                 ],
@@ -636,6 +729,37 @@ def _validate_temperature_segment_description_text(
         "reason": "missing_required_exact_values",
         "missing": missing,
     }
+
+
+def _temperature_segment_description_response(
+    body: TemperatureAnomalySegmentDescriptionRequest,
+    llm_result: object,
+) -> TemperatureAnomalySegmentDescriptionResponse:
+    fallback_text = _temperature_segment_fallback_description(body)
+    exact = _temperature_segment_exact_values(body)
+    generated = False
+    validation = {"status": "fallback", "reason": "llm_not_generated"}
+    text = getattr(llm_result, "text", None)
+    status = getattr(llm_result, "status", None)
+    if status == "generated" and text:
+        if str(text).lstrip().startswith(("{", "[")):
+            validation = {"status": "fallback", "reason": "contract_echo"}
+        else:
+            validation = _validate_temperature_segment_description_text(str(text), exact)
+            generated = validation["status"] == "ok"
+    llm_raw = llm_result.to_raw() if hasattr(llm_result, "to_raw") else {}
+    llm_extra = dict(llm_raw.get("extra") or {})
+    llm_extra["segment_validation"] = validation
+    if not generated and text:
+        llm_extra["segment_original_text"] = text
+    llm_raw["extra"] = llm_extra
+    return TemperatureAnomalySegmentDescriptionResponse(
+        phase=body.phase,
+        segment_id=_temperature_segment_id(body.segment),
+        text_description=str(text) if generated and text else fallback_text,
+        llm=llm_raw,
+        fallback=not generated,
+    )
 
 
 def create_app(
@@ -860,30 +984,43 @@ def create_app(
         request: Request,
         body: TemperatureAnomalySegmentDescriptionRequest,
     ) -> TemperatureAnomalySegmentDescriptionResponse:
-        fallback_text = _temperature_segment_fallback_description(body)
-        exact = _temperature_segment_exact_values(body)
         prompt = _temperature_segment_llm_prompt(body)
         llm_result = await anyio.to_thread.run_sync(_llm_manager(request).generate, prompt)
-        validation = {"status": "fallback", "reason": "llm_not_generated"}
-        if llm_result.status == "generated" and llm_result.text:
-            if llm_result.text.lstrip().startswith(("{", "[")):
-                validation = {"status": "fallback", "reason": "contract_echo_or_json"}
-            else:
-                validation = _validate_temperature_segment_description_text(llm_result.text, exact)
-        generated = validation["status"] == "ok"
-        llm_raw = llm_result.to_raw()
-        llm_extra = dict(llm_raw.get("extra") or {})
-        llm_extra["segment_validation"] = validation
-        if not generated and llm_result.text:
-            llm_extra["segment_original_text"] = llm_result.text
-        llm_raw["extra"] = llm_extra
-        return TemperatureAnomalySegmentDescriptionResponse(
-            phase=body.phase,
-            segment_id=_temperature_segment_id(body.segment),
-            text_description=llm_result.text if generated and llm_result.text else fallback_text,
-            llm=llm_raw,
-            fallback=not generated,
-        )
+        return _temperature_segment_description_response(body, llm_result)
+
+    @app.post("/api/usecases/temperature_anomaly/segment-description/stream")
+    async def temperature_anomaly_segment_description_stream_endpoint(
+        request: Request,
+        body: TemperatureAnomalySegmentDescriptionRequest,
+    ) -> StreamingResponse:
+        def events():
+            try:
+                prompt = _temperature_segment_llm_prompt(body)
+                yield _json_stream_event(
+                    "segment_llm_start",
+                    phase=body.phase,
+                    segment_id=_temperature_segment_id(body.segment),
+                    message="Generating realtime segment description",
+                )
+                final_llm = None
+                for llm_result in _llm_manager(request).stream(prompt):
+                    if llm_result.status == "delta":
+                        yield _json_stream_event("segment_llm_delta", text=llm_result.text or "")
+                    else:
+                        final_llm = llm_result
+                if final_llm is None:
+                    yield _json_stream_event(
+                        "error",
+                        detail="LLM did not return a segment description result.",
+                        status_code=422,
+                    )
+                    return
+                response = _temperature_segment_description_response(body, final_llm)
+                yield _json_stream_event("segment_llm_done", response=_model_payload(response))
+            except (RuntimeError, ValueError, TypeError) as exc:
+                yield _json_stream_event("error", detail=str(exc), status_code=422)
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
 
     @app.get(
         "/api/usecases/occupancy_classification/sensors",

@@ -486,7 +486,10 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "?llm=false" in resp.text
     assert "await runSelectedUsecase({ llm: false })" in resp.text
     assert 'requestQuery = options.llm === false ? "?llm=false" : ""' in resp.text
-    assert "llm: options.llm !== false" in resp.text
+    assert "const initialLlm = options.llm !== false" in resp.text
+    assert 'usecase.id === "temperature_anomaly"' in resp.text
+    assert 'selectedTemperatureAnomalyView() === "realtime"' in resp.text
+    assert "runUsecaseWithStream(usecase.id, body, { llm: initialLlm })" in resp.text
     assert "Anomaly Detection" in resp.text
     assert "Run Detection" in resp.text
     assert "runPrimaryAction" in resp.text
@@ -505,6 +508,11 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TSFMTemperatureAnomalyPlayback" in resp.text
     assert "TEMPERATURE_PLAYBACK_MS_PER_POINT = 620" in resp.text
     assert "/api/usecases/temperature_anomaly/segment-description" in resp.text
+    assert "/api/usecases/temperature_anomaly/segment-description/stream" in resp.text
+    assert "abortTemperatureSegmentStreams" in resp.text
+    assert "segmentStreamControllers: new Set()" in resp.text
+    assert "segment_llm_delta" in resp.text
+    assert "segment_llm_done" in resp.text
     assert "renderTemperatureAnomalyPanel(response, { playback: true })" in resp.text
     assert "renderTemperatureRealtimePane" in resp.text
     assert "appendTemperatureSummaryContent" in resp.text
@@ -1840,6 +1848,61 @@ def test_temperature_segment_description_endpoint_uses_configured_llm():
     assert "이상 종료" in end_body["text_description"]
     assert "19.2~19.6 °C" in end_body["text_description"]
     assert end_body["llm"]["extra"]["segment_validation"]["status"] == "ok"
+
+
+def test_temperature_segment_description_endpoint_streams_realtime_llm_text():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "10:30~10:40",
+            "duration_text": "10분",
+            "direction": "drop",
+            "observed_min": 19.2,
+            "observed_max": 19.6,
+            "max_breach_delta_c": 1.4,
+            "severity": "warning",
+            "severity_reason": "예측 하한보다 낮은 온도가 이어졌습니다.",
+        },
+        "assessment": {
+            "series_id": "living",
+            "series_name": "temperature_living",
+            "band": {"basis_label": "TSFM 예측 구간"},
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description/stream",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    event_names = [event["event"] for event in events]
+    assert event_names[0] == "segment_llm_start"
+    assert event_names[-1] == "segment_llm_done"
+    assert event_names.count("segment_llm_delta") >= 1
+    streamed_text = "".join(
+        event.get("text", "") for event in events if event["event"] == "segment_llm_delta"
+    )
+    assert "이상 시작" in streamed_text
+    done = events[-1]["response"]
+    assert done["phase"] == "start"
+    assert done["segment_id"] == "segment_cold"
+    assert done["fallback"] is False
+    assert "10:30~10:40" in done["text_description"]
+    assert "19.2~19.6 °C" in done["text_description"]
+    assert done["llm"]["extra"]["segment_validation"]["status"] == "ok"
 
 
 def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text():
