@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v8"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v9"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
@@ -30,6 +31,8 @@ _MUST_NOT_INCLUDE = [
     "이탈 배율",
     "band 이탈",
     "breach_score",
+    "ISO 8601 timestamp",
+    "T가 들어간 timestamp",
 ]
 
 
@@ -143,6 +146,10 @@ def build_temperature_llm_prompt(
             "context_events는 원인 후보를 좁히는 근거로만 사용한다.",
             "payload에 없는 센서명, 온도값, 시간, 원인, 조치 내역을 만들지 않는다.",
             "exact_output_values의 숫자/단위/시간 문자열을 재계산하거나 반올림하지 않는다.",
+            (
+                "시간은 exact_output_values의 한국어 날짜/시간 표기만 사용하고 "
+                "ISO timestamp를 쓰지 않는다."
+            ),
             "cause_candidate는 확정 원인이 아니라 참고 가능한 후보 해석 문장으로만 표현한다.",
             (
                 "detector 내부 점수나 비율 표현을 쓰지 않고 "
@@ -167,7 +174,9 @@ def build_temperature_llm_prompt(
                 f"두 번째 문장은 이상 구간 수와 구간별 요약, {basis_label} 이탈 방향, "
                 "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
                 "참고 가능한 후보 해석으로만 제시하라. "
-                "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라."
+                "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라. "
+                "시간은 '2026년 04월 19일 11시' 같은 한국어 표기로만 작성하고 "
+                "2026-04-19T11:00:00 같은 ISO timestamp는 쓰지 말라."
             ),
             "facts": facts,
             "output_contract": {
@@ -214,7 +223,9 @@ def _exact_output_values(
         observed = _format_celsius(representative.get("actual_c"))
         band = _format_band(representative.get("low_c"), representative.get("high_c"))
         direction = _overall_direction_label(anomaly_segments, representative)
-        time = str(representative.get("timestamp") or f"step {representative.get('index')}")
+        time = _format_korean_timestamp(
+            representative.get("timestamp") or f"step {representative.get('index')}"
+        )
         temperature_deviation = _format_temperature_deviation(
             representative.get("temperature_deviation_c"),
             representative.get("direction"),
@@ -425,10 +436,11 @@ def _small_llm_guidance(
         "writing_hints": [
             "write_order의 정보는 포함하되, 문장 골격은 그대로 복사하지 말고 자연스럽게 작성한다.",
             (
-                "원인 후보는 단정하지 않고 '가능성', '확인할 수 있음', "
-                "'참고할 수 있음' 수준으로 표현한다."
+                "원인 후보는 확정하지 않되, 입력 이벤트가 온도 변화와 맞물린 경우 "
+                "'우선 검토할 원인 후보'처럼 분석 결과로 읽히게 표현한다."
             ),
             "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다.",
+            "ISO timestamp의 T 구분자를 출력하지 않는다.",
         ],
         "write_order": [
             {
@@ -888,12 +900,25 @@ def _context_event_candidate(
         if direction == "하락":
             return (
                 f"{event_text} 시점과 온도 하락이 겹쳐 "
-                "냉방 영향 가능성을 우선 확인할 수 있습니다."
+                "냉방 영향이 우선 검토할 원인 후보입니다."
             )
-        return f"{event_text} 시점과 온도 변화가 겹쳐 냉방 영향 가능성을 우선 확인할 수 있습니다."
+        return f"{event_text} 시점과 온도 변화가 겹쳐 냉방 영향이 우선 검토할 원인 후보입니다."
     if "창문" in event_text or "환기" in event_text or "window" in lower_event:
-        return f"{event_text} 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
-    return f"{event_text} 시점과 온도 변화가 겹쳐 해당 이벤트 영향을 우선 확인할 수 있습니다."
+        if direction == "하락":
+            return (
+                f"{event_text} 이후 실내 온도 하락이 이어져 "
+                "환기 영향이 우선 검토할 원인 후보입니다."
+            )
+        if direction == "상승":
+            return (
+                f"{event_text} 이후 실내 온도 상승이 이어져 "
+                "환기 또는 외기 유입 영향이 우선 검토할 원인 후보입니다."
+            )
+        return f"{event_text} 이후 온도 변화가 이어져 환기 영향이 우선 검토할 원인 후보입니다."
+    return (
+        f"{event_text} 시점과 온도 변화가 겹쳐 "
+        "해당 입력 이벤트 영향이 우선 검토할 원인 후보입니다."
+    )
 
 
 def _expected_range(context: dict[str, Any]) -> dict[str, float] | None:
@@ -961,6 +986,22 @@ def _context_event_text(event: dict[str, Any]) -> str:
 
 def _short_timestamp_time(timestamp: str) -> str:
     return timestamp.split("T", 1)[1][:5] if "T" in timestamp else timestamp
+
+
+def _format_korean_timestamp(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    pieces = [f"{parsed.year:04d}년 {parsed.month:02d}월 {parsed.day:02d}일 {parsed.hour:02d}시"]
+    if parsed.minute:
+        pieces.append(f"{parsed.minute:02d}분")
+    if parsed.second:
+        pieces.append(f"{parsed.second:02d}초")
+    return " ".join(pieces)
 
 
 def _format_band(low: Any, high: Any) -> str:

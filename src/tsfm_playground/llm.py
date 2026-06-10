@@ -19,6 +19,22 @@ _EXPECTED_BILL_RE = re.compile(
     r"(?P<prefix>(?:월말\s*)?(?:예상|예측)\s*(?:전기)?요금[^0-9]{0,24})"
     r"(?P<amount>\d{1,3}(?:,\d{3})+|\d+)\s*원"
 )
+_ISO_TIMESTAMP_RE = re.compile(
+    r"\b(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})T"
+    r"(?P<hour>\d{2}):(?P<minute>\d{2})(?::(?P<second>\d{2}))?"
+    r"(?:Z|[+-]\d{2}:\d{2})?\b"
+)
+_AWKWARD_TEMPERATURE_CAUSE_PATTERNS = [
+    re.compile(
+        r"입력\s*이벤트\s*'[^']+'\s*와\s*온도\s*변화의\s*시간\s*관계가\s*"
+        r"확인될\s*수\s*있으나,\s*원인\s*후보는\s*확정되지\s*않습니다\.?"
+    ),
+    re.compile(
+        r"입력\s*이벤트\s*'[^']+'\s*이후\s*온도\s*변화가\s*이어져\s*환기\s*영향\s*"
+        r"가능성을\s*확인할\s*수\s*있는\s*참고\s*가능한\s*원인\s*후보가\s*"
+        r"제시됩니다\.?"
+    ),
+]
 _REVISION_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 logger = logging.getLogger(__name__)
 
@@ -129,7 +145,10 @@ class FakeTextGenerator:
 
     def generate(self, prompt: dict[str, Any]) -> str:
         facts = prompt.get("user", {}).get("facts", {})
-        if facts.get("scenario") == "temperature_sliding_context_anomaly":
+        if facts.get("scenario") in {
+            "temperature_sliding_context_anomaly",
+            "temperature_forecast_band_anomaly",
+        }:
             return self._generate_temperature_anomaly(facts)
         if facts.get("scenario") == "monthly_power_bill_forecast":
             return self._generate_power_bill(facts)
@@ -641,6 +660,8 @@ def response_with_llm_result(response: UsecaseResponse, result: LlmResult) -> Us
 def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
     if response.usecase_id == "occupancy_classification":
         return _validated_occupancy_result(response, result)
+    if response.usecase_id == "temperature_anomaly":
+        return _validated_temperature_anomaly_result(response, result)
     if (
         response.usecase_id != "power_tax_forecast"
         or result.status != "generated"
@@ -654,6 +675,33 @@ def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmRe
     if result.status != "generated" or not result.text:
         return result
     return _validated_power_usage_phrase_result(result)
+
+
+def _validated_temperature_anomaly_result(
+    response: UsecaseResponse,
+    result: LlmResult,
+) -> LlmResult:
+    if result.status != "generated" or not result.text:
+        return result
+    prompt = response.raw.get("llm_prompt")
+    facts = prompt.get("user", {}).get("facts", {}) if isinstance(prompt, dict) else {}
+    exact = facts.get("exact_output_values", {}) if isinstance(facts, dict) else {}
+    if not isinstance(exact, dict):
+        return result
+    text, validation = _enforce_temperature_anomaly_text(result.text, exact)
+    if validation["status"] == "ok":
+        return result
+    extra = dict(result.extra or {})
+    extra["temperature_validation"] = validation
+    extra["temperature_original_text"] = result.text
+    return LlmResult(
+        status="generated",
+        provider=result.provider,
+        model_id=result.model_id,
+        text=text,
+        error=None,
+        extra=extra,
+    )
 
 
 def _validated_occupancy_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
@@ -857,6 +905,46 @@ def _enforce_power_current_date_text(text: str, expected_date: str) -> tuple[str
         "status": "prefixed_current_date",
         "expected_current_date": expected_date,
     }
+
+
+def _enforce_temperature_anomaly_text(
+    text: str,
+    exact_values: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    fixes: list[str] = []
+
+    def replace_timestamp(match: re.Match[str]) -> str:
+        fixes.append("normalized_iso_timestamp")
+        return _korean_datetime_from_iso_match(match)
+
+    corrected = _ISO_TIMESTAMP_RE.sub(replace_timestamp, text)
+    cause_candidate = str(exact_values.get("cause_candidate") or "").strip()
+    if cause_candidate:
+        for pattern in _AWKWARD_TEMPERATURE_CAUSE_PATTERNS:
+            corrected, count = pattern.subn(cause_candidate, corrected)
+            if count:
+                fixes.append("normalized_cause_candidate")
+
+    if corrected == text:
+        return text, {"status": "ok"}
+    return corrected, {
+        "status": "normalized_temperature_text",
+        "fixes": sorted(set(fixes)),
+    }
+
+
+def _korean_datetime_from_iso_match(match: re.Match[str]) -> str:
+    second = int(match.group("second") or "0")
+    pieces = [
+        f"{match.group('year')}년 {match.group('month')}월 {match.group('day')}일 "
+        f"{match.group('hour')}시"
+    ]
+    minute = int(match.group("minute"))
+    if minute:
+        pieces.append(f"{match.group('minute')}분")
+    if second:
+        pieces.append(f"{match.group('second')}초")
+    return " ".join(pieces)
 
 
 def _enforce_power_usage_phrase_text(text: str) -> tuple[str, dict[str, Any]]:

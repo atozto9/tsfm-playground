@@ -1193,7 +1193,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v8"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v9"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
@@ -1222,12 +1222,13 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert facts["exact_output_values"]["reference_band"] == "21.4~21.6 °C"
     assert facts["exact_output_values"]["direction"] == "하락"
     assert facts["exact_output_values"]["temperature_deviation"] == "1.7 °C 낮음"
+    assert facts["exact_output_values"]["representative_time"] == "2026년 04월 12일 10시 30분"
     assert (
         facts["exact_output_values"]["detection_basis"]
         == "98% 정상 context 구간(q0.01~q0.99) 밖"
     )
     assert facts["exact_output_values"]["cause_candidate"] == (
-        "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+        "거실 창문 열림 이후 실내 온도 하락이 이어져 환기 영향이 우선 검토할 원인 후보입니다."
     )
     assert facts["exact_output_values"]["cause_certainty"] == "확정 판단 아님"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
@@ -1265,9 +1266,10 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert "이탈 배율" in prompt["user"]["output_contract"]["must_not_include"]
     assert "band 이탈" in prompt["user"]["output_contract"]["must_not_include"]
     assert "breach_score" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "ISO 8601 timestamp" in prompt["user"]["output_contract"]["must_not_include"]
     assert (
         facts["decision_boundary"]["candidate_causes"][0]["candidate"]
-        == "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+        == "거실 창문 열림 이후 실내 온도 하락이 이어져 환기 영향이 우선 검토할 원인 후보입니다."
     )
     assert "확정 원인" in facts["decision_boundary"]["not_allowed_claims"]
     assert facts["data_quality"]["status"] == "usable_for_demo"
@@ -1286,7 +1288,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert "must_copy_exact_values" in prompt["user"]["output_contract"]
     assert facts["representative_anomaly"]["direction"] == "drop"
     assert facts["cause_candidates"][0]["candidate"] == (
-        "거실 창문 열림 이후 온도 변화가 이어져 환기 영향 가능성을 우선 확인할 수 있습니다."
+        "거실 창문 열림 이후 실내 온도 하락이 이어져 환기 영향이 우선 검토할 원인 후보입니다."
     )
     assert "확정 원인" in json.dumps(prompt["user"]["output_contract"], ensure_ascii=False)
 
@@ -2006,7 +2008,7 @@ def test_temperature_aircon_context_changes_llm_cause_candidate(client):
     )
     assert (
         facts["exact_output_values"]["cause_candidate"]
-        == "에어컨 가동 시점과 온도 하락이 겹쳐 냉방 영향 가능성을 우선 확인할 수 있습니다."
+        == "에어컨 가동 시점과 온도 하락이 겹쳐 냉방 영향이 우선 검토할 원인 후보입니다."
     )
     assert facts["operator_next_steps"][0]["label"] == "입력 이벤트 확인"
     assert "입력 이벤트와 온도 이탈의 시간 관계" in body["text_description"]
@@ -2200,6 +2202,8 @@ def test_temperature_usecase_can_replace_description_with_configured_llm():
     exact = body["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
     assert "이상온도" in body["text_description"]
     assert "확정 원인으로 단정하지 않습니다" in body["text_description"]
+    assert exact["representative_time"] in body["text_description"]
+    assert "T10:" not in body["text_description"]
     assert exact["observed_temperature"] in body["text_description"]
     assert exact["reference_band"] in body["text_description"]
     assert exact["cause_candidate"] in body["text_description"]
