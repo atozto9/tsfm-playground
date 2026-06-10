@@ -621,9 +621,14 @@ def create_app(
                     model_id=body.model_id or session.model_id,
                     body=body,
                 )
-                yield _json_stream_event("forecast", forecast=_model_payload(forecast_result))
+                if llm:
+                    yield _json_stream_event("forecast", forecast=_model_payload(forecast_result))
                 yield _json_stream_event("stage", message="Running anomaly detection")
                 result = run_temperature_anomaly_usecase(body, forecast=forecast_result)
+                if not llm:
+                    yield _json_stream_event("done", response=_model_payload(result))
+                    return
+
                 yield _json_stream_event("usecase", response=_model_payload(result))
                 prompt = result.raw.get("llm_prompt")
                 if llm and isinstance(prompt, dict):

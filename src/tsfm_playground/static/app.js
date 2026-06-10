@@ -45,6 +45,8 @@ const state = {
   focusEnd: 1,
   focusSpanReady: false,
   focusBrushDrag: null,
+  rawJsonCachePayload: null,
+  rawJsonCacheText: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -76,6 +78,7 @@ const POWER_DEMO_HORIZON = 14;
 const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
 const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
+const RAW_JSON_INLINE_CHAR_LIMIT = 200000;
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
 2025-01-02,4.15
@@ -6153,14 +6156,60 @@ function currentJsonPayload() {
   return state.lastUsecaseResponse || state.lastResponse;
 }
 
+function formatPayloadBytes(charCount) {
+  const size = Number(charCount) || 0;
+  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size >= 1024) return `${Math.round(size / 1024)} KB`;
+  return `${size} B`;
+}
+
+function payloadSummaryLines(payload, compactLength) {
+  const lines = [
+    "Large JSON payload omitted from live view.",
+    `Compact size: ${formatPayloadBytes(compactLength)}`,
+    "Copy JSON keeps the complete response.",
+  ];
+  if (payload?.usecase_id) lines.push(`usecase: ${payload.usecase_id}`);
+  if (payload?.status) lines.push(`status: ${payload.status}`);
+  const forecastCount = Array.isArray(payload?.forecast?.forecasts)
+    ? payload.forecast.forecasts.length
+    : (Array.isArray(payload?.forecasts) ? payload.forecasts.length : null);
+  if (forecastCount != null) lines.push(`forecasts: ${forecastCount}`);
+  const assessment = payload?.raw?.anomaly_inference;
+  if (assessment) {
+    const comparisons = Array.isArray(assessment.comparisons)
+      ? assessment.comparisons.length
+      : null;
+    const segments = Number(assessment.anomaly_segment_count);
+    if (comparisons != null) lines.push(`target points: ${comparisons}`);
+    if (Number.isFinite(segments)) lines.push(`anomaly segments: ${segments}`);
+    if (assessment.context_length != null) lines.push(`context size: ${assessment.context_length}`);
+  }
+  return lines.join("\n");
+}
+
+function rawJsonDisplayText(payload) {
+  if (!payload) return "No forecast yet.";
+  if (state.rawJsonCachePayload === payload) return state.rawJsonCacheText;
+  const compact = JSON.stringify(payload);
+  const text = compact.length > RAW_JSON_INLINE_CHAR_LIMIT
+    ? payloadSummaryLines(payload, compact.length)
+    : JSON.stringify(payload, null, 2);
+  state.rawJsonCachePayload = payload;
+  state.rawJsonCacheText = text;
+  return text;
+}
+
 function renderRawJson() {
   const raw = $("raw-json");
   const payload = currentJsonPayload();
+  let text;
   if (state.isForecasting || state.isRunningUsecase) {
-    raw.textContent = state.isRunningUsecase ? "Running usecase..." : "Running forecast...";
+    text = state.isRunningUsecase ? "Running usecase..." : "Running forecast...";
   } else {
-    raw.textContent = payload ? JSON.stringify(payload, null, 2) : "No forecast yet.";
+    text = rawJsonDisplayText(payload);
   }
+  if (raw.textContent !== text) raw.textContent = text;
   if (state.lastUsecaseResponse) {
     $("result-meta").textContent = `${state.lastUsecaseResponse.kind} · ${state.lastUsecaseResponse.status}`;
     return;
@@ -6243,6 +6292,12 @@ function render() {
   updateEditorModeControls();
   updateForecastButton();
   renderCharts();
+}
+
+function renderUsecaseStreamSnapshot() {
+  renderUsecaseControls();
+  renderUsecaseResult();
+  renderResultChart();
 }
 
 function validateForecastForm(options = {}) {
@@ -6553,12 +6608,17 @@ function handleUsecaseStreamEvent(event) {
     state.usecaseLiveStage = progressText;
     setStatus(progressText);
     renderUsecaseControls();
+    if (isTemperatureAnomalyMode()) return;
     renderUsecaseResult();
     return;
   }
   if (event.event === "forecast") {
     state.lastResponse = event.forecast || null;
     state.usecaseLiveStage = "Forecast ready";
+    if (isTemperatureAnomalyMode()) {
+      renderUsecaseControls();
+      return;
+    }
     render();
     return;
   }
@@ -6569,6 +6629,10 @@ function handleUsecaseStreamEvent(event) {
       : state.lastResponse;
     state.usecaseLiveDescription = "";
     state.usecaseLiveStage = "Usecase ready";
+    if (state.lastUsecaseResponse?.usecase_id === "temperature_anomaly") {
+      renderUsecaseStreamSnapshot();
+      return;
+    }
     render();
     return;
   }
@@ -6677,6 +6741,10 @@ function handleUsecaseStreamEvent(event) {
     state.usecaseLiveDescription = "";
     state.usecaseStreamingLlm = false;
     setStatus("usecase done", "ok");
+    if (state.lastUsecaseResponse?.usecase_id === "temperature_anomaly") {
+      renderUsecaseStreamSnapshot();
+      return;
+    }
     render();
     return;
   }

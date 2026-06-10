@@ -66,15 +66,15 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-occupancy-feedback6" in resp.text
-    assert "forecast_utils.js?v=20260610-occupancy-feedback6" in resp.text
-    assert "app.js?v=20260610-occupancy-feedback6" in resp.text
+    assert "app.css?v=20260610-anomaly-responsive1" in resp.text
+    assert "forecast_utils.js?v=20260610-anomaly-responsive1" in resp.text
+    assert "app.js?v=20260610-anomaly-responsive1" in resp.text
     assert 'id="forecast-controls-details"' in resp.text
     assert 'class="controls-collapse"' in resp.text
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-occupancy-feedback6" in resp.text
+    assert "occupancy_utils.js?v=20260610-anomaly-responsive1" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -270,6 +270,10 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "loadOccupancyTemperature1DemoSeries" in resp.text
     assert "upsertUsecaseDemoSeries" in resp.text
     assert "temperatureDemoLoadToken" in resp.text
+    assert "RAW_JSON_INLINE_CHAR_LIMIT" in resp.text
+    assert "Large JSON payload omitted from live view." in resp.text
+    assert "rawJsonDisplayText" in resp.text
+    assert "renderUsecaseStreamSnapshot" in resp.text
     assert 'sourceId: "occupancy_temperature_1_demo"' in resp.text
     assert "token !== state.temperatureDemoLoadToken" in resp.text
     assert "setDefaultTemperatureTargetRangeForSeries" in resp.text
@@ -1630,11 +1634,12 @@ def test_temperature_anomaly_usecase_infer_stream_can_skip_llm():
     assert resp.status_code == 200
     events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
     event_names = [event["event"] for event in events]
-    assert "forecast" in event_names
-    assert "usecase" in event_names
+    assert "forecast" not in event_names
+    assert "usecase" not in event_names
     assert "llm_start" not in event_names
     assert "llm_delta" not in event_names
     assert "llm_done" not in event_names
+    assert event_names.count("done") == 1
     assert event_names[-1] == "done"
     done = events[-1]["response"]
     assert "llm" not in done["raw"]
