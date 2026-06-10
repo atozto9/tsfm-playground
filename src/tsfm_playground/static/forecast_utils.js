@@ -419,9 +419,24 @@
       .sort((a, b) => a.value - b.value);
   }
 
-  function intervalKeys(quantiles) {
+  function quantilePairKey(low, high) {
+    return `${low}:${high}`;
+  }
+
+  function exactQuantileKey(quantiles, target) {
+    const keys = sortedQuantileKeys(quantiles);
+    const match = keys.find((item) => Math.abs(item.value - target) < 0.000001);
+    return match ? match.key : null;
+  }
+
+  function intervalKeys(quantiles, preferredBand = null) {
     const keys = sortedQuantileKeys(quantiles);
     if (keys.length < 2) return null;
+    if (preferredBand) {
+      const low = exactQuantileKey(quantiles, Number(preferredBand.low));
+      const high = exactQuantileKey(quantiles, Number(preferredBand.high));
+      if (low != null && high != null && Number(low) < Number(high)) return { low, high };
+    }
     const below = keys.filter((item) => item.value < 0.5);
     const above = keys.filter((item) => item.value > 0.5);
     if (below.length && above.length) {
@@ -442,6 +457,31 @@
       return `${display}% 예측 구간`;
     }
     return `예측 구간 q${bandKeys.low}-q${bandKeys.high}`;
+  }
+
+  function forecastIntervalOptions(response) {
+    const forecastResponse = response && response.forecast ? response.forecast : response;
+    const forecast = forecastResponse && forecastResponse.forecasts
+      ? forecastResponse.forecasts[0]
+      : null;
+    const quantiles = forecast && forecast.quantiles ? forecast.quantiles : null;
+    const keys = sortedQuantileKeys(quantiles);
+    const options = [];
+    for (const item of keys) {
+      if (item.value >= 0.5) continue;
+      const high = exactQuantileKey(quantiles, 1 - item.value);
+      if (high == null) continue;
+      const bandKeys = { low: item.key, high };
+      options.push({
+        value: quantilePairKey(item.key, high),
+        label: forecastIntervalLabel(bandKeys),
+        low: item.key,
+        high,
+      });
+    }
+    return options.sort((left, right) => (
+      (Number(left.high) - Number(left.low)) - (Number(right.high) - Number(right.low))
+    ));
   }
 
   function contextStartForSeries(context, seriesId, historyLength) {
@@ -748,13 +788,13 @@
       : Math.max(0, Math.min(pointLength, summary.forecast.covered_days));
   }
 
-  function buildPowerForecastInterval(response, summary) {
+  function buildPowerForecastInterval(response, summary, options = {}) {
     const forecastResponse = response && response.forecast ? response.forecast : null;
     const forecast = forecastResponse && forecastResponse.forecasts
       ? forecastResponse.forecasts[0]
       : null;
     const quantiles = forecast && forecast.quantiles ? forecast.quantiles : null;
-    const bandKeys = intervalKeys(quantiles);
+    const bandKeys = intervalKeys(quantiles, options.intervalBand);
     if (!bandKeys) return null;
     const low = Array.isArray(quantiles[bandKeys.low]) ? quantiles[bandKeys.low] : [];
     const high = Array.isArray(quantiles[bandKeys.high]) ? quantiles[bandKeys.high] : [];
@@ -783,13 +823,13 @@
     };
   }
 
-  function buildPowerForecastDailyInterval(response, summary) {
+  function buildPowerForecastDailyInterval(response, summary, options = {}) {
     const forecastResponse = response && response.forecast ? response.forecast : null;
     const forecast = forecastResponse && forecastResponse.forecasts
       ? forecastResponse.forecasts[0]
       : null;
     const quantiles = forecast && forecast.quantiles ? forecast.quantiles : null;
-    const bandKeys = intervalKeys(quantiles);
+    const bandKeys = intervalKeys(quantiles, options.intervalBand);
     if (!bandKeys) return null;
     const low = Array.isArray(quantiles[bandKeys.low]) ? quantiles[bandKeys.low] : [];
     const high = Array.isArray(quantiles[bandKeys.high]) ? quantiles[bandKeys.high] : [];
@@ -953,14 +993,14 @@
     };
   }
 
-  function buildPowerCumulativeChart(response, originalSeries, summary) {
+  function buildPowerCumulativeChart(response, originalSeries, summary, options = {}) {
     const observed = buildPowerObservedCumulativeSeries(
       response,
       summary.period,
       summary.period.billing_window || {},
     );
     const forecast = buildPowerForecastCumulativeSeries(response, summary);
-    const interval = buildPowerForecastInterval(response, summary);
+    const interval = buildPowerForecastInterval(response, summary, options);
     const gt = buildPowerGroundTruthCumulativeSeries(
       response,
       originalSeries,
@@ -984,14 +1024,14 @@
     return { mode: "cumulative", series, interval, max_day: maxDay, max_kwh: maxKwh };
   }
 
-  function buildPowerDailyChart(response, originalSeries, summary) {
+  function buildPowerDailyChart(response, originalSeries, summary, options = {}) {
     const observed = buildPowerObservedDailySeries(
       response,
       summary.period,
       summary.period.billing_window || {},
     );
     const forecast = buildPowerForecastDailySeries(response, summary);
-    const interval = buildPowerForecastDailyInterval(response, summary);
+    const interval = buildPowerForecastDailyInterval(response, summary, options);
     const gt = buildPowerGroundTruthDailySeries(
       response,
       originalSeries,
@@ -1015,7 +1055,7 @@
     return { mode: "daily", series, interval, max_day: maxDay, max_kwh: maxKwh };
   }
 
-  function buildPowerMonthlySummary(response, originalSeries = []) {
+  function buildPowerMonthlySummary(response, originalSeries = [], options = {}) {
     if (!response || response.usecase_id !== "power_tax_forecast") return null;
     const raw = response.raw || {};
     const usage = raw.usage || {};
@@ -1071,8 +1111,8 @@
       billingWindow,
     );
     summary.charts = {
-      daily: buildPowerDailyChart(response, originalSeries, summary),
-      cumulative: buildPowerCumulativeChart(response, originalSeries, summary),
+      daily: buildPowerDailyChart(response, originalSeries, summary, options),
+      cumulative: buildPowerCumulativeChart(response, originalSeries, summary, options),
     };
     summary.chart = summary.charts.cumulative;
     return summary;
@@ -1403,6 +1443,7 @@
     buildGroundTruthTraces,
     buildPowerMonthlySummary,
     buildForecastRequest,
+    forecastIntervalOptions,
     buildTemperatureAnomalyUsecaseRequest,
     buildForecastTraces,
     buildInputContextTraces,

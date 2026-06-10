@@ -175,7 +175,11 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "contextEnd: POWER_DEMO_CONTEXT_END" in resp.text
     assert "targetStart: POWER_DEMO_TARGET_START" in resp.text
     assert "targetEnd: POWER_DEMO_TARGET_END" in resp.text
-    assert "quantiles: [0.05, 0.5, 0.95]" in resp.text
+    assert "POWER_INTERVAL_DEFAULT_BAND = \"0.05:0.95\"" in resp.text
+    assert "POWER_DEMO_QUANTILES = [0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.99]" in resp.text
+    assert "quantiles: POWER_DEMO_QUANTILES" in resp.text
+    assert "renderPowerIntervalBandSelect(intervalOptions)" in resp.text
+    assert "forecastIntervalOptions(response)" in resp.text
     assert "year: 2025" in resp.text
     assert "month: 11" in resp.text
     assert "current_day: 16" in resp.text
@@ -233,6 +237,8 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".power-usecase-output .usecase-metrics" in resp.text
     assert "display: none;" in resp.text
     assert ".power-summary-metrics" in resp.text
+    assert ".power-chart-controls" in resp.text
+    assert ".power-interval-select" in resp.text
     assert ".power-kpi-row" in resp.text
     assert ".power-kpi-value" in resp.text
     assert ".power-tier-panel" in resp.text

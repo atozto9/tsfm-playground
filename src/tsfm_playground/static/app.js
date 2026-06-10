@@ -31,6 +31,7 @@ const state = {
   horizonTouched: false,
   quantilesTouched: false,
   powerChartMode: "daily",
+  powerIntervalBand: "0.05:0.95",
   targetRangeStart: null,
   targetRangeEnd: null,
   temperatureDemoLoadToken: 0,
@@ -75,6 +76,8 @@ const POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LEN
 const POWER_DEMO_HORIZON = 14;
 const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
+const POWER_INTERVAL_DEFAULT_BAND = "0.05:0.95";
+const POWER_DEMO_QUANTILES = [0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.99];
 const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
@@ -5555,8 +5558,61 @@ function renderPowerChartModeControl() {
   return control;
 }
 
+function powerIntervalBandValue(option) {
+  return option ? `${option.low}:${option.high}` : POWER_INTERVAL_DEFAULT_BAND;
+}
+
+function powerIntervalBandOption(options) {
+  if (!options.length) return null;
+  return options.find((option) => powerIntervalBandValue(option) === state.powerIntervalBand)
+    || options.find((option) => powerIntervalBandValue(option) === POWER_INTERVAL_DEFAULT_BAND)
+    || options[0];
+}
+
+function selectedPowerIntervalBand() {
+  const [low, high] = String(state.powerIntervalBand || POWER_INTERVAL_DEFAULT_BAND).split(":");
+  return { low: Number(low), high: Number(high) };
+}
+
+function renderPowerIntervalBandSelect(options) {
+  if (options.length <= 1) return null;
+  const selected = powerIntervalBandOption(options);
+  if (selected) state.powerIntervalBand = powerIntervalBandValue(selected);
+
+  const select = document.createElement("select");
+  select.className = "power-interval-select";
+  select.setAttribute("aria-label", "전력 예측 구간");
+  options.forEach((option) => {
+    const value = powerIntervalBandValue(option);
+    const item = document.createElement("option");
+    item.value = value;
+    item.textContent = option.label;
+    item.selected = value === state.powerIntervalBand;
+    select.appendChild(item);
+  });
+  select.addEventListener("change", () => {
+    state.powerIntervalBand = select.value;
+    renderUsecaseResult();
+  });
+  return select;
+}
+
+function renderPowerChartControls(intervalOptions) {
+  const controls = document.createElement("div");
+  controls.className = "power-chart-controls";
+  const intervalSelect = renderPowerIntervalBandSelect(intervalOptions);
+  if (intervalSelect) controls.appendChild(intervalSelect);
+  controls.appendChild(renderPowerChartModeControl());
+  return controls;
+}
+
 function renderPowerMonthlyPanel(response) {
-  const summary = forecastUtils.buildPowerMonthlySummary(response, state.series);
+  const intervalOptions = forecastUtils.forecastIntervalOptions(response);
+  const intervalOption = powerIntervalBandOption(intervalOptions);
+  if (intervalOption) state.powerIntervalBand = powerIntervalBandValue(intervalOption);
+  const summary = forecastUtils.buildPowerMonthlySummary(response, state.series, {
+    intervalBand: selectedPowerIntervalBand(),
+  });
   if (!summary) return null;
   const panel = document.createElement("div");
   panel.className = "power-month-panel";
@@ -5568,7 +5624,7 @@ function renderPowerMonthlyPanel(response) {
   title.textContent = "월 누적 계산";
   head.append(
     title,
-    renderPowerChartModeControl(),
+    renderPowerChartControls(intervalOptions),
     renderStatusBadge("event-severity", response.status, responseStatusReason(response)),
   );
   panel.appendChild(head);
@@ -7319,7 +7375,7 @@ function usecaseDemoConfig(usecaseId) {
   if (usecaseId === "power_tax_forecast") {
     return {
       horizon: POWER_DEMO_HORIZON,
-      quantiles: [0.05, 0.5, 0.95],
+      quantiles: POWER_DEMO_QUANTILES,
       contextMode: "range",
       contextStart: POWER_DEMO_CONTEXT_START,
       contextEnd: POWER_DEMO_CONTEXT_END,
@@ -7375,6 +7431,7 @@ function loadUsecaseDemo() {
   state.editingSeriesId = null;
   state.isEditorOpen = false;
   state.editorMode = "text";
+  state.powerIntervalBand = POWER_INTERVAL_DEFAULT_BAND;
   $("horizon-input").value = String(demo.horizon);
   state.horizonTouched = false;
   if (demo.quantiles) {

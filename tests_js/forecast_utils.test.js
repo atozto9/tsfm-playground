@@ -554,6 +554,61 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
   );
 });
 
+test("buildPowerMonthlySummary can select among power forecast intervals", () => {
+  const response = {
+    usecase_id: "power_tax_forecast",
+    raw: {
+      period: { year: 2026, month: 6, days_in_month: 4, current_day: 2 },
+      billing_window: { observed_days: 2, end_timestamp: "2026-06-02" },
+      usage: {
+        observed_kwh: 20,
+        forecast_covered_days: 2,
+        projected_month_kwh: 40,
+      },
+      bill: { active_tier: "1단계" },
+    },
+    forecast: {
+      forecasts: [{
+        id: "daily",
+        point: [10, 10],
+        quantiles: {
+          "0.01": [6, 6],
+          "0.05": [7, 7],
+          "0.1": [8, 8],
+          "0.5": [10, 10],
+          "0.9": [12, 12],
+          "0.95": [13, 13],
+          "0.99": [14, 14],
+        },
+      }],
+    },
+    input_echo: [{ id: "daily", values: [10, 10] }],
+  };
+
+  assert.deepEqual(
+    utils.forecastIntervalOptions(response).map((option) => [option.value, option.label]),
+    [
+      ["0.1:0.9", "80% 예측 구간"],
+      ["0.05:0.95", "90% 예측 구간"],
+      ["0.01:0.99", "98% 예측 구간"],
+    ],
+  );
+
+  const summary = utils.buildPowerMonthlySummary(response, [], {
+    intervalBand: { low: 0.05, high: 0.95 },
+  });
+  assert.equal(summary.chart.interval.label, "90% 예측 구간");
+  assert.deepEqual(
+    summary.chart.interval.low_points.map((point) => [point.day, point.kwh]),
+    [[2, 20], [3, 27], [4, 34]],
+  );
+  assert.deepEqual(
+    summary.chart.interval.high_points.map((point) => [point.day, point.kwh]),
+    [[2, 20], [3, 33], [4, 46]],
+  );
+  assert.equal(summary.charts.daily.interval.label, "90% 예측 구간");
+});
+
 test("buildPowerMonthlySummary hides ground truth without timestamped future month data", () => {
   const response = {
     usecase_id: "power_tax_forecast",
