@@ -4351,7 +4351,11 @@ function buildFollowSensorRows() {
     fill.setAttribute("class", "occ-spark-fill occ-spark-sensor-fill");   // single tone via CSS
     const path = document.createElementNS(NS, "path");
     path.setAttribute("class", "occ-spark-path occ-spark-sensor");        // single tone via CSS
-    svg.append(fill, path);
+    const nowLine = document.createElementNS(NS, "line");
+    nowLine.setAttribute("class", "occ-now-line");
+    nowLine.setAttribute("x1", "93"); nowLine.setAttribute("y1", "0");
+    nowLine.setAttribute("x2", "93"); nowLine.setAttribute("y2", "16");
+    svg.append(fill, path, nowLine);
     row.append(name, svg);
     host.appendChild(row);
     pb.followSensorRows.push({ col, path, fill, vmin, vmax });
@@ -4392,9 +4396,10 @@ function updateFollowCardFrame(index) {
   const m = idx - lo + 1;
   const slice = (arr) => (arr || []).slice(lo, idx + 1);
   const setPath = (id, path) => { const el = $(id); if (el) el.setAttribute("d", path); };
-  const probLine = occSparkPath(slice(sc.p_occupy), 0, 1);
-  const enterLine = occSparkPath(slice(sc.p_enter), 0, 1);
-  const leaveLine = occSparkPath(slice(sc.p_leave), 0, 1);
+  const NOW_X = 93;   // curves end here; the empty right gutter makes the playhead read as "now"
+  const probLine = occSparkPath(slice(sc.p_occupy), 0, 1, NOW_X);
+  const enterLine = occSparkPath(slice(sc.p_enter), 0, 1, NOW_X);
+  const leaveLine = occSparkPath(slice(sc.p_leave), 0, 1, NOW_X);
   setPath("occ-follow-prob-path", probLine);
   setPath("occ-follow-enter-path", enterLine);
   setPath("occ-follow-leave-path", leaveLine);
@@ -4413,7 +4418,7 @@ function updateFollowCardFrame(index) {
   setNow("occ-follow-prob-now-halo", probTip);
   setNow("occ-follow-enter-now", tipAt(enterLine));
   setNow("occ-follow-leave-now", tipAt(leaveLine));
-  const gtRects = pb.followGt !== false ? occGtSpansSvg(slice(sc.y_state), m) : "";
+  const gtRects = pb.followGt !== false ? occGtSpansSvg(slice(sc.y_state), m, NOW_X) : "";
   const gP = $("occ-follow-prob-gt"); if (gP) gP.innerHTML = gtRects;
   const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();
   const probVal = $("occ-follow-prob-val");
@@ -4429,9 +4434,9 @@ function updateFollowCardFrame(index) {
     const s = col.slice(map(lo), map(idx) + 1).map(Number);
     const vmin = Number.isFinite(r.vmin) ? r.vmin : 0;
     const vmax = Number.isFinite(r.vmax) && r.vmax !== vmin ? r.vmax : vmin + 1;
-    const ld = occSparkPath(s, vmin, vmax, 100, 16);
+    const ld = occSparkPath(s, vmin, vmax, 93, 16);   // keep the same NOW gutter as the prob/event windows
     r.path.setAttribute("d", ld);
-    if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L100 16 L0 16 Z` : "");
+    if (r.fill) r.fill.setAttribute("d", ld ? `${ld} L93 16 L0 16 Z` : "");
   });
 }
 
