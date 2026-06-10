@@ -6266,15 +6266,16 @@ function renderTemperatureLiveCard(graph = null, occupancyGraph = null) {
     item.append(name, val);
     windows.appendChild(item);
   });
-  main.append(head, windows, renderTemperaturePlaybackControls());
-  card.appendChild(main);
+  main.append(head, windows);
   if (graph || occupancyGraph) {
     const chart = document.createElement("div");
     chart.className = "temperature-live-chart";
     if (graph) chart.appendChild(graph);
     if (occupancyGraph) chart.appendChild(occupancyGraph);
-    card.appendChild(chart);
+    main.appendChild(chart);
   }
+  main.appendChild(renderTemperaturePlaybackControls());
+  card.appendChild(main);
   return card;
 }
 

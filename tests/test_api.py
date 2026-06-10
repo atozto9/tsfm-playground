@@ -80,13 +80,13 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-temperature-realtime-default" in resp.text
-    assert "forecast_utils.js?v=20260610-temperature-realtime-default" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-realtime-default" in resp.text
-    assert "occupancy_probability_demo.js?v=20260610-temperature-realtime-default" in resp.text
-    assert "app.js?v=20260610-temperature-realtime-default" in resp.text
+    assert "app.css?v=20260610-temperature-realtime-layout" in resp.text
+    assert "forecast_utils.js?v=20260610-temperature-realtime-layout" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-realtime-layout" in resp.text
+    assert "occupancy_probability_demo.js?v=20260610-temperature-realtime-layout" in resp.text
+    assert "app.js?v=20260610-temperature-realtime-layout" in resp.text
     assert (
-        "temperature_anomaly_playback_utils.js?v=20260610-temperature-realtime-default"
+        "temperature_anomaly_playback_utils.js?v=20260610-temperature-realtime-layout"
         in resp.text
     )
     assert 'id="forecast-controls-details"' in resp.text
@@ -94,7 +94,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-temperature-realtime-default" in resp.text
+    assert "occupancy_utils.js?v=20260610-temperature-realtime-layout" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
@@ -140,8 +140,9 @@ def test_app_css_preserves_hidden_controls(client):
     assert "text-overflow: ellipsis;" in resp.text
     assert ".occupancy-speed-select {\n  padding: 3px 8px;\n  width: 128px;" in resp.text
     assert ".temperature-playback {\n  display: grid;" in resp.text
+    assert ".temperature-realtime-surface {\n  display: grid;" in resp.text
+    assert "grid-template-columns: minmax(460px, 1.14fr) minmax(300px, 0.86fr);" in resp.text
     assert ".temperature-live-card {\n  display: grid;" in resp.text
-    assert "grid-template-columns: minmax(300px, 0.82fr) minmax(340px, 1.18fr);" in resp.text
     assert ".temperature-live-chart {\n  align-self: stretch;" in resp.text
     assert (
         ".temperature-live-chart .temperature-anomaly-graph,\n"
@@ -163,6 +164,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert ".temperature-compact-now-dot {\n  stroke: var(--accent-strong);" in resp.text
     assert ".temperature-live-windows {\n  display: grid;" in resp.text
     assert ".temperature-live-grid {\n  display: grid;" in resp.text
+    assert "grid-auto-rows: max-content;" in resp.text
     assert ".temperature-usecase-realtime {\n  grid-template-columns: minmax(0, 1fr);" in resp.text
     assert ".temperature-usecase-realtime .usecase-metrics {\n  display: none;" in resp.text
     assert ".temperature-stream-description {\n  grid-column: 1 / -1;" in resp.text
@@ -526,6 +528,12 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "temperature-realtime-surface" in resp.text
     assert "temperature-live-card" in resp.text
     assert "temperature-live-chart" in resp.text
+    assert resp.text.index("main.append(head, windows);") < resp.text.index(
+        "main.appendChild(chart);"
+    )
+    assert resp.text.index("main.appendChild(chart);") < resp.text.index(
+        "main.appendChild(renderTemperaturePlaybackControls());"
+    )
     assert "temperature-anomaly-graph-compact" in resp.text
     assert "renderTemperatureCompactPlaybackGraph" in resp.text
     assert "TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 44 }" in resp.text
