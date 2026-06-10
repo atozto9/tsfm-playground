@@ -7,7 +7,7 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v9"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v10"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
@@ -33,6 +33,12 @@ _MUST_NOT_INCLUDE = [
     "breach_score",
     "ISO 8601 timestamp",
     "T가 들어간 timestamp",
+    "backend",
+    "model_id",
+    "prep_time_s",
+    "forecast_time_s",
+    "records",
+    "field name",
 ]
 
 
@@ -96,6 +102,12 @@ def build_temperature_llm_prompt(
         cause_candidates=cause_candidates,
     )
     copy_fields = _copy_verbatim_fields(exact_values)
+    narrative_plan = _narrative_plan(
+        exact_values=exact_values,
+        basis_label=basis_label,
+        context_events=context_events,
+        cause_candidates=cause_candidates,
+    )
     facts = {
         "scenario": scenario,
         "response_mode": {
@@ -114,12 +126,12 @@ def build_temperature_llm_prompt(
             "name": series_name,
             "unit": "°C",
         },
+        "narrative_plan": narrative_plan,
         "basis_label": basis_label,
         "detection": detection,
         "comparison_window": comparison_window,
         "representative_anomaly": representative,
         "anomaly_segments": anomaly_segments,
-        "anomaly_points": _compact_anomaly_points(anomaly_assessment, anomaly_events),
         "evidence_summary": _evidence_summary(
             exact_values=exact_values,
             detection=detection,
@@ -135,10 +147,13 @@ def build_temperature_llm_prompt(
             cause_candidates,
             context_events,
         ),
-        "source": _source(context),
-        "small_llm_guidance": _small_llm_guidance(exact_values, copy_fields=copy_fields),
+        "small_llm_guidance": _small_llm_guidance(
+            exact_values,
+            copy_fields=copy_fields,
+            narrative_plan=narrative_plan,
+        ),
         "reasoning_guardrails": [
-            f"{basis_label} 밖 이탈은 이상 후보이며 원인을 확정하지 않는다.",
+            f"{basis_label} 밖 이탈은 모델 판정이며 원인을 확정하지 않는다.",
             (
                 "여러 이상 구간이 있으면 anomaly_segments와 segment_summary를 사용해 "
                 "각 구간을 빠뜨리지 않는다."
@@ -160,38 +175,27 @@ def build_temperature_llm_prompt(
     return {
         "schema_version": _SCHEMA_VERSION,
         "system": (
-            "You write concise Korean anomaly explanations for a rolling-forecast "
-            "temperature anomaly demo. "
-            "Use only the facts in the JSON payload. Do not invent root causes, sensors, "
-            "timestamps, thresholds, or safety claims. Copy exact_output_values verbatim "
-            "when writing numbers, labels, cause candidates, and time values. Separate observed "
-            "facts, model inference, and candidate causes."
+            "You write concise Korean operator briefs for a temperature anomaly demo. "
+            "Use only the supplied facts. Separate observed temperature, model judgment, "
+            "and candidate causes. Copy exact_output_values verbatim for numbers, units, "
+            "times, ranges, labels, and cause candidates. Do not invent root causes, sensors, "
+            "timestamps, thresholds, actions, or safety claims."
         ),
         "user": {
             "instruction": (
-                "이상온도 탐지 결과를 2~3문장으로 설명하라. "
-                "첫 문장은 비교 방식과 대표 이상 시점/온도를 설명하고, "
-                f"두 번째 문장은 이상 구간 수와 구간별 요약, {basis_label} 이탈 방향, "
-                "마지막에는 primary_context와 원인 후보를 단정하지 말고 "
-                "참고 가능한 후보 해석으로만 제시하라. "
-                "숫자, 단위, 시간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라. "
-                "시간은 '2026년 04월 19일 11시' 같은 한국어 표기로만 작성하고 "
-                "2026-04-19T11:00:00 같은 ISO timestamp는 쓰지 말라."
+                "facts.narrative_plan 순서대로 이상온도 탐지 결과를 2~3문장으로 설명하라. "
+                "1문장은 대표 이상 시점, 관측 온도, 기준 범위와 이탈 방향을 말한다. "
+                f"2문장은 이상 구간 수, 구간별 요약, {basis_label} 기준 이탈 온도를 말한다. "
+                "마지막 문장은 입력 context와 원인 후보를 확정하지 않고 후보 해석으로만 말한다. "
+                "숫자, 단위, 시간, 구간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라. "
+                "ISO timestamp, JSON field name, backend/model metadata는 출력하지 말라."
             ),
             "facts": facts,
             "output_contract": {
                 "language": "ko",
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": copy_fields,
-                "sentence_plan": [
-                    f"대표 이상 시점, 관측 온도, {basis_label}을 설명한다.",
-                    (
-                        "여러 구간이면 segment_summary와 segment_evidence_summary로 "
-                        f"구간별 관측 범위와 {basis_label} 이탈을 설명한다."
-                    ),
-                    "이탈 방향과 탐지 기준을 설명한다.",
-                    "primary_context, 원인 후보, 확실성 한계를 함께 말한다.",
-                ],
+                "sentence_plan": narrative_plan["sentence_order"],
                 "must_include": [
                     "대표 이상 시점",
                     "관측 온도",
@@ -256,6 +260,72 @@ def _exact_output_values(
         "primary_context": _context_event_text(context_events[0]) if context_events else "없음",
         "cause_candidate": str(first_cause.get("candidate") or "원인 후보 없음"),
         "cause_certainty": _certainty_text(first_cause.get("certainty")),
+    }
+
+
+def _narrative_plan(
+    *,
+    exact_values: dict[str, str],
+    basis_label: str,
+    context_events: list[dict[str, Any]],
+    cause_candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    context_role = (
+        "입력 context와 시간 관계를 원인 후보로만 제시"
+        if context_events
+        else "추가 context가 없음을 전제로 반복 발생/센서 주변 조건 확인을 제시"
+    )
+    certainty = (
+        str(cause_candidates[0].get("certainty") or "candidate_not_confirmed")
+        if cause_candidates
+        else "candidate_not_confirmed"
+    )
+    return {
+        "goal": "관측 사실, 모델 판정, 원인 후보를 분리한 짧은 운영자 설명",
+        "sentence_order": [
+            {
+                "role": "finding",
+                "must_use_exact_fields": [
+                    "representative_time",
+                    "observed_temperature",
+                    "reference_band",
+                    "direction",
+                ],
+                "purpose": f"대표 시점의 실측 온도가 {basis_label} 밖으로 벗어났음을 설명",
+            },
+            {
+                "role": "evidence",
+                "must_use_exact_fields": [
+                    "anomaly_duration_summary",
+                    "segment_evidence_summary",
+                    "detection_basis",
+                    "temperature_deviation",
+                ],
+                "purpose": "전체 구간 수, 구간별 관측 범위, 기준 이탈 온도를 요약",
+            },
+            {
+                "role": "context_candidate",
+                "must_use_exact_fields": [
+                    "primary_context",
+                    "cause_candidate",
+                    "cause_certainty",
+                ],
+                "purpose": context_role,
+                "certainty": certainty,
+            },
+        ],
+        "style": {
+            "sentence_count": "2~3",
+            "voice": "담백한 운영자 브리프",
+            "avoid": [
+                "템플릿 반복",
+                "내부 필드명",
+                "원인 확정",
+                "payload에 없는 조치",
+            ],
+        },
+        "primary_context": exact_values.get("primary_context"),
+        "candidate_cause": exact_values.get("cause_candidate"),
     }
 
 
@@ -429,48 +499,21 @@ def _small_llm_guidance(
     exact_values: dict[str, str],
     *,
     copy_fields: list[str],
+    narrative_plan: dict[str, Any],
 ) -> dict[str, Any]:
     return {
         "copy_verbatim_from": "facts.exact_output_values",
         "copy_verbatim_fields": copy_fields,
         "writing_hints": [
-            "write_order의 정보는 포함하되, 문장 골격은 그대로 복사하지 말고 자연스럽게 작성한다.",
+            "narrative_plan.sentence_order를 따르되 문장 골격은 자연스럽게 작성한다.",
             (
                 "원인 후보는 확정하지 않되, 입력 이벤트가 온도 변화와 맞물린 경우 "
                 "'우선 검토할 원인 후보'처럼 분석 결과로 읽히게 표현한다."
             ),
             "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다.",
-            "ISO timestamp의 T 구분자를 출력하지 않는다.",
+            "ISO timestamp, JSON field name, backend/model metadata는 출력하지 않는다.",
         ],
-        "write_order": [
-            {
-                "sentence": 1,
-                "use_exact_fields": [
-                    "representative_time",
-                    "observed_temperature",
-                    "reference_band",
-                    "direction",
-                ],
-                "purpose": "대표 이상 시점과 예측/기준 범위 이탈을 설명",
-            },
-            {
-                "sentence": 2,
-                "use_exact_fields": [
-                    "anomaly_count",
-                    "anomaly_duration_summary",
-                    "segment_summary",
-                    "segment_evidence_summary",
-                    "detection_basis",
-                    "temperature_deviation",
-                ],
-                "purpose": "탐지 구간 수, 지속 시간, 기준 이탈 온도를 함께 설명",
-            },
-            {
-                "sentence": 3,
-                "use_exact_fields": ["cause_candidate"],
-                "purpose": "입력 이벤트와 온도 변화의 시간 관계를 확정하지 않고 제시",
-            },
-        ],
+        "write_order": narrative_plan["sentence_order"],
         "avoid_phrases": [
             "관련 공간 상태 변화는 context 기반 후보",
             "context 기반 후보이며",
@@ -536,7 +579,9 @@ def _inference_detection_fields(
             "temperature_deviation_name": "degrees_outside_reference_band",
             "temperature_deviation_semantics": semantics,
             "coverage": assessment.get("coverage", {}),
-            "forecast_metadata": assessment.get("forecast_metadata"),
+            "forecast_metadata": _compact_forecast_metadata(
+                assessment.get("forecast_metadata")
+            ),
         }
     expected = (
         context.get("expected_range")
@@ -548,6 +593,33 @@ def _inference_detection_fields(
         "basis": _format_band(expected.get("low"), expected.get("high")),
         "max_temperature_deviation_c": None,
     }
+
+
+def _compact_forecast_metadata(metadata: Any) -> dict[str, Any] | None:
+    if not isinstance(metadata, dict):
+        return None
+    compact = {
+        key: metadata.get(key)
+        for key in (
+            "forecast_count",
+            "horizon",
+        )
+        if metadata.get(key) is not None
+    }
+    masking = metadata.get("adaptive_nan_masking")
+    if isinstance(masking, dict):
+        records = masking.get("records")
+        masked_indexes = masking.get("masked_indexes")
+        compact["adaptive_nan_masking"] = {
+            "enabled": masking.get("enabled") is True,
+            "policy": masking.get("policy"),
+            "masked_point_count": int(masking.get("masked_point_count") or 0),
+            "record_count": len(records) if isinstance(records, list) else 0,
+            "masked_index_count": (
+                len(masked_indexes) if isinstance(masked_indexes, list) else 0
+            ),
+        }
+    return compact
 
 
 def _comparison_window(
@@ -639,26 +711,6 @@ def _representative_anomaly(
             "temperature_deviation_c": None,
             "severity": selected_event.severity,
         }
-
-
-def _compact_anomaly_points(
-    assessment: dict[str, Any] | None,
-    events: list[UsecaseEvent],
-) -> list[dict[str, Any]]:
-    if assessment:
-        return [
-            _comparison_to_fact(item)
-            for item in assessment.get("comparisons", [])
-            if item.get("direction") != "normal"
-        ][:6]
-    return [
-        {
-            "index": event.index,
-            "actual_c": _round_float(event.value),
-            "severity": event.severity,
-        }
-        for event in events[:6]
-    ]
 
 
 def _compact_anomaly_segments(
@@ -858,17 +910,6 @@ def _cause_candidates(
             }
         )
     return candidates
-
-
-def _source(context: dict[str, Any]) -> dict[str, Any]:
-    raw = context.get("source")
-    if not isinstance(raw, dict):
-        return {}
-    return {
-        key: raw[key]
-        for key in ("dataset", "chunk", "sample_id", "canonical")
-        if key in raw
-    }
 
 
 def _cause_evidence(

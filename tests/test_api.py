@@ -1475,7 +1475,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v9"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v10"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
@@ -1513,6 +1513,9 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
         "거실 창문 열림 이후 실내 온도 하락이 이어져 환기 영향이 우선 검토할 원인 후보입니다."
     )
     assert facts["exact_output_values"]["cause_certainty"] == "확정 판단 아님"
+    assert facts["narrative_plan"]["sentence_order"][0]["role"] == "finding"
+    assert facts["narrative_plan"]["sentence_order"][1]["role"] == "evidence"
+    assert facts["narrative_plan"]["sentence_order"][2]["role"] == "context_candidate"
     assert facts["copy_verbatim_contract"]["source"] == "facts.exact_output_values"
     assert "observed_temperature" in facts["copy_verbatim_contract"]["fields"]
     assert "reference_band" in facts["copy_verbatim_contract"]["fields"]
@@ -1742,9 +1745,16 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
     assert body["raw"]["llm_prompt"]["user"]["facts"]["scenario"] == (
         "temperature_forecast_band_anomaly"
     )
-    assert body["raw"]["llm_prompt"]["user"]["facts"]["detection"]["forecast_metadata"][
-        "forecast_count"
-    ] == 2
+    forecast_metadata = body["raw"]["llm_prompt"]["user"]["facts"]["detection"][
+        "forecast_metadata"
+    ]
+    assert forecast_metadata["forecast_count"] == 2
+    assert forecast_metadata["adaptive_nan_masking"]["record_count"] == 2
+    assert "records" not in forecast_metadata["adaptive_nan_masking"]
+    assert "backend" not in forecast_metadata
+    assert "model_id" not in forecast_metadata
+    assert "prep_time_s" not in forecast_metadata
+    assert "forecast_time_s" not in forecast_metadata
     assert body["input_echo"][0]["values"] == [21.5, 21.5, 21.5, 21.5, 21.5]
     assert body["raw"]["temperature_context"]["events"][0]["label"] == "거실 창문 열림"
 

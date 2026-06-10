@@ -123,6 +123,7 @@ def _prompt_text(prompt: dict[str, Any]) -> str:
         f"{prompt.get('system', '')}\n\n"
         f"Instruction:\n{instruction}\n\n"
         "Write only the final Korean natural-language description. "
+        "If facts.narrative_plan exists, use it as the primary writing order. "
         "Do not return JSON, Markdown, code fences, field names, or a copy of the contract.\n\n"
         "Required points:\n"
         f"{json.dumps(must_include, ensure_ascii=False)}\n\n"
