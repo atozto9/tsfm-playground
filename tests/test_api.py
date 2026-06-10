@@ -160,7 +160,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert "grid-template-columns: minmax(460px, 1.14fr) minmax(300px, 0.86fr);" in resp.text
     assert ".temperature-live-card {\n  display: grid;" in resp.text
     assert ".temperature-live-chart {\n  align-self: stretch;" in resp.text
-    assert "  gap: 6px;\n  padding: 7px 10px;" in resp.text
+    assert "  gap: 4px;\n  padding: 6px 9px;" in resp.text
     assert (
         ".temperature-live-chart .temperature-anomaly-graph,\n"
         ".temperature-live-chart .temperature-occupancy-graph {\n"
@@ -171,7 +171,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert (
         ".temperature-live-chart .temperature-compact-flow-spark,\n"
         ".temperature-live-chart .temperature-occupancy-spark {\n"
-        "  height: 56px;"
+        "  height: 42px;"
         in resp.text
     )
     assert ".temperature-compact-flow-head {\n  display: flex;" in resp.text
@@ -607,16 +607,20 @@ def test_app_js_embeds_temperature_demo_sources(client):
     )
     assert "temperature-anomaly-graph-compact" in resp.text
     assert "renderTemperatureCompactPlaybackGraph" in resp.text
-    assert "TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 44 }" in resp.text
+    assert "TEMPERATURE_COMPACT_AXIS_LEFT = 11" in resp.text
+    assert "TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 38 }" in resp.text
     assert (
         "viewBox: `0 0 ${TEMPERATURE_COMPACT_VIEWBOX.width} "
         "${TEMPERATURE_COMPACT_VIEWBOX.height}`"
     ) in resp.text
     assert "TEMPERATURE_COMPACT_NOW_X = 93" in resp.text
-    assert "left: 11," in resp.text
+    assert "left: TEMPERATURE_COMPACT_AXIS_LEFT," in resp.text
+    assert "width: TEMPERATURE_COMPACT_NOW_X - TEMPERATURE_COMPACT_AXIS_LEFT" in resp.text
     assert "valueMin: min," in resp.text
     assert "valueMax: max," in resp.text
     assert "appendTemperatureCompactAxisLabels(svg, chart, box);" in resp.text
+    assert "function appendOccupancyCompactAxisLabels" in resp.text
+    assert "appendOccupancyCompactAxisLabels(svg, box);" in resp.text
     assert "temperatureCompactVisibleWindow" in resp.text
     assert "function temperatureSegmentBoundaryLabel" in resp.text
     assert "temperaturePlaybackSegmentPayload(segment, phase = \"end\", frame = null)" in resp.text

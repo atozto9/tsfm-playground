@@ -4879,13 +4879,14 @@ function appendTemperatureAnomalyLine(svg, chart, box) {
   });
 }
 
+const TEMPERATURE_COMPACT_AXIS_LEFT = 11;
 const TEMPERATURE_COMPACT_NOW_X = 93;
-const TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 44 };
+const TEMPERATURE_COMPACT_VIEWBOX = { width: 100, height: 38 };
 const TEMPERATURE_COMPACT_BOX = {
-  left: 11,
-  top: 5,
-  width: TEMPERATURE_COMPACT_NOW_X - 11,
-  height: 32,
+  left: TEMPERATURE_COMPACT_AXIS_LEFT,
+  top: 4,
+  width: TEMPERATURE_COMPACT_NOW_X - TEMPERATURE_COMPACT_AXIS_LEFT,
+  height: 27,
 };
 
 function appendTemperatureCompactGuides(svg, box) {
@@ -5131,11 +5132,29 @@ function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
 }
 
 const OCCUPANCY_COMPACT_BOX = {
-  left: 0,
-  top: 5,
-  width: TEMPERATURE_COMPACT_NOW_X,
-  height: 32,
+  left: TEMPERATURE_COMPACT_AXIS_LEFT,
+  top: 4,
+  width: TEMPERATURE_COMPACT_NOW_X - TEMPERATURE_COMPACT_AXIS_LEFT,
+  height: 27,
 };
+
+function appendOccupancyCompactAxisLabels(svg, box = OCCUPANCY_COMPACT_BOX) {
+  const top = svgNode("text", {
+    class: "temperature-compact-axis-label temperature-compact-axis-label-y",
+    x: (box.left - 1.6).toFixed(1),
+    y: (box.top + 2.8).toFixed(1),
+    "text-anchor": "end",
+  });
+  top.textContent = "100%";
+  const bottom = svgNode("text", {
+    class: "temperature-compact-axis-label temperature-compact-axis-label-y",
+    x: (box.left - 1.6).toFixed(1),
+    y: (box.top + box.height).toFixed(1),
+    "text-anchor": "end",
+  });
+  bottom.textContent = "0%";
+  svg.append(top, bottom);
+}
 
 function occupancyProbabilityY(probability, box = OCCUPANCY_COMPACT_BOX) {
   const value = Math.max(0, Math.min(1, Number(probability) || 0));
@@ -5319,6 +5338,7 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
     y1: occupancyProbabilityY(OCCUPANCY_PROBABILITY_THRESHOLD, box).toFixed(2),
     y2: occupancyProbabilityY(OCCUPANCY_PROBABILITY_THRESHOLD, box).toFixed(2),
   }));
+  appendOccupancyCompactAxisLabels(svg, box);
   svg.appendChild(svgNode("g", { class: "temperature-occupancy-gt-layer" }));
   svg.appendChild(svgNode("path", {
     class: "temperature-occupancy-prob-path",

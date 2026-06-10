@@ -1178,7 +1178,7 @@ textarea {
 .temperature-compact-flow-spark {
   display: block;
   width: 100%;
-  height: 150px;
+  height: 72px;
   min-height: 0;
   overflow: visible;
 }
@@ -1197,7 +1197,7 @@ textarea {
 .temperature-compact-axis-label {
   fill: var(--muted);
   font-family: var(--mono);
-  font-size: 3.2px;
+  font-size: 2.35px;
   font-weight: 700;
   letter-spacing: 0;
 }
@@ -1279,7 +1279,7 @@ textarea {
 .temperature-occupancy-spark {
   display: block;
   width: 100%;
-  height: 110px;
+  height: 60px;
   min-height: 0;
   overflow: visible;
 }
@@ -1552,9 +1552,9 @@ textarea {
 .temperature-live-card {
   display: grid;
   align-items: start;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: 8px;
@@ -1571,14 +1571,14 @@ textarea {
 .temperature-live-main,
 .temperature-live-chart {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .temperature-live-chart {
   align-self: stretch;
-  gap: 6px;
-  padding: 7px 10px;
+  gap: 4px;
+  padding: 6px 9px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel-bg) 88%, var(--panel-alt));
@@ -1592,7 +1592,7 @@ textarea {
 
 .temperature-live-chart .temperature-compact-flow-spark,
 .temperature-live-chart .temperature-occupancy-spark {
-  height: 56px;
+  height: 42px;
 }
 
 .temperature-live-head {
@@ -1650,14 +1650,14 @@ textarea {
 .temperature-live-windows {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  gap: 6px;
 }
 
 .temperature-live-window {
   display: grid;
   gap: 3px;
   min-width: 0;
-  padding: 8px 9px;
+  padding: 7px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: color-mix(in srgb, var(--panel-bg) 86%, var(--panel-alt));
@@ -1764,7 +1764,7 @@ textarea {
   gap: 8px;
   align-items: center;
   min-width: 0;
-  padding: 10px;
+  padding: 9px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel-alt) 62%, var(--panel-bg));
