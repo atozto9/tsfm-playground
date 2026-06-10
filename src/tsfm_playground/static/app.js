@@ -5861,6 +5861,7 @@ function temperaturePlaybackState(response = null) {
       panel: null,
       assessment: null,
       chart: null,
+      temperatureContext: null,
     };
   }
   return state.temperaturePlayback;
@@ -5926,6 +5927,7 @@ function initTemperaturePlayback(response, assessment, chart, panel) {
   const pb = temperaturePlaybackState(response);
   pb.view = selectedTemperatureAnomalyView();
   pb.assessment = assessment;
+  pb.temperatureContext = response?.raw?.temperature_context || null;
   pb.chart = chart;
   pb.panel = panel;
   pb.timeline = TP.playbackTimeline(assessment?.comparisons || []);
@@ -6006,6 +6008,7 @@ function temperatureSegmentDescriptionRequestBody(trigger) {
   const pb = temperaturePlaybackState();
   const assessment = pb.assessment || {};
   const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
+  const occupancyContext = pb.temperatureContext?.paired_occupancy_probability || null;
   return {
     phase: trigger.phase,
     segment: temperaturePlaybackSegmentPayload(trigger.segment, trigger.phase, frame),
@@ -6017,6 +6020,7 @@ function temperatureSegmentDescriptionRequestBody(trigger) {
       band: assessment.band || {},
       band_basis_label: assessment.band_basis_label,
     },
+    ...(occupancyContext ? { occupancy_context: occupancyContext } : {}),
   };
 }
 

@@ -240,23 +240,30 @@ class FakeTextGenerator:
         exact = facts.get("exact_output_values", {})
         phase = exact.get("phase_label", "이상 이벤트")
         time_range = exact.get("time_range", "해당 구간")
-        series_name = exact.get("series_name", "temperature")
         observed = exact.get("observed_temperature", "관측 온도")
         deviation = exact.get("temperature_deviation", "기준 이탈")
         basis = exact.get("reference_basis", "정상 기준 구간")
         duration = exact.get("duration", "")
+        occupancy_attention = exact.get("occupancy_attention", "없음")
+        attention_text = (
+            f" {occupancy_attention}"
+            if occupancy_attention and occupancy_attention != "없음"
+            else ""
+        )
         if exact.get("phase") == "end":
             duration_text = f" {duration} 동안" if duration else ""
             return (
-                f"{time_range}에서 {series_name} {phase} 이벤트가 확인되었습니다."
+                f"{time_range}의 이상온도 구간에서 {phase} 이벤트가 확인되었습니다."
                 f"{duration_text} 관측 온도는 {observed}였고 "
                 f"{basis} 대비 {deviation}이 관측되었으며, "
                 "이후 정상 범위 복귀 여부를 이어서 확인합니다."
+                f"{attention_text}"
             )
         return (
-            f"{time_range}에 {series_name} {phase} 이벤트가 발생했습니다. "
+            f"{time_range}에 이상온도 구간 {phase} 이벤트가 발생했습니다. "
             f"관측 온도는 {observed}이며 {basis} 대비 {deviation}입니다. "
             "원인은 단정하지 않고 주변 운전 조건과 센서 상태를 함께 확인합니다."
+            f"{attention_text}"
         )
 
     def _generate_occupancy(self, facts: dict[str, Any]) -> str:

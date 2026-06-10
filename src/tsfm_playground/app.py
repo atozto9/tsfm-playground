@@ -45,6 +45,11 @@ from .schemas import (
 )
 from .sessions import Session, SessionManager
 from .temperature_inference import run_temperature_anomaly_inference
+from .temperature_prompt import (
+    _compact_occupancy_context,
+    _occupancy_attention_text,
+    _occupancy_state_text,
+)
 from .ts_parsing import FileParseError, parse_occupancy_upload, parse_upload
 from .usecases import (
     forecast_request_for_usecase,
@@ -509,10 +514,25 @@ def _temperature_segment_deviation_text(segment: dict) -> str:
     return f"{direction} 방향으로 기준보다 최대 {delta:.1f} °C 벗어남"
 
 
+def _temperature_segment_occupancy_context(
+    body: TemperatureAnomalySegmentDescriptionRequest,
+) -> dict[str, object] | None:
+    raw = body.occupancy_context
+    if not isinstance(raw, dict) or not raw:
+        return None
+    context = (
+        raw
+        if isinstance(raw.get("paired_occupancy_probability"), dict)
+        else {"paired_occupancy_probability": raw}
+    )
+    return _compact_occupancy_context(context)
+
+
 def _temperature_segment_exact_values(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, str]:
     segment = dict(body.segment)
+    occupancy_context = _temperature_segment_occupancy_context(body)
     band = body.assessment.get("band")
     band_basis = band.get("basis_label") if isinstance(band, dict) else ""
     phase_label = "이상 시작" if body.phase == "start" else "이상 종료"
@@ -530,10 +550,6 @@ def _temperature_segment_exact_values(
     return {
         "phase": body.phase,
         "phase_label": phase_label,
-        "series_name": (
-            body.series_name
-            or str(body.assessment.get("series_name") or "temperature")
-        ),
         "segment_id": _temperature_segment_id(segment),
         "time_range": range_label,
         "duration": duration or "단일 시점",
@@ -543,6 +559,8 @@ def _temperature_segment_exact_values(
         "reference_basis": basis,
         "severity": str(segment.get("severity") or "warning"),
         "severity_reason": str(segment.get("severity_reason") or "").strip(),
+        "occupancy_state": _occupancy_state_text(occupancy_context),
+        "occupancy_attention": _occupancy_attention_text(occupancy_context),
     }
 
 
@@ -552,19 +570,24 @@ def _temperature_segment_fallback_description(
     exact = _temperature_segment_exact_values(body)
     severity_reason = exact["severity_reason"]
     reason_sentence = f" {severity_reason}" if severity_reason else ""
+    occupancy_attention = exact["occupancy_attention"]
+    occupancy_sentence = (
+        f" {occupancy_attention}" if occupancy_attention and occupancy_attention != "없음" else ""
+    )
     if body.phase == "start":
         return (
-            f"{exact['time_range']}에 {exact['series_name']} 이상온도 구간이 시작되었습니다. "
+            f"{exact['time_range']}에 이상온도 구간이 시작되었습니다. "
             f"관측 온도는 {exact['observed_temperature']}이고 "
             f"{exact['reference_basis']} 대비 {exact['temperature_deviation']}입니다."
-            f"{reason_sentence}"
+            f"{reason_sentence}{occupancy_sentence}"
         ).strip()
     return (
-        f"{exact['time_range']}의 {exact['series_name']} 이상온도 구간이 종료되었습니다. "
+        f"{exact['time_range']}의 이상온도 구간이 종료되었습니다. "
         f"{exact['duration']} 동안 {exact['direction']} 이탈이 이어졌고, "
         f"관측 온도는 {exact['observed_temperature']}였으며 "
         f"최대 이탈은 {exact['temperature_deviation']}입니다. "
         "이후 정상 구간 복귀 여부를 이어서 확인합니다."
+        f"{occupancy_sentence}"
     ).strip()
 
 
@@ -572,6 +595,7 @@ def _temperature_segment_llm_prompt(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, object]:
     exact = _temperature_segment_exact_values(body)
+    has_occupancy = exact.get("occupancy_attention") not in {"", "없음", None}
     phase_purpose = (
         "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 설명"
         if body.phase == "start"
@@ -598,8 +622,17 @@ def _temperature_segment_llm_prompt(
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": ["severity_reason"],
-                "purpose": "구간이 진행 중이므로 원인과 종료를 단정하지 않음",
+                "must_use_exact_fields": (
+                    ["severity_reason", "occupancy_state", "occupancy_attention"]
+                    if has_occupancy
+                    else ["severity_reason"]
+                ),
+                "purpose": (
+                    "구간이 진행 중이므로 원인과 종료를 단정하지 않고, "
+                    "재실/부재 정보는 사용자 주의/알림 맥락으로만 제시"
+                    if has_occupancy
+                    else "구간이 진행 중이므로 원인과 종료를 단정하지 않음"
+                ),
             },
         ]
     else:
@@ -625,23 +658,50 @@ def _temperature_segment_llm_prompt(
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": ["severity_reason"],
-                "purpose": "이후 정상 복귀 여부를 계속 확인한다고 표현",
+                "must_use_exact_fields": (
+                    ["severity_reason", "occupancy_state", "occupancy_attention"]
+                    if has_occupancy
+                    else ["severity_reason"]
+                ),
+                "purpose": (
+                    "이후 정상 복귀 여부를 계속 확인하고, 재실/부재 정보는 "
+                    "사용자 주의/알림 맥락으로만 제시"
+                    if has_occupancy
+                    else "이후 정상 복귀 여부를 계속 확인한다고 표현"
+                ),
             },
         ]
+    copy_fields = [
+        "phase_label",
+        "time_range",
+        "observed_temperature",
+        "temperature_deviation",
+        "reference_basis",
+    ]
+    must_include = [
+        exact["phase_label"],
+        exact["time_range"],
+        exact["observed_temperature"],
+        exact["temperature_deviation"],
+    ]
+    if has_occupancy:
+        copy_fields.extend(["occupancy_state", "occupancy_attention"])
+        must_include.append(exact["occupancy_attention"])
     return {
-        "schema_version": "temperature_realtime_segment_prompt.v2",
+        "schema_version": "temperature_realtime_segment_prompt.v3",
         "system": (
             "You write a concise Korean real-time operator note for one temperature "
             "anomaly playback checkpoint. Use only the supplied facts. The playback "
             "only knows points reached so far. Do not mention unseen future points or "
-            "claim a confirmed root cause."
+            "claim a confirmed root cause. Use occupancy only as user attention/"
+            "notification context, never as a root cause."
         ),
         "user": {
             "instruction": (
                 "실시간 탐지 재생 중 현재 도달한 이상온도 이벤트를 1~2문장으로 설명하라. "
                 "facts.narrative_plan 순서대로 현재 체크포인트, 관측 온도, 기준, 이탈 정도를 "
                 "짧게 말하고, 시작 이벤트에서는 종료/원인을 단정하지 말라. "
+                "재실/부재 정보가 있으면 원인이 아니라 사용자 주의/알림 맥락으로만 활용하라. "
                 "숫자, 단위, 시간, 구간, '이상 시작/이상 종료' 표현은 "
                 "exact_output_values 문자열을 그대로 복사하라."
             ),
@@ -670,27 +730,28 @@ def _temperature_segment_llm_prompt(
                     "phase": body.phase,
                     "segment_id": exact["segment_id"],
                 },
+                "occupancy_context": (
+                    _temperature_segment_occupancy_context(body) or {"available": False}
+                ),
+                "reasoning_guardrails": [
+                    "재실/부재 정보는 온도 이상 원인이 아니라 사용자 주의/알림 맥락이다.",
+                    (
+                        "시작 이벤트에서는 아직 지나가지 않은 종료 시점이나 "
+                        "최종 구간 길이를 말하지 않는다."
+                    ),
+                    "payload에 없는 원인, 조치, 센서명을 만들지 않는다.",
+                ],
             },
             "output_contract": {
                 "tone": "realtime_operator_brief",
-                "must_copy_exact_values": [
-                    "phase_label",
-                    "time_range",
-                    "observed_temperature",
-                    "temperature_deviation",
-                    "reference_basis",
-                ],
+                "must_copy_exact_values": copy_fields,
                 "sentence_plan": sentence_plan,
-                "must_include": [
-                    exact["phase_label"],
-                    exact["time_range"],
-                    exact["observed_temperature"],
-                    exact["temperature_deviation"],
-                ],
+                "must_include": must_include,
                 "must_not_include": [
                     "확정 원인",
                     "고장으로 단정",
                     "아직 지나가지 않은 미래 구간",
+                    "재실/부재를 원인으로 단정",
                     "필드명",
                     "JSON",
                     "Markdown",
@@ -716,6 +777,8 @@ def _validate_temperature_segment_description_text(
         "observed_temperature": exact.get("observed_temperature", ""),
         "temperature_deviation": exact.get("temperature_deviation", ""),
     }
+    if exact.get("occupancy_attention") not in {"", "없음", None}:
+        required["occupancy_attention"] = exact.get("occupancy_attention", "")
     compact_text = _compact_validation_text(text)
     missing = [
         key

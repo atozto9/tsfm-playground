@@ -266,6 +266,7 @@ class TemperatureAnomalySegmentDescriptionRequest(BaseModel):
     phase: Literal["start", "end"]
     segment: dict[str, Any] = Field(default_factory=dict)
     assessment: dict[str, Any] = Field(default_factory=dict)
+    occupancy_context: dict[str, Any] = Field(default_factory=dict)
     series_name: str | None = None
 
 

@@ -580,6 +580,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "segmentStreamControllers: new Set()" in resp.text
     assert "segment_llm_delta" in resp.text
     assert "segment_llm_done" in resp.text
+    assert "temperatureContext: null" in resp.text
+    assert "pb.temperatureContext = response?.raw?.temperature_context || null;" in resp.text
+    assert "occupancy_context: occupancyContext" in resp.text
     assert "renderTemperatureAnomalyPanel(response, { playback: true })" in resp.text
     assert "renderTemperatureRealtimePane" in resp.text
     assert "const isRealtimePlayback =" in resp.text
@@ -2383,6 +2386,22 @@ def test_temperature_segment_description_endpoint_uses_configured_llm():
             "series_name": "temperature_living",
             "band": {"basis_label": "TSFM 예측 구간"},
         },
+        "occupancy_context": {
+            "source_id": "occupancy_probability_tmp_csv_temperature_grid",
+            "threshold": 0.5,
+            "start_index": 5,
+            "end_index": 7,
+            "average_p_occupy": 0.08,
+            "occupied_point_ratio": 0.0,
+            "events": [
+                {
+                    "timestamp": "2026-04-12T10:20:00",
+                    "label": "LEAVE_HOME_LAST",
+                    "type": "leave",
+                    "p_occupy": 0.1,
+                }
+            ],
+        },
     }
 
     with TestClient(app) as test_client:
@@ -2406,12 +2425,19 @@ def test_temperature_segment_description_endpoint_uses_configured_llm():
     assert "10:30~10:40" in body["text_description"]
     assert "19.2~19.6 °C" in body["text_description"]
     assert "하락 방향으로 기준보다 최대 1.4 °C" in body["text_description"]
+    assert "temperature_living" not in body["text_description"]
+    assert (
+        "비재실 가능성이 높아 원격 알림과 실내 상태를 확인하고 "
+        "장시간 방치 여부를 점검하도록 안내합니다."
+    ) in body["text_description"]
     assert end_resp.status_code == 200
     end_body = end_resp.json()
     assert end_body["phase"] == "end"
     assert end_body["fallback"] is False
     assert "이상 종료" in end_body["text_description"]
     assert "19.2~19.6 °C" in end_body["text_description"]
+    assert "비재실 가능성이 높아 원격 알림" in end_body["text_description"]
+    assert "temperature_living" not in end_body["text_description"]
     assert end_body["llm"]["extra"]["segment_validation"]["status"] == "ok"
 
 
@@ -2515,8 +2541,9 @@ def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text
     body = resp.json()
     assert body["fallback"] is True
     assert body["text_description"].startswith(
-        "10:30~10:40에 temperature_living 이상온도 구간이 시작되었습니다."
+        "10:30~10:40에 이상온도 구간이 시작되었습니다."
     )
+    assert "temperature_living" not in body["text_description"]
     assert "정상 기준 구간 대비 하락 방향으로 기준보다 최대 1.4 °C" in body[
         "text_description"
     ]
