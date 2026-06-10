@@ -432,7 +432,7 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "loadOccupancyTemperature1DemoSeries" not in resp.text
     assert "upsertUsecaseDemoSeries" in resp.text
     assert "temperatureDemoLoadToken" not in resp.text
-    assert "TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.2" in resp.text
+    assert "TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.3" in resp.text
     assert "parseNonNegativeNumber" in resp.text
     assert "min_breach_c" in resp.text
     assert "RAW_JSON_INLINE_CHAR_LIMIT" in resp.text
