@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 LEGACY_TEMPERATURE_MIN_BREACH_C = 0.05
-DEFAULT_TEMPERATURE_MIN_BREACH_C = 0.3
+DEFAULT_TEMPERATURE_MIN_BREACH_C = 0.2
 
 
 class TimeSeriesStats(BaseModel):
