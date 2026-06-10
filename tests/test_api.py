@@ -176,6 +176,7 @@ def test_app_css_preserves_hidden_controls(client):
     )
     assert ".temperature-compact-flow-head {\n  display: flex;" in resp.text
     assert ".temperature-compact-flow-spark {\n  display: block;" in resp.text
+    assert ".temperature-compact-axis-label {\n  fill: var(--muted);" in resp.text
     assert ".temperature-compact-lane-bg {\n  fill:" in resp.text
     assert "temperature-compact-bound" not in resp.text
     assert (
@@ -609,8 +610,23 @@ def test_app_js_embeds_temperature_demo_sources(client):
         "${TEMPERATURE_COMPACT_VIEWBOX.height}`"
     ) in resp.text
     assert "TEMPERATURE_COMPACT_NOW_X = 93" in resp.text
+    assert "left: 11," in resp.text
+    assert "valueMin: min," in resp.text
+    assert "valueMax: max," in resp.text
+    assert "appendTemperatureCompactAxisLabels(svg, chart, box);" in resp.text
     assert "temperatureCompactVisibleWindow" in resp.text
+    assert "function temperatureSegmentBoundaryLabel" in resp.text
+    assert "temperaturePlaybackSegmentPayload(segment, phase = \"end\", frame = null)" in resp.text
+    assert (
+        "payload.time_range = temperatureSegmentBoundaryLabel(segment, phase, frame);"
+        in resp.text
+    )
+    assert (
+        "const revealed = pb.segments.filter((segment) => frame.index > segment.endIndex);"
+        in resp.text
+    )
     assert "temperature-compact-flow-spark" in resp.text
+    assert "temperature-compact-axis-label-y" in resp.text
     assert "temperature-compact-flow-current" in resp.text
     assert "temperature-compact-now-dot" in resp.text
     assert "temperature-compact-segment-span" in resp.text
