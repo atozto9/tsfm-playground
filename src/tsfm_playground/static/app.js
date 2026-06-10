@@ -33,6 +33,7 @@ const state = {
   powerChartMode: "daily",
   targetRangeStart: null,
   targetRangeEnd: null,
+  temperatureDemoLoadToken: 0,
   editingSeriesId: null,
   isEditorOpen: false,
   editorMode: "text",
@@ -564,6 +565,8 @@ const TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
 const TEMPERATURE_DEMO_END_TIMESTAMP = "2026-04-19T13:30:00";
+const OCCUPANCY_SENSORS_ENDPOINT = "/api/usecases/occupancy_classification/sensors";
+const OCCUPANCY_TEMPERATURE_1_SERIES_NAME = "temperature_1";
 const TEMPERATURE_DEMO_LIVING_OVERRIDES = {
   930: 19.7,
   931: 19.8,
@@ -593,6 +596,39 @@ function timestampRange(startTimestamp, length, stepMinutes) {
   return Array.from({ length }, (_item, index) => (
     new Date(start + (index * step)).toISOString().slice(0, 19)
   ));
+}
+
+function timestampUnixToIsoSecond(value) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return null;
+  return new Date(seconds * 1000).toISOString().slice(0, 19);
+}
+
+function occupancyTemperatureSeriesFromSensors(payload) {
+  const columns = payload && payload.columns && typeof payload.columns === "object"
+    ? payload.columns
+    : {};
+  const valuesRaw = Array.isArray(columns[OCCUPANCY_TEMPERATURE_1_SERIES_NAME])
+    ? columns[OCCUPANCY_TEMPERATURE_1_SERIES_NAME]
+    : [];
+  const timestampsRaw = Array.isArray(columns.timestamp_unix) ? columns.timestamp_unix : [];
+  const values = [];
+  const timestamps = [];
+  valuesRaw.forEach((rawValue, index) => {
+    const value = Number(rawValue);
+    const timestamp = timestampUnixToIsoSecond(timestampsRaw[index]);
+    if (!Number.isFinite(value) || !timestamp) return;
+    values.push(value);
+    timestamps.push(timestamp);
+  });
+  if (!values.length || values.length !== timestamps.length) return null;
+  return {
+    sourceId: "occupancy_temperature_1_demo",
+    name: OCCUPANCY_TEMPERATURE_1_SERIES_NAME,
+    values,
+    timestamps,
+    enabled: false,
+  };
 }
 
 function normalTemperatureBaseline(sourceIndex, roomOffset = 0) {
@@ -1223,19 +1259,79 @@ function updateInputPanelSummary(validation) {
 
 function addSeries(name, values, timestamps = null) {
   clearRunResults();
-  state.series.push({
+  const next = {
     id: state.nextSeriesId++,
     name: name || `series_${state.nextSeriesId - 1}`,
     values,
     timestamps: timestamps && timestamps.length === values.length ? timestamps : null,
     enabled: true,
-  });
+    sourceId: null,
+  };
+  state.series.push(next);
+  enforceTemperatureAnomalySingleSelection(next.id);
+  if (isTemperatureAnomalyMode()) setDefaultTemperatureTargetRangeForSeries(next);
   clampRangeContextToSelectedLength();
   clampTargetRangeToSelectedLength();
   render();
 }
 
+function temperatureDemoTargetLength() {
+  return Math.max(1, SYNTHETIC_TEMPERATURE_DEMO.living.length - TEMPERATURE_DEMO_TARGET_START);
+}
+
+function setDefaultTemperatureTargetRangeForSeries(series) {
+  if (
+    !isTemperatureAnomalyMode()
+    || !series
+    || !Array.isArray(series.values)
+    || !series.values.length
+  ) {
+    return;
+  }
+  const targetLength = Math.min(temperatureDemoTargetLength(), series.values.length);
+  const endIndex = series.values.length;
+  const startIndex = Math.max(0, endIndex - targetLength);
+  setTargetRange(
+    { startIndex, endIndex },
+    { applyContext: false, forceHorizon: true, usecaseId: "temperature_anomaly" },
+  );
+  ensureAnomalyContextSizeDefault(startIndex);
+}
+
+function upsertUsecaseDemoSeries(definition) {
+  if (!definition || !Array.isArray(definition.values) || !definition.values.length) return null;
+  const existing = definition.sourceId
+    ? state.series.find((series) => series.sourceId === definition.sourceId)
+    : state.series.find((series) => series.name === definition.name && !series.sourceId);
+  const timestamps = definition.timestamps && definition.timestamps.length === definition.values.length
+    ? definition.timestamps
+    : null;
+  const enabled = existing ? existing.enabled : definition.enabled !== false;
+  const next = existing || {
+    id: state.nextSeriesId++,
+    name: definition.name || `series_${state.nextSeriesId - 1}`,
+    values: [],
+    timestamps: null,
+    enabled,
+    sourceId: definition.sourceId || null,
+  };
+  next.name = definition.name || next.name;
+  next.values = definition.values;
+  next.timestamps = timestamps;
+  next.enabled = enabled;
+  next.sourceId = definition.sourceId || next.sourceId || null;
+  if (!existing) state.series.push(next);
+  if (isTemperatureAnomalyMode()) enforceTemperatureAnomalySingleSelection();
+  if (isTemperatureAnomalyMode() && next.enabled) setDefaultTemperatureTargetRangeForSeries(next);
+  clearRunResults();
+  clampRangeContextToSelectedLength();
+  clampTargetRangeToSelectedLength();
+  render();
+  return next;
+}
+
 function clearSeries() {
+  state.temperatureDemoLoadToken += 1;
   state.series = [];
   clearTargetRange();
   clearRunResults();
@@ -1263,6 +1359,22 @@ function removeSeries(id) {
 function setSeriesEnabled(id, enabled) {
   const item = state.series.find((series) => series.id === id);
   if (!item) return;
+  if (isTemperatureAnomalyMode()) {
+    if (enabled) {
+      state.series.forEach((series) => {
+        series.enabled = series.id === id;
+      });
+      setDefaultTemperatureTargetRangeForSeries(item);
+    } else {
+      const selectedCount = state.series.filter((series) => series.enabled).length;
+      item.enabled = selectedCount <= 1;
+    }
+    clearRunResults();
+    clampRangeContextToSelectedLength();
+    clampTargetRangeToSelectedLength();
+    render();
+    return;
+  }
   item.enabled = enabled;
   clearRunResults();
   clampRangeContextToSelectedLength();
@@ -1272,6 +1384,21 @@ function setSeriesEnabled(id, enabled) {
 
 function selectedSeries() {
   return state.series.filter((series) => series.enabled);
+}
+
+function enforceTemperatureAnomalySingleSelection(preferredId = null) {
+  if (!isTemperatureAnomalyMode() || !state.series.length) return;
+  const preferred = preferredId == null
+    ? null
+    : state.series.find((series) => series.id === preferredId);
+  const selected = selectedTemperatureTargetSeries();
+  const fallback = state.series.find((series) => /temperature_living/i.test(series.name || ""))
+    || state.series.find((series) => /temp|temperature|ambient/i.test(`${series.name || ""} ${series.id || ""}`))
+    || state.series[0];
+  const keep = preferred || selected || fallback;
+  state.series.forEach((series) => {
+    series.enabled = series === keep;
+  });
 }
 
 function selectedContextSeries() {
@@ -2031,8 +2158,10 @@ function renderSeriesList() {
     item.className = "series-item";
     if (state.editingSeriesId === series.id) item.classList.add("editing");
 
+    const singleSelect = isTemperatureAnomalyMode();
     const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
+    checkbox.type = singleSelect ? "radio" : "checkbox";
+    if (singleSelect) checkbox.name = "temperature-anomaly-series";
     checkbox.checked = series.enabled;
     checkbox.setAttribute("aria-label", `Select ${series.name}`);
     checkbox.addEventListener("change", () => setSeriesEnabled(series.id, checkbox.checked));
@@ -2123,6 +2252,35 @@ function selectedTimestampMillis() {
   if (!timestamped) return null;
   const millis = timestamped.timestamps.slice(0, length).map(parseAxisMillis);
   return millis.every((value) => value != null) ? millis : null;
+}
+
+function inputChartXAxisForSeries(series) {
+  const items = (series || []).filter((item) => Array.isArray(item.values) && item.values.length);
+  if (!items.length) return { title: "" };
+  if (!items.every((item) => item.timestamps && item.timestamps.length === item.values.length)) {
+    return { title: "" };
+  }
+  let minItem = null;
+  let maxItem = null;
+  let parsedCount = 0;
+  for (const item of items) {
+    for (const timestamp of item.timestamps) {
+      const millis = parseAxisMillis(timestamp);
+      if (millis == null) continue;
+      parsedCount += 1;
+      if (!minItem || millis < minItem.millis) minItem = { millis, timestamp };
+      if (!maxItem || millis > maxItem.millis) maxItem = { millis, timestamp };
+    }
+  }
+  const timestampCount = items.reduce((total, item) => total + item.timestamps.length, 0);
+  if (parsedCount !== timestampCount) return { title: "" };
+  if (!minItem || !maxItem || minItem.millis === maxItem.millis) return { title: "" };
+  return {
+    title: "",
+    type: "date",
+    autorange: false,
+    range: [minItem.timestamp, maxItem.timestamp],
+  };
 }
 
 function inputChartAxisRangeMillis(target) {
@@ -2286,7 +2444,8 @@ function renderInputChart() {
     const fallback = forecastUtils.resolveContextSpec(selectedSeries(), { contextMode: "full" });
     context = fallback.ok ? fallback.context : null;
   }
-  const traces = forecastUtils.buildInputContextTraces(state.series, anomalyMode ? null : context);
+  const chartSeries = anomalyMode ? selectedSeries() : state.series;
+  const traces = forecastUtils.buildInputContextTraces(chartSeries, anomalyMode ? null : context);
   const target = $("input-chart");
   if (target) target.classList.toggle("range-selecting", selectedSeries().length > 0);
   const rangeLayout = { shapes: [], annotations: [] };
@@ -2297,7 +2456,7 @@ function renderInputChart() {
     context.startIndex != null &&
     context.endIndex != null
   ) {
-    const bounds = forecastUtils.rangeAxisBounds(state.series, context);
+    const bounds = forecastUtils.rangeAxisBounds(chartSeries, context);
     if (bounds) {
       const rangeDisplay = forecastUtils.formatContextRangeDisplay(selectedSeries(), context);
       rangeLayout.shapes.push({
@@ -2333,7 +2492,7 @@ function renderInputChart() {
       startIndex: range.startIndex,
       endIndex: range.endIndex,
     };
-    const bounds = forecastUtils.rangeAxisBounds(state.series, targetContext);
+    const bounds = forecastUtils.rangeAxisBounds(chartSeries, targetContext);
     if (bounds) {
       const rangeDisplay = forecastUtils.formatContextRangeDisplay(selectedSeries(), targetContext);
       rangeLayout.shapes.push({
@@ -2376,7 +2535,7 @@ function renderInputChart() {
       xanchor: "center",
       y: -0.18,
     },
-    xaxis: { title: "" },
+    xaxis: anomalyMode ? inputChartXAxisForSeries(chartSeries) : { title: "" },
     selectdirection: "h",
     ...rangeLayout,
   });
@@ -6557,7 +6716,7 @@ function temperatureEventsVisible() {
 }
 
 function isTemperatureAnomalyMode() {
-  return activeUsecase()?.id === "temperature_anomaly";
+  return state.activeUsecaseId === "temperature_anomaly" || activeUsecase()?.id === "temperature_anomaly";
 }
 
 function updateTemperatureEventControls() {
@@ -7024,12 +7183,14 @@ function activeUsecase() {
 
 function activateUsecase(usecaseId, options = {}) {
   if (!usecaseId) return;
+  state.temperatureDemoLoadToken += 1;
   state.activeUsecaseId = usecaseId;
   state.lastUsecaseResponse = null;
   if (options.loadDemo) {
     loadUsecaseDemo();
     return;
   }
+  enforceTemperatureAnomalySingleSelection();
   syncTemperatureEventControlsFromModelOptions();
   render();
 }
@@ -7082,6 +7243,22 @@ function temperatureDemoDefinitions() {
       timestamps: SYNTHETIC_TEMPERATURE_DEMO.timestamps,
     },
   ];
+}
+
+async function loadOccupancyTemperature1DemoSeries() {
+  if (!isTemperatureAnomalyMode()) return;
+  const token = ++state.temperatureDemoLoadToken;
+  try {
+    const body = await api(OCCUPANCY_SENSORS_ENDPOINT);
+    if (!isTemperatureAnomalyMode() || token !== state.temperatureDemoLoadToken) return;
+    const definition = occupancyTemperatureSeriesFromSensors(body);
+    if (!definition) throw new Error("temperature_1 sensor data is unavailable.");
+    upsertUsecaseDemoSeries(definition);
+  } catch (err) {
+    if (isTemperatureAnomalyMode() && token === state.temperatureDemoLoadToken) {
+      setStatus(`temperature_1 데이터를 불러오지 못했습니다: ${err.message}`, "warn");
+    }
+  }
 }
 
 function temperatureDemoModelOptions() {
@@ -7147,8 +7324,10 @@ function loadUsecaseDemo() {
     name: definition.name,
     values: definition.values,
     timestamps: definition.timestamps || null,
-    enabled: true,
+    enabled: definition.enabled !== false,
+    sourceId: definition.sourceId || null,
   }));
+  enforceTemperatureAnomalySingleSelection();
   clearRunResults();
   state.editingSeriesId = null;
   state.isEditorOpen = false;
@@ -7182,6 +7361,9 @@ function loadUsecaseDemo() {
   clampTargetRangeToSelectedLength();
   setStatus("");
   render();
+  if (usecase?.id === "temperature_anomaly") {
+    void loadOccupancyTemperature1DemoSeries();
+  }
 }
 
 function initialDemoMode() {

@@ -262,6 +262,27 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "synth_csv2_2026-04-13__2026-04-19.json" in resp.text
     assert "window_open" in resp.text
     assert "temperature_living" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_DEMO_VALUES" not in resp.text
+    assert "OCCUPANCY_SENSORS_ENDPOINT" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_SERIES_NAME" in resp.text
+    assert "timestampUnixToIsoSecond" in resp.text
+    assert "occupancyTemperatureSeriesFromSensors" in resp.text
+    assert "loadOccupancyTemperature1DemoSeries" in resp.text
+    assert "upsertUsecaseDemoSeries" in resp.text
+    assert "temperatureDemoLoadToken" in resp.text
+    assert 'sourceId: "occupancy_temperature_1_demo"' in resp.text
+    assert "token !== state.temperatureDemoLoadToken" in resp.text
+    assert "setDefaultTemperatureTargetRangeForSeries" in resp.text
+    assert "/api/usecases/occupancy_classification/sensors" in resp.text
+    assert 'name: OCCUPANCY_TEMPERATURE_1_SERIES_NAME' in resp.text
+    assert "enabled: false" in resp.text
+    assert "enforceTemperatureAnomalySingleSelection" in resp.text
+    assert "temperature-anomaly-series" in resp.text
+    assert "const chartSeries = anomalyMode ? selectedSeries() : state.series;" in resp.text
+    assert "anomalyMode ? inputChartXAxisForSeries(chartSeries) : { title: \"\" }" in resp.text
+    assert "autorange: false" in resp.text
+    assert "buildInputContextTraces(chartSeries, anomalyMode ? null : context)" in resp.text
+    assert "rangeAxisBounds(chartSeries, targetContext)" in resp.text
     assert "2026-04-15T21:40:00" in resp.text
     assert "2026-04-19T13:30:00" in resp.text
     assert "contextMode: \"range\"" in resp.text
@@ -336,6 +357,25 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "usecase.required_series.forEach" not in resp.text
     assert "activateUsecase(usecase.id, { loadDemo: true })" in resp.text
     assert "Canonical authored reasoning text is not used" in resp.text
+
+
+def test_temperature_demo_sources_full_occupancy_temperature_1(client):
+    from datetime import datetime, timezone
+
+    resp = client.get("/api/usecases/occupancy_classification/sensors")
+    assert resp.status_code == 200
+    columns = resp.json()["columns"]
+    values = columns["temperature_1"]
+    timestamps = columns["timestamp_unix"]
+    assert len(values) == len(timestamps) == 1849
+    assert values[0] == 25.02
+    assert values[-1] == 25.64
+    assert datetime.fromtimestamp(float(timestamps[0]), timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    ) == "2026-04-20T15:14:50"
+    assert datetime.fromtimestamp(float(timestamps[-1]), timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    ) == "2026-04-26T21:21:41"
 
 
 def test_temperature_usecase_reference_layout_css(client):
@@ -1392,6 +1432,97 @@ def test_temperature_anomaly_usecase_infer_endpoint_uses_dedicated_contract(clie
     ] == 2
     assert body["input_echo"][0]["values"] == [21.5, 21.5, 21.5, 21.5, 21.5]
     assert body["raw"]["temperature_context"]["events"][0]["label"] == "거실 창문 열림"
+
+
+def test_temperature_anomaly_forecast_request_regularizes_irregular_context_timestamps():
+    from tsfm_playground.schemas import TemperatureAnomalyUsecaseRequest, TimeSeriesIn
+    from tsfm_playground.usecases import temperature_anomaly_forecast_request
+
+    req = TemperatureAnomalyUsecaseRequest(
+        series=[
+            TimeSeriesIn(
+                id="living",
+                name="temperature_living",
+                values=[21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.8, 21.5],
+                timestamps=[
+                    "2026-04-12T09:40:00",
+                    "2026-04-12T09:45:00",
+                    "2026-04-12T09:50:00",
+                    "2026-04-12T09:55:00",
+                    "2026-04-12T10:00:00",
+                    "2026-04-12T10:00:42",
+                    "2026-04-12T10:05:00",
+                    "2026-04-12T10:10:00",
+                ],
+            )
+        ],
+        target_start_index=5,
+        target_end_index=7,
+        context_length=5,
+        quantiles=[0.01, 0.5, 0.99],
+        target_series_id="living",
+    )
+
+    forecast_req = temperature_anomaly_forecast_request(req, model_id="chronos2-amazon")
+
+    assert [series.id for series in forecast_req.series] == [
+        "living__target_5",
+        "living__target_6",
+    ]
+    assert forecast_req.series[0].timestamps == [
+        "2026-04-12T09:35:42",
+        "2026-04-12T09:40:42",
+        "2026-04-12T09:45:42",
+        "2026-04-12T09:50:42",
+        "2026-04-12T09:55:42",
+    ]
+    assert forecast_req.series[1].timestamps == [
+        "2026-04-12T09:40:00",
+        "2026-04-12T09:45:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T09:55:00",
+        "2026-04-12T10:00:00",
+    ]
+
+
+def test_temperature_anomaly_forecast_request_preserves_non_chronos_timestamps():
+    from tsfm_playground.schemas import TemperatureAnomalyUsecaseRequest, TimeSeriesIn
+    from tsfm_playground.usecases import temperature_anomaly_forecast_request
+
+    req = TemperatureAnomalyUsecaseRequest(
+        series=[
+            TimeSeriesIn(
+                id="living",
+                name="temperature_living",
+                values=[21.5, 21.5, 21.5, 21.5, 21.5, 19.7, 19.8, 21.5],
+                timestamps=[
+                    "2026-04-12T09:40:00",
+                    "2026-04-12T09:45:00",
+                    "2026-04-12T09:50:00",
+                    "2026-04-12T09:55:00",
+                    "2026-04-12T10:00:00",
+                    "2026-04-12T10:00:42",
+                    "2026-04-12T10:05:00",
+                    "2026-04-12T10:10:00",
+                ],
+            )
+        ],
+        target_start_index=5,
+        target_end_index=7,
+        context_length=5,
+        quantiles=[0.01, 0.5, 0.99],
+        target_series_id="living",
+    )
+
+    forecast_req = temperature_anomaly_forecast_request(req, model_id="fake")
+
+    assert forecast_req.series[1].timestamps == [
+        "2026-04-12T09:45:00",
+        "2026-04-12T09:50:00",
+        "2026-04-12T09:55:00",
+        "2026-04-12T10:00:00",
+        "2026-04-12T10:00:42",
+    ]
 
 
 def test_temperature_anomaly_usecase_infer_honors_explicit_target_series(client):

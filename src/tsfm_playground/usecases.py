@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .forecast import build_input_echo
@@ -129,6 +129,7 @@ def temperature_anomaly_forecast_request(
         target_series.timestamps is not None
         and len(target_series.timestamps) == len(target_series.values)
     )
+    regularize_timestamps = _temperature_should_regularize_context_timestamps(req, model_id)
     for target_index in targets:
         if target_index < req.target_start_index or target_index >= req.target_end_index:
             raise ValueError("temperature anomaly target index is outside the target range.")
@@ -146,7 +147,13 @@ def temperature_anomaly_forecast_request(
             masked_indexes=masked_indexes or set(),
         )
         timestamps = (
-            target_series.timestamps[context_start:context_end]
+            _temperature_regularized_context_timestamps(
+                target_series,
+                context_start=context_start,
+                context_end=context_end,
+            )
+            if has_timestamps and regularize_timestamps
+            else target_series.timestamps[context_start:context_end]
             if has_timestamps
             else None
         )
@@ -186,6 +193,19 @@ def temperature_anomaly_forecast_request(
             original_lengths=original_lengths,
         ),
     )
+
+
+def _temperature_should_regularize_context_timestamps(
+    req: TemperatureAnomalyUsecaseRequest,
+    model_id: str | None,
+) -> bool:
+    option = req.temperature_context.get("regularize_context_timestamps")
+    if isinstance(option, bool):
+        return option
+    option = req.model_options.get("regularize_context_timestamps")
+    if isinstance(option, bool):
+        return option
+    return "chronos" in (model_id or "").lower()
 
 
 def _temperature_rolling_context_values(
@@ -423,6 +443,62 @@ def _temperature_anomaly_context_slice(
         values=values,
         timestamps=timestamps,
     )
+
+
+def _temperature_regularized_context_timestamps(
+    series: TimeSeriesIn,
+    *,
+    context_start: int,
+    context_end: int,
+) -> list[str] | None:
+    if not series.timestamps or len(series.timestamps) != len(series.values):
+        return None
+    raw = series.timestamps[context_start:context_end]
+    if len(raw) < 2:
+        return raw
+    parsed_start = _parse_iso_naive(raw[0])
+    if parsed_start is None:
+        return raw
+    step_seconds = _dominant_timestamp_step_seconds(series.timestamps)
+    if step_seconds is None:
+        step_seconds = _dominant_timestamp_step_seconds(raw)
+    if step_seconds is None:
+        return raw
+    target_timestamp = (
+        _parse_iso_naive(series.timestamps[context_end])
+        if context_end < len(series.timestamps)
+        else None
+    )
+    # Anchor backward from the actual target timestamp so Chronos-2 predicts
+    # the observed point's time.
+    start = (
+        target_timestamp - timedelta(seconds=step_seconds * len(raw))
+        if target_timestamp is not None
+        else parsed_start
+    )
+    return [
+        (start + timedelta(seconds=step_seconds * index)).isoformat(timespec="seconds")
+        for index in range(len(raw))
+    ]
+
+
+def _dominant_timestamp_step_seconds(timestamps: list[str]) -> int | None:
+    parsed = [
+        parsed
+        for parsed in (_parse_iso_naive(str(timestamp)) for timestamp in timestamps)
+        if parsed is not None
+    ]
+    if len(parsed) < 2:
+        return None
+    counts: dict[int, int] = {}
+    for left, right in zip(parsed, parsed[1:], strict=False):
+        diff = int(round((right - left).total_seconds()))
+        if diff <= 0:
+            continue
+        counts[diff] = counts.get(diff, 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda item: (item[1], -item[0]))[0]
 
 
 def _echo(req: UsecaseRequest):
