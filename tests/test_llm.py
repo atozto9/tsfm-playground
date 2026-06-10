@@ -220,11 +220,12 @@ def test_apply_llm_description_normalizes_occupancy_reference_note():
     )
 
     assert response.text_description == (
-        "현재 상태는 재실이며, 재실 확률은 87.1%입니다. "
-        "문 열림 이벤트에서 귀가 24건, 외출 23건이 감지되었습니다. "
         "[참고] Ground truth와 비교했을 때 재실 판단 정확도는 93.4%입니다."
     )
     assert "\n" not in response.text_description
+    assert "현재 상태는" not in response.text_description
+    assert "재실 확률은" not in response.text_description
+    assert "문 열림 이벤트" not in response.text_description
     assert "door_reset" not in response.text_description
     assert "디코드" not in response.text_description
     assert response.raw["llm"]["extra"]["occupancy_validation"]["status"] == "rewritten"
@@ -236,7 +237,11 @@ def test_apply_llm_description_keeps_unoccupied_probability_neutral():
         StaticLlmManager("부재이며, 확률은 20.0%로 높습니다."),
     )
 
-    assert response.text_description.startswith("현재 상태는 부재이며, 재실 확률은 20.0%입니다.")
+    assert response.text_description == (
+        "[참고] Ground truth와 비교했을 때 재실 판단 정확도는 93.4%입니다."
+    )
+    assert "현재 상태는" not in response.text_description
+    assert "재실 확률은" not in response.text_description
     assert "높습니다" not in response.text_description
     assert "door_reset" not in response.text_description
 

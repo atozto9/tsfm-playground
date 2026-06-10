@@ -261,16 +261,8 @@ class FakeTextGenerator:
 
     def _generate_occupancy(self, facts: dict[str, Any]) -> str:
         exact = facts.get("exact_output_values", {})
-        status = exact.get("status_label", "재실")
-        confidence = exact.get("confidence", "")
         accuracy = exact.get("accuracy", "")
-        enter = exact.get("enter_events", "0건")
-        leave = exact.get("leave_events", "0건")
-        return (
-            f"현재 상태는 {status}이며, 재실 확률은 {confidence}입니다. "
-            f"문 열림 이벤트에서 귀가 {enter}, 외출 {leave}이 감지되었습니다. "
-            f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy}입니다."
-        )
+        return f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy}입니다."
 
     def generate_stream(self, prompt: dict[str, Any]) -> Iterator[str]:
         words = self.generate(prompt).split(" ")
@@ -770,23 +762,12 @@ def _enforce_occupancy_text(response: UsecaseResponse, text: str) -> tuple[str, 
     if not isinstance(exact, dict):
         return text, {"status": "ok", "reason": "no_exact_facts"}
 
-    required = (
-        "status_label",
-        "confidence",
-        "enter_events",
-        "leave_events",
-        "accuracy",
-    )
+    required = ("accuracy",)
     missing = [field for field in required if not str(exact.get(field, "")).strip()]
     if missing:
         return text, {"status": "ok", "reason": "missing_exact_facts", "missing": missing}
 
-    canonical = (
-        f"현재 상태는 {exact['status_label']}이며, 재실 확률은 {exact['confidence']}입니다. "
-        f"문 열림 이벤트에서 귀가 {exact['enter_events']}, "
-        f"외출 {exact['leave_events']}이 감지되었습니다. "
-        f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {exact['accuracy']}입니다."
-    )
+    canonical = f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {exact['accuracy']}입니다."
     compact_text = re.sub(r"\s+", "", text or "")
     compact_canonical = re.sub(r"\s+", "", canonical)
     if compact_text == compact_canonical:
@@ -1006,6 +987,8 @@ def _enforce_power_usage_phrase_text(text: str) -> tuple[str, dict[str, Any]]:
 
 def _looks_like_contract_echo(text: str) -> bool:
     stripped = text.strip()
+    if stripped.startswith("[참고]"):
+        return False
     return (
         stripped.startswith("{")
         or stripped.startswith("[")

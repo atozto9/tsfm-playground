@@ -6,14 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-_SCHEMA_VERSION = "occupancy_llm_prompt.v2"
-_COPY_VERBATIM_FIELDS = [
-    "status_label",
-    "confidence",
-    "enter_events",
-    "leave_events",
-    "accuracy",
-]
+_SCHEMA_VERSION = "occupancy_llm_prompt.v3"
+_COPY_VERBATIM_FIELDS = ["accuracy"]
 def build_occupancy_llm_prompt(
     *,
     house_id: str,
@@ -46,8 +40,8 @@ def build_occupancy_llm_prompt(
             "language": "ko",
             "audience": "demo_operator",
             "format": "plain_text",
-            "length": "2~3 sentences",
-            "structure": "main_result, door_events, separate_reference_note",
+            "length": "1 sentence",
+            "structure": "separate_reference_note",
         },
         "exact_output_values": exact,
         "copy_verbatim_contract": {
@@ -81,13 +75,11 @@ def build_occupancy_llm_prompt(
         ),
         "user": {
             "instruction": (
-                "재실/부재 판정 결과를 짧게 설명하라. "
-                "첫 문장은 '현재 상태는 {status_label}이며, "
-                "재실 확률은 {confidence}입니다.' 형태로 "
-                "현재 상태와 재실 확률을 설명하라. 이어서 문 열림 이벤트 기준 귀가/외출 수를 "
-                "설명하라. 마지막에는 반드시 '[참고]'로 시작하는 문장으로 Ground truth와 "
-                "비교한 재실 판단 정확도만 별도 참고 정보로 설명하라. 줄바꿈 없이 한 문단으로 "
-                "작성하고, 숫자와 단위는 exact_output_values 문자열을 그대로 복사하라."
+                "재실/부재 판정 결과 본문은 작성하지 말라. "
+                "반드시 '[참고]'로 시작하는 한 문장으로 Ground truth와 비교한 "
+                "재실 판단 정확도만 별도 참고 정보로 설명하라. 현재 상태, 재실 확률, "
+                "귀가/외출 이벤트 수는 출력하지 말라. 줄바꿈 없이 한 문단으로 작성하고, "
+                "숫자와 단위는 exact_output_values 문자열을 그대로 복사하라."
             ),
             "facts": facts,
             "output_contract": {
@@ -95,14 +87,15 @@ def build_occupancy_llm_prompt(
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
                 "must_include": [
-                    "현재 재실/부재 상태",
-                    "재실 확률",
-                    "귀가/외출 이벤트 수",
                     "[참고] 정확도",
                 ],
                 "must_not_include": [
                     "마크다운",
                     "JSON",
+                    "현재 상태",
+                    "재실 확률",
+                    "문 열림 이벤트",
+                    "귀가/외출 이벤트 수",
                     "AUROC",
                     "decode_mode 이름",
                     "door_reset",

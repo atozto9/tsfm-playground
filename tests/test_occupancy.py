@@ -229,10 +229,11 @@ def test_run_occupancy_usecase_orchestrator():
     assert resp.kind == "classification"
     assert resp.status in ("ok", "warning")
     assert 0.0 <= resp.confidence <= 1.0
-    assert resp.text_description.startswith("현재 상태는")
-    assert "재실 확률은" in resp.text_description
+    assert resp.text_description.startswith("[참고]")
+    assert "현재 상태는" not in resp.text_description
+    assert "재실 확률은" not in resp.text_description
     assert "높습니다" not in resp.text_description
-    assert "문 열림 이벤트에서" in resp.text_description
+    assert "문 열림 이벤트에서" not in resp.text_description
     assert "[참고] Ground truth와 비교했을 때 재실 판단 정확도" in resp.text_description
     assert "\n" not in resp.text_description
     assert "door_reset" not in resp.text_description
@@ -270,6 +271,10 @@ def test_occupancy_prompt_marks_gt_as_non_evidence():
     assert facts["exact_output_values"]["leave_events"] == "1건"
     assert "decode_mode" not in facts["exact_output_values"]
     assert "[참고]" in prompt["user"]["instruction"]
+    assert "현재 상태" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "재실 확률" in prompt["user"]["output_contract"]["must_not_include"]
+    assert "문 열림 이벤트" in prompt["user"]["output_contract"]["must_not_include"]
+    assert prompt["user"]["output_contract"]["must_copy_exact_values"] == ["accuracy"]
     assert "AUROC" in prompt["user"]["output_contract"]["must_not_include"]
     assert "door_reset" in prompt["user"]["output_contract"]["must_not_include"]
     assert "디코드" in prompt["user"]["output_contract"]["must_not_include"]
@@ -422,13 +427,13 @@ def test_fake_llm_generates_occupancy_text():
     )
     text = FakeTextGenerator().generate(prompt)
     assert isinstance(text, str) and text.strip()
-    assert "현재 상태는 재실" in text
-    assert "재실 확률은 82.0%입니다" in text
+    assert "현재 상태는 재실" not in text
+    assert "재실 확률은 82.0%입니다" not in text
     assert "높습니다" not in text
     assert "door_reset" not in text
     assert "디코드" not in text
     assert "\n" not in text
-    assert "문 열림 이벤트에서 귀가 1건, 외출 0건" in text
+    assert "문 열림 이벤트에서 귀가 1건, 외출 0건" not in text
     assert "[참고] Ground truth와 비교했을 때 재실 판단 정확도는 97.0%" in text
     assert "AUROC" not in text
 

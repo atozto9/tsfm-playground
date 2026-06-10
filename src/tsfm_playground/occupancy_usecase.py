@@ -338,17 +338,10 @@ def _stream_live(
             yield ("final", {"response": response})
 
 
-def _describe(status_label: str, result: Any) -> str:
+def _describe(_status_label: str, result: Any) -> str:
     metrics_raw = result.metrics
-    confidence = result.confidence * 100
-    enter = sum(1 for item in result.events if item.get("event") == "enter")
-    leave = sum(1 for item in result.events if item.get("event") == "leave")
     accuracy = metrics_raw.get("occupancy_accuracy", 0.0) * 100
-    return (
-        f"현재 상태는 {status_label}이며, 재실 확률은 {confidence:.1f}%입니다. "
-        f"문 열림 이벤트에서 귀가 {enter}건, 외출 {leave}건이 감지되었습니다. "
-        f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy:.1f}%입니다."
-    )
+    return f"[참고] Ground truth와 비교했을 때 재실 판단 정확도는 {accuracy:.1f}%입니다."
 
 
 def _metric(
