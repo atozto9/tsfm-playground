@@ -471,7 +471,7 @@ def test_usecases_lists_demo_scenarios(client):
     capabilities = {item["id"]: item for item in body["usecases"]}
     assert capabilities["occupancy_classification"]["title"] == "재실/부재 분류"
     assert capabilities["occupancy_classification"]["summary"] == (
-        "다중 센서 임베딩을 기반으로 재실/부재과 귀가/외출 여부를 추정합니다."
+        "다중 센서 임베딩을 기반으로 재실/부재와 귀가/외출 여부를 추정합니다."
     )
     assert capabilities["occupancy_classification"]["requires_forecast"] is False
     assert capabilities["occupancy_classification"]["llm_description"] is True

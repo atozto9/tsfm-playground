@@ -24,7 +24,7 @@ from .schemas import (
 
 USECASE_ID = "occupancy_classification"
 OCCUPANCY_USECASE_TITLE = "재실/부재 분류"
-OCCUPANCY_USECASE_SUMMARY = "다중 센서 임베딩을 기반으로 재실/부재과 귀가/외출 여부를 추정합니다."
+OCCUPANCY_USECASE_SUMMARY = "다중 센서 임베딩을 기반으로 재실/부재와 귀가/외출 여부를 추정합니다."
 _EVENT_DISPLAY = {"enter": "귀가", "leave": "외출"}
 
 
