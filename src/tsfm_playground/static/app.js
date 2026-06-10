@@ -6578,7 +6578,7 @@ function renderOccupancyControls(response) {
   readout.className = "occupancy-playback-time";
   pbRow.appendChild(readout);
 
-  host.appendChild(pbRow);
+  host.insertBefore(pbRow, host.firstChild);
 
   // --- Unified "\ubcf4\uae30 \uc635\uc158" (view options) box: input sensors + GT toggles ---
   const opts = document.createElement("div");

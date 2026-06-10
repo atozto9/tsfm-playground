@@ -3086,18 +3086,28 @@ label textarea {
 .occupancy-region.is-ready .occupancy-chart { opacity: 0.45; }
 .occupancy-region.is-ready .occupancy-region-stats,
 .occupancy-region.is-ready .occupancy-expand-btn { opacity: 0.5; }
-/* P9-M1: pair the LIVE status card + Input Series card side-by-side (50/50); rest stays full-width below. */
-/* Top row: the LIVE status hero (LEFT) + the TSFM occupancy-prediction card (RIGHT), side by side. */
+/* Top row: the TSFM occupancy-prediction card + playback (LEFT) and status/narrative (RIGHT). */
 .occupancy-topgrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(480px, 1.18fr) minmax(300px, 0.82fr);
   gap: 10px;
   align-items: start;
 }
-.occupancy-topgrid > .occupancy-status-card { margin: 0; display: flex; flex-direction: column; }
-.occupancy-topgrid > .occupancy-follow-card { margin: 0; height: 100%; }
-/* before a run the status card is hidden -> the follow card spans the full width */
-.occupancy-topgrid:has(> .occupancy-status-card[hidden]) { grid-template-columns: 1fr; }
+.occupancy-main-panel,
+.occupancy-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.occupancy-main-panel > .occupancy-follow-card,
+.occupancy-side-panel > .occupancy-status-card {
+  margin: 0;
+}
+.occupancy-side-panel > .occupancy-status-card {
+  display: flex;
+  flex-direction: column;
+}
 /* narrow viewports: stack rather than squeeze the dense cards */
 @media (max-width: 1100px) { .occupancy-topgrid { grid-template-columns: 1fr; } }
 
@@ -3491,15 +3501,13 @@ label textarea {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
-/* staggered first-paint: the region assembles head -> pair -> controls -> chart */
+/* staggered first-paint: the region assembles head -> pair -> chart */
 .occupancy-region > .occupancy-region-head,
 .occupancy-region > .occupancy-topgrid,
-.occupancy-region > .occupancy-controls-host,
 .occupancy-region > .occupancy-chart {
   animation: occ-rise 0.42s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 .occupancy-region > .occupancy-topgrid { animation-delay: 60ms; }
-.occupancy-region > .occupancy-controls-host { animation-delay: 120ms; }
 .occupancy-region > .occupancy-chart { animation-delay: 180ms; }
 @keyframes occ-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 /* loading shimmer for the input sensor list before /sensors lands */
@@ -3524,9 +3532,24 @@ label textarea {
 }
 .occupancy-controls-host {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+.occupancy-main-panel .occupancy-playback {
+  order: -1;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.occupancy-main-panel .occupancy-speed-wrap {
+  justify-self: end;
+}
+.occupancy-main-panel .occupancy-playback-scrub,
+.occupancy-main-panel .occupancy-playback-time {
+  grid-column: 1 / -1;
+}
+.occupancy-main-panel .occupancy-playback-time {
+  text-align: left;
 }
 .occupancy-region--expanded {
   position: fixed;
@@ -3544,7 +3567,6 @@ label textarea {
 .occupancy-region--expanded > .occupancy-description,
 .occupancy-region--expanded > .occupancy-status-card,
 .occupancy-region--expanded > .occupancy-input,
-.occupancy-region--expanded > .occupancy-controls-host,
 .occupancy-region--expanded > .occupancy-inspect { flex: 0 0 auto; }
 .occupancy-region--expanded > .occupancy-chart { flex: 1 1 auto; min-height: 320px; }
 .occupancy-playback {
@@ -3828,7 +3850,11 @@ label textarea {
 .occupancy-input-list .series-item { grid-template-columns: 10px minmax(0, 1fr); padding: 6px 10px; }
 .occupancy-input-list .series-swatch { height: 20px; }
 .occupancy-input-chart { min-height: 200px; }
-/* LLM narrative for occupancy -- reuses .usecase-description 1:1; lives below the LIVE/Input pair, hidden
-   until populated (the committed demo shows the deterministic text; an LLM only rewrites it later). */
-.occupancy-description { padding: 2px 0 0; }
+/* LLM narrative for occupancy: lives in the right evidence column below the live status card. */
+.occupancy-description {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #d0d7e2);
+  border-radius: 8px;
+  background: var(--panel-bg, #fff);
+}
 .occupancy-description[hidden] { display: none; }

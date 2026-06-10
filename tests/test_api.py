@@ -80,13 +80,13 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260610-temperature-realtime-layout" in resp.text
-    assert "forecast_utils.js?v=20260610-temperature-realtime-layout" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260610-temperature-realtime-layout" in resp.text
-    assert "occupancy_probability_demo.js?v=20260610-temperature-realtime-layout" in resp.text
-    assert "app.js?v=20260610-temperature-realtime-layout" in resp.text
+    assert "app.css?v=20260610-occupancy-layout" in resp.text
+    assert "forecast_utils.js?v=20260610-occupancy-layout" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260610-occupancy-layout" in resp.text
+    assert "occupancy_probability_demo.js?v=20260610-occupancy-layout" in resp.text
+    assert "app.js?v=20260610-occupancy-layout" in resp.text
     assert (
-        "temperature_anomaly_playback_utils.js?v=20260610-temperature-realtime-layout"
+        "temperature_anomaly_playback_utils.js?v=20260610-occupancy-layout"
         in resp.text
     )
     assert 'id="forecast-controls-details"' in resp.text
@@ -94,10 +94,18 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260610-temperature-realtime-layout" in resp.text
+    assert "occupancy_utils.js?v=20260610-occupancy-layout" in resp.text
     assert 'id="occupancy-region"' in resp.text
+    assert 'class="occupancy-main-panel"' in resp.text
+    assert 'class="occupancy-side-panel"' in resp.text
     assert 'id="occupancy-status-card"' in resp.text
     assert 'id="occupancy-follow-card"' in resp.text
+    assert resp.text.index('id="occupancy-follow-card"') < resp.text.index(
+        'id="occupancy-controls-host"'
+    )
+    assert resp.text.index('id="occupancy-status-card"') < resp.text.index(
+        'id="occupancy-description"'
+    )
     assert 'id="occupancy-follow-toggle"' not in resp.text
     assert 'id="occupancy-follow-gt"' in resp.text
     assert "GT 재실 구간" in resp.text
@@ -132,6 +140,12 @@ def test_app_css_preserves_hidden_controls(client):
         ".occupancy-region {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n"
         "  min-width: 0;\n  max-width: 100%;\n  overflow: hidden;"
     ) in resp.text
+    assert ".occupancy-topgrid {\n  display: grid;" in resp.text
+    assert "grid-template-columns: minmax(480px, 1.18fr) minmax(300px, 0.82fr);" in resp.text
+    assert ".occupancy-main-panel,\n.occupancy-side-panel {\n  display: flex;" in resp.text
+    assert ".occupancy-main-panel .occupancy-playback {\n  order: -1;" in resp.text
+    assert "grid-template-columns: auto minmax(0, 1fr);" in resp.text
+    assert ".occupancy-side-panel > .occupancy-status-card {\n  display: flex;" in resp.text
     assert "grid-template-columns: auto auto minmax(220px, 1fr) minmax(260px, 360px);" in resp.text
     assert (
         ".occupancy-playback-time {\n"
@@ -282,6 +296,7 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert "센서 선택 변경됨 · Run Usecase를 누르면 반영됩니다." in resp.text
     assert "occupancy-decode-seg" in resp.text
     assert "occupancy-decode-chip" in resp.text
+    assert "host.insertBefore(pbRow, host.firstChild);" in resp.text
     assert "const lab = code === 2" in resp.text
     assert ': "None";' in resp.text
     assert "usecase-description-note-label" in resp.text

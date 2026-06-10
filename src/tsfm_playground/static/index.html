@@ -4,16 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>tsfm-playground</title>
-  <link rel="stylesheet" href="app.css?v=20260610-temperature-realtime-layout" />
+  <link rel="stylesheet" href="app.css?v=20260610-occupancy-layout" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="forecast_utils.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="occupancy_utils.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="occupancy_playback_utils.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="temperature_anomaly_playback_utils.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="occupancy_temperature_1_demo.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="occupancy_probability_demo.js?v=20260610-temperature-realtime-layout" defer></script>
-  <script src="app.js?v=20260610-temperature-realtime-layout" defer></script>
+  <script src="forecast_utils.js?v=20260610-occupancy-layout" defer></script>
+  <script src="occupancy_utils.js?v=20260610-occupancy-layout" defer></script>
+  <script src="occupancy_playback_utils.js?v=20260610-occupancy-layout" defer></script>
+  <script src="temperature_anomaly_playback_utils.js?v=20260610-occupancy-layout" defer></script>
+  <script src="occupancy_temperature_1_demo.js?v=20260610-occupancy-layout" defer></script>
+  <script src="occupancy_probability_demo.js?v=20260610-occupancy-layout" defer></script>
+  <script src="app.js?v=20260610-occupancy-layout" defer></script>
 </head>
 <body>
   <main class="workbench">
@@ -65,67 +65,71 @@
                   aria-pressed="false">확대</button>
         </div>
         <div class="occupancy-topgrid">
-          <div id="occupancy-status-card" class="occupancy-status-card" hidden></div>
-          <section id="occupancy-follow-card" class="occupancy-follow-card" hidden
-                   aria-label="TSFM 기반 재실 예측">
-            <div class="occupancy-follow-head">
-              <div class="occupancy-follow-titles">
-                <h3 class="occupancy-follow-title">TSFM 기반 재실 예측</h3>
-                <span class="occupancy-follow-sub">실시간 재실/부재 모델 예측</span>
-              </div>
-              <span id="occupancy-follow-pill" class="occupancy-follow-pill is-idle">◌ 대기</span>
-            </div>
-            <div class="occupancy-follow-toolbar">
-              <label class="occupancy-follow-gt" title="파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다.">
-                <input type="checkbox" id="occupancy-follow-gt" checked /><span>정답 표시</span>
-              </label>
-              <span class="occupancy-follow-gt-legend" aria-label="하늘색 음영은 GT 재실 구간입니다.">
-                <span class="occ-gt-swatch" aria-hidden="true"></span><span>GT 재실 구간</span>
-              </span>
-            </div>
-            <div class="occupancy-follow-windows">
-              <div class="occupancy-follow-win">
-                <div class="occupancy-follow-win-head">
-                  <span>재실 확률</span>
-                  <span id="occ-follow-prob-val" class="occupancy-follow-val">--</span>
+          <div class="occupancy-main-panel">
+            <section id="occupancy-follow-card" class="occupancy-follow-card" hidden
+                     aria-label="TSFM 기반 재실 예측">
+              <div class="occupancy-follow-head">
+                <div class="occupancy-follow-titles">
+                  <h3 class="occupancy-follow-title">TSFM 기반 재실 예측</h3>
+                  <span class="occupancy-follow-sub">실시간 재실/부재 모델 예측</span>
                 </div>
-                <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
-                  <g id="occ-follow-prob-gt" class="occ-spark-gt"></g>
-                  <line class="occ-spark-guide" x1="0" y1="15" x2="93" y2="15" />
-                  <line class="occ-now-line" x1="93" y1="0" x2="93" y2="30" />
-                  <path id="occ-follow-prob-path" class="occ-spark-path occ-spark-prob" />
-                  <rect class="occ-future-veil" x="93" y="0" width="7" height="30" />
-                  <line id="occ-follow-prob-now-halo" class="occ-now-halo" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
-                  <line id="occ-follow-prob-now" class="occ-now-dot" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
-                </svg>
+                <span id="occupancy-follow-pill" class="occupancy-follow-pill is-idle">◌ 대기</span>
               </div>
-              <div class="occupancy-follow-win">
-                <div class="occupancy-follow-win-head">
-                  <span>귀가/외출 확률</span>
-                  <span class="occupancy-follow-legend"><i class="occ-lg-enter"></i>귀가<i class="occ-lg-leave"></i>외출</span>
+              <div class="occupancy-follow-toolbar">
+                <label class="occupancy-follow-gt" title="파란 음영은 정답 기준 재실 구간을 재실 확률 행에 표시합니다.">
+                  <input type="checkbox" id="occupancy-follow-gt" checked /><span>정답 표시</span>
+                </label>
+                <span class="occupancy-follow-gt-legend" aria-label="하늘색 음영은 GT 재실 구간입니다.">
+                  <span class="occ-gt-swatch" aria-hidden="true"></span><span>GT 재실 구간</span>
+                </span>
+              </div>
+              <div class="occupancy-follow-windows">
+                <div class="occupancy-follow-win">
+                  <div class="occupancy-follow-win-head">
+                    <span>재실 확률</span>
+                    <span id="occ-follow-prob-val" class="occupancy-follow-val">--</span>
+                  </div>
+                  <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
+                    <g id="occ-follow-prob-gt" class="occ-spark-gt"></g>
+                    <line class="occ-spark-guide" x1="0" y1="15" x2="93" y2="15" />
+                    <line class="occ-now-line" x1="93" y1="0" x2="93" y2="30" />
+                    <path id="occ-follow-prob-path" class="occ-spark-path occ-spark-prob" />
+                    <rect class="occ-future-veil" x="93" y="0" width="7" height="30" />
+                    <line id="occ-follow-prob-now-halo" class="occ-now-halo" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
+                    <line id="occ-follow-prob-now" class="occ-now-dot" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
+                  </svg>
                 </div>
-                <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
-                  <g id="occ-follow-event-gt" class="occ-spark-gt"></g>
-                  <line class="occ-now-line" x1="93" y1="0" x2="93" y2="30" />
-                  <path id="occ-follow-enter-path" class="occ-spark-path occ-spark-enter" />
-                  <path id="occ-follow-leave-path" class="occ-spark-path occ-spark-leave" />
-                  <rect class="occ-future-veil" x="93" y="0" width="7" height="30" />
-                  <line id="occ-follow-enter-now" class="occ-now-dot occ-now-enter" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
-                  <line id="occ-follow-leave-now" class="occ-now-dot occ-now-leave" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
-                </svg>
-              </div>
-              <div class="occupancy-follow-win occupancy-follow-sensorwin">
-                <div class="occupancy-follow-win-head">
-                  <span>입력 센서 값</span>
-                  <span id="occ-follow-sensor-count" class="occupancy-follow-legend">--</span>
+                <div class="occupancy-follow-win">
+                  <div class="occupancy-follow-win-head">
+                    <span>귀가/외출 확률</span>
+                    <span class="occupancy-follow-legend"><i class="occ-lg-enter"></i>귀가<i class="occ-lg-leave"></i>외출</span>
+                  </div>
+                  <svg class="occupancy-follow-spark" viewBox="0 0 100 30" preserveAspectRatio="none">
+                    <g id="occ-follow-event-gt" class="occ-spark-gt"></g>
+                    <line class="occ-now-line" x1="93" y1="0" x2="93" y2="30" />
+                    <path id="occ-follow-enter-path" class="occ-spark-path occ-spark-enter" />
+                    <path id="occ-follow-leave-path" class="occ-spark-path occ-spark-leave" />
+                    <rect class="occ-future-veil" x="93" y="0" width="7" height="30" />
+                    <line id="occ-follow-enter-now" class="occ-now-dot occ-now-enter" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
+                    <line id="occ-follow-leave-now" class="occ-now-dot occ-now-leave" x1="100" y1="15" x2="100" y2="15" visibility="hidden" />
+                  </svg>
                 </div>
-                <div id="occ-follow-sensor-rows" class="occupancy-follow-sensor-rows"></div>
+                <div class="occupancy-follow-win occupancy-follow-sensorwin">
+                  <div class="occupancy-follow-win-head">
+                    <span>입력 센서 값</span>
+                    <span id="occ-follow-sensor-count" class="occupancy-follow-legend">--</span>
+                  </div>
+                  <div id="occ-follow-sensor-rows" class="occupancy-follow-sensor-rows"></div>
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+            <div id="occupancy-controls-host" class="occupancy-controls-host"></div>
+          </div>
+          <aside class="occupancy-side-panel" aria-label="재실/부재 현재 상태와 설명">
+            <div id="occupancy-status-card" class="occupancy-status-card" hidden></div>
+            <div id="occupancy-description" class="usecase-description occupancy-description" hidden></div>
+          </aside>
         </div>
-        <div id="occupancy-description" class="usecase-description occupancy-description" hidden></div>
-        <div id="occupancy-controls-host" class="occupancy-controls-host"></div>
         <button type="button" id="occupancy-timeline-toggle" class="occupancy-timeline-toggle"
                 aria-expanded="false" aria-controls="occupancy-chart">
           <span class="occ-tl-caret" aria-hidden="true">▸</span><span>전체 타임라인 보기</span>
