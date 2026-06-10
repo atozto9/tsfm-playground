@@ -80,13 +80,13 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="quantiles-label"' in resp.text
     assert 'id="context-mode-label"' in resp.text
 
-    assert "app.css?v=20260611-occupancy-align2" in resp.text
-    assert "forecast_utils.js?v=20260611-occupancy-align2" in resp.text
-    assert "occupancy_temperature_1_demo.js?v=20260611-occupancy-align2" in resp.text
-    assert "occupancy_probability_demo.js?v=20260611-occupancy-align2" in resp.text
-    assert "app.js?v=20260611-occupancy-align2" in resp.text
+    assert "app.css?v=20260611-occupancy-align3" in resp.text
+    assert "forecast_utils.js?v=20260611-occupancy-align3" in resp.text
+    assert "occupancy_temperature_1_demo.js?v=20260611-occupancy-align3" in resp.text
+    assert "occupancy_probability_demo.js?v=20260611-occupancy-align3" in resp.text
+    assert "app.js?v=20260611-occupancy-align3" in resp.text
     assert (
-        "temperature_anomaly_playback_utils.js?v=20260611-occupancy-align2"
+        "temperature_anomaly_playback_utils.js?v=20260611-occupancy-align3"
         in resp.text
     )
     assert 'id="forecast-controls-details"' in resp.text
@@ -94,7 +94,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert "occupancy_utils.js?v=20260611-occupancy-align2" in resp.text
+    assert "occupancy_utils.js?v=20260611-occupancy-align3" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'class="occupancy-main-panel"' in resp.text
     assert 'class="occupancy-side-panel"' in resp.text

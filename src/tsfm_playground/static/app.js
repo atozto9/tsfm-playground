@@ -6421,8 +6421,10 @@ function setupOccupancyExpand() {
       if (on) {
         chart.dataset.savedMinHeight = chart.style.minHeight || "";
         chart.style.minHeight = "";
+        chart.style.height = "";          // expanded: the flex column owns the (definite) height
       } else {
         chart.style.minHeight = chart.dataset.savedMinHeight || "";
+        chart.style.height = chart.dataset.savedMinHeight || "";   // collapse: re-pin the fixed anchor
       }
     }
     if (window.Plotly && chart && typeof requestAnimationFrame === "function") {
@@ -7015,6 +7017,12 @@ function renderOccupancyChart(response) {
       chartEl.dataset.savedMinHeight = wouldBe;   // expanded: CSS flex owns the height; just track for collapse
     } else {
       chartEl.style.minHeight = wouldBe;
+      // FIXED height, not only a min floor: with min-height alone the container height is content-driven
+      // UPWARD, so any transient svg overshoot (open-mid-playback: the rAF Plots.resize races the per-frame
+      // relayout/restyle) gets adopted by the container and baked in by the next resize — a monotonic
+      // downward ratchet (the vertical twin of the 529bcfc widening). Pinning height = row-count px makes
+      // every Plotly size computation converge to the same anchor.
+      chartEl.style.height = wouldBe;
     }
   }
   plot(
