@@ -264,6 +264,37 @@ test("buildTemperatureAnomalyUsecaseRequest creates a non-forecast payload", () 
   });
 });
 
+test("buildTemperatureAnomalyUsecaseRequest syncs min breach into temperature context", () => {
+  const staleContext = {
+    anomaly_inference: { enabled: true, min_breach_c: 0.2 },
+    detection: { method: "sliding_context_quantile_band", min_breach_c: 0.2 },
+  };
+  const request = utils.buildTemperatureAnomalyUsecaseRequest(
+    [
+      {
+        id: "living",
+        name: "temperature_living",
+        values: [21.5, 21.5, 21.5, 21.5, 21.5, 19.7],
+        enabled: true,
+      },
+    ],
+    {
+      targetStartIndex: 5,
+      targetEndIndex: 6,
+      contextLength: 5,
+      quantiles: [0.01, 0.5, 0.99],
+      minBreachC: 999,
+      targetSeriesId: "living",
+      temperatureContext: staleContext,
+    },
+  );
+
+  assert.equal(request.min_breach_c, 999);
+  assert.equal(request.temperature_context.anomaly_inference.min_breach_c, 999);
+  assert.equal(request.temperature_context.detection.min_breach_c, 999);
+  assert.equal(staleContext.anomaly_inference.min_breach_c, 0.2);
+});
+
 test("resolveContextSpec rejects out-of-bounds ranges", () => {
   const resolved = utils.resolveContextSpec(
     [{ id: "a", values: [1, 2, 3], enabled: true }],

@@ -271,6 +271,23 @@
     }
   }
 
+  function plainObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function temperatureContextWithMinBreach(context, minBreachC) {
+    const base = plainObject(context) ? { ...context } : {};
+    if (!Number.isFinite(minBreachC) || minBreachC < 0) return base;
+    ["anomaly_inference", "detection"].forEach((key) => {
+      if (!plainObject(base[key])) return;
+      base[key] = {
+        ...base[key],
+        min_breach_c: minBreachC,
+      };
+    });
+    return base;
+  }
+
   function toInteger(value, label, options = {}) {
     const raw = String(value == null ? "" : value).trim();
     if (!raw) {
@@ -1432,6 +1449,10 @@
     const modelOptions = { ...(options.modelOptions || {}) };
     delete modelOptions.temperature_context;
     const minBreachC = Number(options.minBreachC);
+    const temperatureContext = temperatureContextWithMinBreach(
+      options.temperatureContext,
+      minBreachC,
+    );
     const request = {
       series: selected.map((item) => {
         const out = {
@@ -1450,7 +1471,7 @@
       quantiles: options.quantiles,
       target_series_id: seriesKey(target),
       target_series_name: target.name || "",
-      temperature_context: options.temperatureContext || {},
+      temperature_context: temperatureContext,
       model_options: modelOptions,
     };
     if (Number.isFinite(minBreachC) && minBreachC >= 0) request.min_breach_c = minBreachC;
