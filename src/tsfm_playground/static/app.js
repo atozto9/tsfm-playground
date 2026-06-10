@@ -5510,13 +5510,13 @@ function renderPowerCumulativeGraph(summary, mode = state.powerChartMode) {
   root.className = "power-cumulative-graph";
 
   const svg = svgNode("svg", {
-    viewBox: "0 0 360 178",
+    viewBox: "0 0 360 104",
     role: "img",
     "aria-label": chartMode === "cumulative"
       ? "월 누적 전력 사용량 그래프"
       : "월 일별 전력 사용량 그래프",
   });
-  const box = { left: 36, top: 14, width: 314, height: 126 };
+  const box = { left: 36, top: 10, width: 314, height: 62 };
   const maxKwh = Math.max(1, Number(chart.max_kwh) || 1);
   [0, 0.5, 1].forEach((ratio) => {
     const y = box.top + ((1 - ratio) * box.height);
@@ -5572,13 +5572,13 @@ function renderPowerCumulativeGraph(summary, mode = state.powerChartMode) {
   const xStart = svgNode("text", {
     class: "power-cumulative-axis-label",
     x: box.left,
-    y: 166,
+    y: 96,
   });
   xStart.textContent = "1일";
   const xEnd = svgNode("text", {
     class: "power-cumulative-axis-label",
     x: box.left + box.width,
-    y: 166,
+    y: 96,
     "text-anchor": "end",
   });
   xEnd.textContent = `${chart.max_day}일`;

@@ -851,6 +851,7 @@ textarea {
 
 .power-month-head {
   flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 .power-chart-controls {
@@ -902,7 +903,7 @@ textarea {
 
 .power-month-panel,
 .temperature-anomaly-panel {
-  gap: 10px;
+  gap: 8px;
 }
 
 .power-month-title,
@@ -1238,39 +1239,42 @@ textarea {
 
 .power-cumulative-graph {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 6px 0 2px;
+  padding: 2px 0 0;
 }
 
 .power-cumulative-graph svg {
   display: block;
   width: 100%;
   height: auto;
-  min-height: 148px;
+  min-height: 88px;
   overflow: visible;
 }
 
 .power-cumulative-grid {
   stroke: var(--chart-grid);
-  stroke-width: 1;
+  stroke-width: 0.75;
+  vector-effect: non-scaling-stroke;
 }
 
 .power-cumulative-axis,
 .power-cumulative-current-day {
   stroke: var(--border-strong);
-  stroke-width: 1;
+  stroke-width: 0.85;
+  vector-effect: non-scaling-stroke;
 }
 
 .power-cumulative-current-day {
-  stroke-dasharray: 3 4;
+  stroke-dasharray: 2 3;
 }
 
 .power-cumulative-line {
   fill: none;
-  stroke-width: 2.4;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 
 .power-cumulative-interval {
@@ -1280,7 +1284,8 @@ textarea {
 
 .power-cumulative-dot {
   fill: var(--panel-bg);
-  stroke-width: 2;
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
 }
 
 .power-cumulative-observed {
@@ -1305,15 +1310,15 @@ textarea {
 .power-cumulative-axis-label {
   fill: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 9px;
 }
 
 .power-cumulative-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 4px 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .power-cumulative-legend-item {
@@ -1325,7 +1330,7 @@ textarea {
 
 .power-cumulative-swatch {
   display: inline-block;
-  width: 14px;
+  width: 12px;
   height: 0;
   border-top: 2px solid currentColor;
 }
@@ -1345,8 +1350,8 @@ textarea {
 }
 
 .power-cumulative-swatch.power-cumulative-interval {
-  width: 14px;
-  height: 8px;
+  width: 12px;
+  height: 7px;
   border: 1px solid color-mix(in srgb, var(--ok) 55%, var(--border));
   background: var(--chart-band);
 }
