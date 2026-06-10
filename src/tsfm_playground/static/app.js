@@ -6665,7 +6665,7 @@ async function runForecast() {
 
 async function runPrimaryAction() {
   if (isTemperatureAnomalyMode()) {
-    await runSelectedUsecase();
+    await runSelectedUsecase({ llm: false });
     return;
   }
   await runForecast();
@@ -6835,12 +6835,12 @@ function handleUsecaseStreamEvent(event) {
   }
 }
 
-async function runUsecaseWithStream(usecaseId, body) {
+async function runUsecaseWithStream(usecaseId, body, options = {}) {
   let basePath;
   let requestQuery = "";
   if (usecaseId === "temperature_anomaly") {
     basePath = "/api/usecases/temperature_anomaly/infer";
-    requestQuery = "?llm=false";
+    requestQuery = options.llm === false ? "?llm=false" : "";
   } else if (usecaseId === "occupancy_classification") {
     basePath = "/api/usecases/occupancy_classification/infer";
   } else {
@@ -7286,7 +7286,7 @@ function buildOccupancyUsecaseRequest() {
   };
 }
 
-async function runSelectedUsecase() {
+async function runSelectedUsecase(options = {}) {
   const usecase = activeUsecase();
   if (!usecase) {
     setStatus("No usecase selected.", "err");
@@ -7324,7 +7324,9 @@ async function runSelectedUsecase() {
     state.lastUsecaseResponse = null;
     state.lastResponse = null;
     state.occStream = null;  // P15-M1: drop any stale stream from a prior run before this one starts
-    const streamResult = await runUsecaseWithStream(usecase.id, body);
+    const streamResult = await runUsecaseWithStream(usecase.id, body, {
+      llm: options.llm !== false,
+    });
     if (state.lastUsecaseResponse) {
       setStatus(
         streamResult?.llmTimedOut ? "usecase done · LLM timeout" : "usecase done",

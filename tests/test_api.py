@@ -346,6 +346,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "buildTemperatureAnomalyUsecaseRequest" in resp.text
     assert "/api/usecases/temperature_anomaly/infer" in resp.text
     assert "?llm=false" in resp.text
+    assert "await runSelectedUsecase({ llm: false })" in resp.text
+    assert 'requestQuery = options.llm === false ? "?llm=false" : ""' in resp.text
+    assert "llm: options.llm !== false" in resp.text
     assert "Anomaly Detection" in resp.text
     assert "Run Detection" in resp.text
     assert "runPrimaryAction" in resp.text
