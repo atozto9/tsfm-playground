@@ -33,6 +33,19 @@ from .temperature_prompt import build_temperature_llm_prompt
 
 USECASES = [
     UsecaseInfo(
+        id="power_tax_forecast",
+        title="전력 사용량 예측",
+        kind="forecasting",
+        summary="전력 사용량을 예측하고 월간 전기 요금 및 누진 구간 정보를 제공합니다.",
+        required_series=["daily_kwh"],
+        text_description=(
+            "forecasting + text description 슬롯입니다. 예측값과 누진 구간 규칙을 먼저 "
+            "계산한 뒤, LLM이 붙을 위치에 설명 문장을 생성합니다."
+        ),
+        requires_forecast=True,
+        llm_description=True,
+    ),
+    UsecaseInfo(
         id="occupancy_classification",
         title=OCCUPANCY_USECASE_TITLE,
         kind="classification",
@@ -51,19 +64,6 @@ USECASES = [
             "슬롯입니다. 재실 확률과 귀가·외출 이벤트를 추정하고, 예시 "
             "아티팩트로 모델 없이도 실행됩니다."
         ),
-        llm_description=True,
-    ),
-    UsecaseInfo(
-        id="power_tax_forecast",
-        title="전력 사용량 예측",
-        kind="forecasting",
-        summary="전력 사용량을 예측하고 월간 전기 요금 및 누진 구간 정보를 제공합니다.",
-        required_series=["daily_kwh"],
-        text_description=(
-            "forecasting + text description 슬롯입니다. 예측값과 누진 구간 규칙을 먼저 "
-            "계산한 뒤, LLM이 붙을 위치에 설명 문장을 생성합니다."
-        ),
-        requires_forecast=True,
         llm_description=True,
     ),
     UsecaseInfo(

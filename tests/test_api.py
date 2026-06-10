@@ -67,7 +67,7 @@ def test_index_serves_forecast_workbench(client):
         'id="controls-title"'
     )
     assert "TSFM Usecase Demo" in resp.text
-    assert "Classification · Forecasting · Anomaly Detection" in resp.text
+    assert "Forecasting · Classification · Anomaly Detection" in resp.text
     assert 'id="runtime-label"' in resp.text
     assert 'id="forecast-horizon-field"' in resp.text
     assert 'id="quantiles-label"' in resp.text
@@ -533,13 +533,13 @@ def test_usecases_lists_demo_scenarios(client):
     assert resp.status_code == 200
     body = resp.json()
     assert [item["id"] for item in body["usecases"]] == [
-        "occupancy_classification",
         "power_tax_forecast",
+        "occupancy_classification",
         "temperature_anomaly",
     ]
     assert [item["kind"] for item in body["usecases"]] == [
-        "classification",
         "forecasting",
+        "classification",
         "anomaly",
     ]
     capabilities = {item["id"]: item for item in body["usecases"]}
