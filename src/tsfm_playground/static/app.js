@@ -6317,6 +6317,8 @@ function renderTemperatureAnomalyPanel(response, options = {}) {
   const inputEvents = Array.isArray(response.events)
     ? response.events.filter((event) => event.source === "input_context")
     : [];
+  const isRealtimePlayback =
+    options.playback === true && selectedTemperatureAnomalyView() === "realtime";
   const panel = document.createElement("div");
   panel.className = "temperature-anomaly-panel";
   const head = document.createElement("div");
@@ -6327,12 +6329,14 @@ function renderTemperatureAnomalyPanel(response, options = {}) {
   head.append(title, renderStatusBadge("event-severity", response.status, responseStatusReason(response)));
   panel.appendChild(head);
 
-  const meta = document.createElement("div");
-  meta.className = "temperature-anomaly-meta";
-  meta.textContent = temperatureAnomalySummary(assessment);
-  panel.appendChild(meta);
+  if (!isRealtimePlayback) {
+    const meta = document.createElement("div");
+    meta.className = "temperature-anomaly-meta";
+    meta.textContent = temperatureAnomalySummary(assessment);
+    panel.appendChild(meta);
+  }
 
-  if (options.playback === true && selectedTemperatureAnomalyView() === "realtime") {
+  if (isRealtimePlayback) {
     panel.appendChild(renderTemperatureRealtimePane(assessment, chart));
     initTemperaturePlayback(response, assessment, chart, panel);
   } else {

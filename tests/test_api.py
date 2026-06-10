@@ -535,6 +535,12 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "segment_llm_done" in resp.text
     assert "renderTemperatureAnomalyPanel(response, { playback: true })" in resp.text
     assert "renderTemperatureRealtimePane" in resp.text
+    assert "const isRealtimePlayback =" in resp.text
+    assert (
+        'options.playback === true && selectedTemperatureAnomalyView() === "realtime";'
+        in resp.text
+    )
+    assert "if (!isRealtimePlayback) {" in resp.text
     assert "appendTemperatureSummaryContent" in resp.text
     assert "TEMPERATURE_SEGMENT_MODE_VISIBLE = false" in resp.text
     assert "TEMPERATURE_DEFAULT_ANOMALY_VIEW = TEMPERATURE_SEGMENT_MODE_VISIBLE" in resp.text
