@@ -309,6 +309,9 @@ def test_app_js_embeds_synthetic_temperature_demo(client):
     assert "contextMode: \"range\"" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_LENGTH = 512" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_TARGET_START = 1340" in resp.text
+    assert "OCCUPANCY_TEMPERATURE_1_TARGET_END = 1548" in resp.text
+    assert "defaultTemperatureTargetRangeForSeries" in resp.text
     assert "isOccupancyTemperature1Series" in resp.text
     assert "defaultTemperatureAnomalyContextLength" in resp.text
     assert "anomalyContextSizeTouched: false" in resp.text
@@ -409,9 +412,18 @@ def test_temperature_demo_sources_full_occupancy_temperature_1(client):
     assert len(values) == len(timestamps) == 1849
     assert values[0] == 25.02
     assert values[-1] == 25.64
+    assert values[1340] == 24.71
+    assert values[1454] == 30.05
+    assert values[1547] == 25.15
     assert datetime.fromtimestamp(float(timestamps[0]), timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%S"
     ) == "2026-04-20T15:14:50"
+    assert datetime.fromtimestamp(float(timestamps[1340]), timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    ) == "2026-04-25T04:19:50"
+    assert datetime.fromtimestamp(float(timestamps[1547]), timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    ) == "2026-04-25T20:59:50"
     assert datetime.fromtimestamp(float(timestamps[-1]), timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%S"
     ) == "2026-04-26T21:21:41"

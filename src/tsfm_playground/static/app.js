@@ -572,6 +572,8 @@ const TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END;
 const TEMPERATURE_ANOMALY_DEFAULT_CONTEXT_LENGTH = 192;
 const TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.2;
 const OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH = TEMPERATURE_DEMO_CONTEXT_LENGTH;
+const OCCUPANCY_TEMPERATURE_1_TARGET_START = 1340;
+const OCCUPANCY_TEMPERATURE_1_TARGET_END = 1548;
 const TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE = TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START;
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
 const TEMPERATURE_DEMO_START_TIMESTAMP = "2026-04-15T21:40:00";
@@ -1379,6 +1381,25 @@ function temperatureDemoTargetLength() {
   return Math.max(1, SYNTHETIC_TEMPERATURE_DEMO.living.length - TEMPERATURE_DEMO_TARGET_START);
 }
 
+function defaultTemperatureTargetRangeForSeries(series) {
+  if (isOccupancyTemperature1Series(series)) {
+    const length = series.values.length;
+    const startIndex = Math.max(
+      0,
+      Math.min(length - 1, OCCUPANCY_TEMPERATURE_1_TARGET_START),
+    );
+    const endIndex = Math.max(
+      startIndex + 1,
+      Math.min(length, OCCUPANCY_TEMPERATURE_1_TARGET_END),
+    );
+    return { startIndex, endIndex };
+  }
+  const targetLength = Math.min(temperatureDemoTargetLength(), series.values.length);
+  const endIndex = series.values.length;
+  const startIndex = Math.max(0, endIndex - targetLength);
+  return { startIndex, endIndex };
+}
+
 function setDefaultTemperatureTargetRangeForSeries(series) {
   if (
     !isTemperatureAnomalyMode()
@@ -1388,9 +1409,7 @@ function setDefaultTemperatureTargetRangeForSeries(series) {
   ) {
     return;
   }
-  const targetLength = Math.min(temperatureDemoTargetLength(), series.values.length);
-  const endIndex = series.values.length;
-  const startIndex = Math.max(0, endIndex - targetLength);
+  const { startIndex, endIndex } = defaultTemperatureTargetRangeForSeries(series);
   setTargetRange(
     { startIndex, endIndex },
     { applyContext: false, forceHorizon: true, usecaseId: "temperature_anomaly" },
