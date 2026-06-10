@@ -1,11 +1,11 @@
 // Fixed occupancy probability fixture paired with occupancy_temperature_1_demo.js.
-// Probabilities are dequantized from uint8 as value / 255 for deterministic realtime playback.
+// Probabilities are copied from the tmp.csv source snapshot for deterministic realtime playback.
 window.TSFMOccupancyProbabilityDemo = Object.freeze({
   schemaVersion: "occupancy_probability_demo.v1",
-  sourceId: "occupancy_probability_door_reset_all",
+  sourceId: "occupancy_probability_tmp_csv",
   name: "p_occupy",
   pairedTemperatureSourceId: "occupancy_temperature_1_demo",
-  source: {"houseId": "house_0000", "timeline": "occupancy_demo_artifacts/house_0000/timeline.parquet", "delta": "occupancy_demo_artifacts/house_0000/deltas_door_reset_all.parquet", "decodeMode": "door_reset", "combo": "all", "quantization": "uint8/255"},
+  source: {"houseId": "house_0000", "file": "tmp.csv", "valueColumn": "p_occupy"},
   timestamps: [
     "2026-04-20T15:14:50", "2026-04-20T15:24:50", "2026-04-20T15:29:50", "2026-04-20T15:34:50",
     "2026-04-20T15:39:50", "2026-04-20T15:44:50", "2026-04-20T15:49:50", "2026-04-20T15:54:50",

@@ -587,8 +587,9 @@ const OCCUPANCY_TEMPERATURE_1_TARGET_HORIZON =
 const OCCUPANCY_TEMPERATURE_1_CONTEXT_START =
   OCCUPANCY_TEMPERATURE_1_TARGET_START - OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH;
 const OCCUPANCY_TEMPERATURE_1_CONTEXT_END = OCCUPANCY_TEMPERATURE_1_TARGET_START;
-const OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID = "occupancy_probability_door_reset_all";
+const OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID = "occupancy_probability_tmp_csv";
 const OCCUPANCY_PROBABILITY_THRESHOLD = 0.5;
+const OCCUPANCY_PROBABILITY_TIME_MATCH_MAX_MS = 15 * 60 * 1000;
 const TEMPERATURE_ANOMALY_DEMO_CONTEXT_SIZE = TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START;
 const SYNTHETIC_TEMPERATURE_DEMO_SOURCE_ID = "synthetic_temperature_demo";
 const TEMPERATURE_DEMO_SOURCE_START_INDEX = 418;
@@ -2349,6 +2350,51 @@ function occupancyProbabilityDemoIsUsable() {
     && occupancyProbabilityDemo.timestamps.length === occupancyProbabilityDemo.pOccupy.length;
 }
 
+let occupancyProbabilityTimestampMsCache = null;
+
+function occupancyProbabilityTimestampMsValues() {
+  if (!occupancyProbabilityDemoIsUsable()) return [];
+  if (
+    !occupancyProbabilityTimestampMsCache
+    || occupancyProbabilityTimestampMsCache.source !== occupancyProbabilityDemo
+  ) {
+    occupancyProbabilityTimestampMsCache = {
+      source: occupancyProbabilityDemo,
+      matchCache: new Map(),
+      values: occupancyProbabilityDemo.timestamps.map((timestamp) => {
+        const ms = Date.parse(timestamp);
+        return Number.isFinite(ms) ? ms : null;
+      }),
+    };
+  }
+  return occupancyProbabilityTimestampMsCache.values;
+}
+
+function nearestOccupancyProbabilityIndexByTimestamp(timestamp) {
+  if (!timestamp) return null;
+  occupancyProbabilityTimestampMsValues();
+  const cache = occupancyProbabilityTimestampMsCache;
+  if (cache?.matchCache?.has(timestamp)) return cache.matchCache.get(timestamp);
+  const targetMs = Date.parse(timestamp);
+  if (!Number.isFinite(targetMs)) return null;
+  const values = cache?.values || [];
+  if (!values.length) return null;
+  let bestIndex = null;
+  let bestDistance = Infinity;
+  for (let index = 0; index < values.length; index += 1) {
+    const ms = values[index];
+    if (ms == null) continue;
+    const distance = Math.abs(ms - targetMs);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  }
+  const resolved = bestDistance <= OCCUPANCY_PROBABILITY_TIME_MATCH_MAX_MS ? bestIndex : null;
+  if (cache?.matchCache) cache.matchCache.set(timestamp, resolved);
+  return resolved;
+}
+
 function occupancyProbabilityEventType(index) {
   const name = String(occupancyProbabilityDemo?.yEventName?.[index] || "").toLowerCase();
   if (name.includes("enter")) return "enter";
@@ -2378,6 +2424,18 @@ function occupancyProbabilityAtIndex(index) {
     eventType: occupancyProbabilityEventType(index),
     eventLabel: occupancyProbabilityEventLabel(index),
   };
+}
+
+function occupancyProbabilityIndexForPoint(point) {
+  const byTimestamp = nearestOccupancyProbabilityIndexByTimestamp(point?.timestamp);
+  if (byTimestamp != null) return byTimestamp;
+  const index = Number(point?.index);
+  return Number.isInteger(index) ? index : null;
+}
+
+function occupancyProbabilityAtPoint(point) {
+  const index = occupancyProbabilityIndexForPoint(point);
+  return index == null ? null : occupancyProbabilityAtIndex(index);
 }
 
 function occupancyProbabilityTargetSummary(startIndex, endIndex) {
@@ -2505,20 +2563,30 @@ function applyTemperatureContextForSeries(series) {
   syncTemperatureEventControlsFromModelOptions();
 }
 
-function realtimeTemperatureModelOptions() {
-  return temperatureDemoModelOptions(occupancyTemperature1DemoContext(), {
+function defaultRealtimeTemperatureContext() {
+  const target = selectedTemperatureTargetSeries();
+  if (target?.temperatureContext) return target.temperatureContext;
+  return TEMPERATURE_SPIKE_CSV_DEMO.context;
+}
+
+function realtimeTemperatureModelOptions(context = defaultRealtimeTemperatureContext()) {
+  return temperatureDemoModelOptions(context, {
     disableInputEvents: true,
   });
 }
 
 function applyTemperatureRealtimeDefaults() {
   if (!isTemperatureAnomalyMode()) return;
-  const target = state.series.find(isOccupancyTemperature1Series)
-    || state.series.find(isTemperatureSpikeCsvSeries);
+  const target = state.series.find(isTemperatureSpikeCsvSeries)
+    || state.series.find(isOccupancyTemperature1Series);
   if (!target) return;
   enforceTemperatureAnomalySingleSelection(target.id);
   setDefaultTemperatureTargetRangeForSeries(target);
-  $("model-options-input").value = JSON.stringify(realtimeTemperatureModelOptions(), null, 2);
+  $("model-options-input").value = JSON.stringify(
+    realtimeTemperatureModelOptions(target.temperatureContext),
+    null,
+    2,
+  );
   syncTemperatureEventControlsFromModelOptions();
   clearRunResults();
   resetTemperaturePlayback();
@@ -4867,7 +4935,7 @@ function occupancyProbabilityY(probability, box = OCCUPANCY_COMPACT_BOX) {
 function occupancyProbabilityLinePath(points, visible, box) {
   const coords = points
     .map((point) => {
-      const sample = occupancyProbabilityAtIndex(point.index);
+      const sample = occupancyProbabilityAtPoint(point);
       if (!sample) return null;
       return {
         x: temperatureCompactXForOffset(point.offset, visible),
@@ -4910,7 +4978,7 @@ function renderOccupancyProbabilityGtSpans(layer, visible, frame, box) {
   };
   visible.points.forEach((point) => {
     if (point.offset > frame.offset) return;
-    const sample = occupancyProbabilityAtIndex(point.index);
+    const sample = occupancyProbabilityAtPoint(point);
     if (sample?.groundTruthOccupied === true) {
       if (runStart == null) runStart = point.offset;
       runEnd = point.offset;
@@ -4926,7 +4994,7 @@ function renderOccupancyProbabilityEventTicks(layer, visible, frame, box) {
   layer.replaceChildren();
   visible.points.forEach((point) => {
     if (point.offset > frame.offset) return;
-    const sample = occupancyProbabilityAtIndex(point.index);
+    const sample = occupancyProbabilityAtPoint(point);
     if (!sample?.doorEvent) return;
     const x = temperatureCompactXForOffset(point.offset, visible);
     const tick = svgNode("line", {
@@ -4951,7 +5019,7 @@ function updateTemperatureOccupancyGraphFrame(frame) {
   const pb = state.temperaturePlayback;
   const graph = pb?.panel?.querySelector(".temperature-occupancy-graph");
   if (!graph || !frame?.point || !pb.chart) return;
-  const sample = occupancyProbabilityAtIndex(frame.index);
+  const sample = occupancyProbabilityAtPoint(frame.point);
   const current = graph.querySelector(".temperature-occupancy-current");
   if (current) {
     current.textContent = sample ? compactParts([
@@ -5005,7 +5073,7 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
   const current = document.createElement("span");
   current.className = "temperature-compact-flow-current temperature-occupancy-current";
   const seedPoint = options.playback ? chart.points[0] : chart.points.at(-1);
-  const seed = seedPoint ? occupancyProbabilityAtIndex(seedPoint.index) : null;
+  const seed = seedPoint ? occupancyProbabilityAtPoint(seedPoint) : null;
   current.textContent = seed ? compactParts([
     shortTimestampLabel(seedPoint.timestamp),
     seed.occupied ? "재실" : "부재",
@@ -10235,14 +10303,13 @@ function powerDemoDefinitions() {
 }
 
 function temperatureDemoDefinitions() {
-  const realtime = selectedTemperatureAnomalyView() === "realtime";
   const definitions = [
     {
       sourceId: SYNTHETIC_TEMPERATURE_DEMO_SOURCE_ID,
       name: "temperature_living",
       values: SYNTHETIC_TEMPERATURE_DEMO.living,
       timestamps: SYNTHETIC_TEMPERATURE_DEMO.timestamps,
-      enabled: !realtime,
+      enabled: false,
       temperatureContext: SYNTHETIC_TEMPERATURE_DEMO.context,
     },
     {
@@ -10250,11 +10317,11 @@ function temperatureDemoDefinitions() {
       name: "temperature_spike_csv",
       values: TEMPERATURE_SPIKE_CSV_DEMO.living,
       timestamps: TEMPERATURE_SPIKE_CSV_DEMO.timestamps,
-      enabled: false,
+      enabled: true,
       temperatureContext: TEMPERATURE_SPIKE_CSV_DEMO.context,
     },
   ];
-  const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: realtime });
+  const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: false });
   if (occupancyTemperature) definitions.push(occupancyTemperature);
   return definitions;
 }
@@ -10287,15 +10354,15 @@ function temperatureDemoModelOptions(context = SYNTHETIC_TEMPERATURE_DEMO.contex
 
 function realtimeTemperatureDemoConfig() {
   return {
-    horizon: OCCUPANCY_TEMPERATURE_1_TARGET_HORIZON,
+    horizon: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_HORIZON,
     quantiles: [0.01, 0.5, 0.99],
     contextMode: "range",
-    contextStart: OCCUPANCY_TEMPERATURE_1_CONTEXT_START,
-    contextEnd: OCCUPANCY_TEMPERATURE_1_CONTEXT_END,
-    contextSize: OCCUPANCY_TEMPERATURE_1_CONTEXT_LENGTH,
-    targetStart: OCCUPANCY_TEMPERATURE_1_TARGET_START,
-    targetEnd: OCCUPANCY_TEMPERATURE_1_TARGET_END,
-    modelOptions: realtimeTemperatureModelOptions(),
+    contextStart: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_START,
+    contextEnd: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END,
+    contextSize: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE,
+    targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
+    targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
+    modelOptions: realtimeTemperatureModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context),
     series: temperatureDemoDefinitions(),
   };
 }
@@ -10335,15 +10402,15 @@ function usecaseDemoConfig(usecaseId) {
       return realtimeTemperatureDemoConfig();
     }
     return {
-      horizon: SYNTHETIC_TEMPERATURE_DEMO.living.length - TEMPERATURE_DEMO_CONTEXT_END,
+      horizon: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_HORIZON,
       quantiles: [0.01, 0.5, 0.99],
       contextMode: "range",
-      contextStart: TEMPERATURE_DEMO_CONTEXT_START,
-      contextEnd: TEMPERATURE_DEMO_CONTEXT_END,
-      contextSize: TEMPERATURE_DEMO_CONTEXT_END - TEMPERATURE_DEMO_CONTEXT_START,
-      targetStart: TEMPERATURE_DEMO_TARGET_START,
-      targetEnd: SYNTHETIC_TEMPERATURE_DEMO.living.length,
-      modelOptions: temperatureDemoModelOptions(),
+      contextStart: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_START,
+      contextEnd: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END,
+      contextSize: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_SIZE,
+      targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
+      targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
+      modelOptions: temperatureDemoModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context),
       series: temperatureDemoDefinitions(),
     };
   }

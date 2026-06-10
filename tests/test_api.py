@@ -374,23 +374,32 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "temperature_spike_csv" in resp.text
     assert "function temperatureContextWithoutInputEvents" in resp.text
     assert "next.events = [];" in resp.text
-    assert "function realtimeTemperatureModelOptions()" in resp.text
+    assert (
+        "function realtimeTemperatureModelOptions(context = defaultRealtimeTemperatureContext())"
+        in resp.text
+    )
     assert "function applyTemperatureRealtimeDefaults()" in resp.text
     assert "applyTemperatureRealtimeDefaults();" in resp.text
     assert "resetTemperaturePlayback();" in resp.text
     assert "selectedTemperatureAnomalyView() === \"realtime\"" in resp.text
-    assert "enabled: !realtime" in resp.text
+    assert "enabled: false" in resp.text
+    assert "enabled: true" in resp.text
     assert "enabled: options.enabled === true" in resp.text
-    assert "modelOptions: realtimeTemperatureModelOptions()" in resp.text
+    assert (
+        "modelOptions: realtimeTemperatureModelOptions(TEMPERATURE_SPIKE_CSV_DEMO.context)"
+        in resp.text
+    )
     assert "const occupancyTemperature1Demo = window.TSFMOccupancyTemperature1Demo;" in resp.text
     assert "const occupancyProbabilityDemo = window.TSFMOccupancyProbabilityDemo;" in resp.text
     assert "function occupancyTemperature1DemoDefinition(options = {})" in resp.text
     assert (
-        "const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: realtime });"
+        "const occupancyTemperature = occupancyTemperature1DemoDefinition({ enabled: false });"
         in resp.text
     )
     assert "function occupancyTemperature1DemoContext()" in resp.text
     assert "function occupancyProbabilityTargetSummary" in resp.text
+    assert "function nearestOccupancyProbabilityIndexByTimestamp(timestamp)" in resp.text
+    assert "function occupancyProbabilityAtPoint(point)" in resp.text
     assert "paired_occupancy_probability" in resp.text
     assert "OCCUPANCY_PROBABILITY_DEMO_SOURCE_ID" in resp.text
     assert "OCCUPANCY_SENSORS_ENDPOINT" in resp.text
@@ -433,8 +442,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "OCCUPANCY_TEMPERATURE_1_TARGET_END = 1548" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_TARGET_HORIZON =" in resp.text
     assert "OCCUPANCY_TEMPERATURE_1_CONTEXT_START =" in resp.text
-    assert "contextStart: OCCUPANCY_TEMPERATURE_1_CONTEXT_START" in resp.text
-    assert "targetStart: OCCUPANCY_TEMPERATURE_1_TARGET_START" in resp.text
+    assert "defaultRealtimeTemperatureContext" in resp.text
+    assert "contextStart: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_START" in resp.text
+    assert "targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START" in resp.text
     assert "defaultTemperatureTargetRangeForSeries" in resp.text
     assert "isOccupancyTemperature1Series" in resp.text
     assert "isTemperatureSpikeCsvSeries" in resp.text
@@ -469,15 +479,13 @@ def test_app_js_embeds_temperature_demo_sources(client):
         "TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START"
     ) in resp.text
     assert "context_points: TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE" in resp.text
-    assert "contextEnd: TEMPERATURE_DEMO_CONTEXT_END" in resp.text
-    assert "targetStart: TEMPERATURE_DEMO_TARGET_START" in resp.text
-    assert "targetEnd: SYNTHETIC_TEMPERATURE_DEMO.living.length" in resp.text
+    assert "contextEnd: TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END" in resp.text
+    assert "targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START" in resp.text
+    assert "targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END" in resp.text
     assert "temperatureContext: cloneTemperatureContext(definition.temperatureContext)" in resp.text
     assert "resolveTemperatureContextForTarget(target, existingContext)" in resp.text
     assert "applyTemperatureContextForSeries" in resp.text
     assert "quantiles: [0.01, 0.5, 0.99]" in resp.text
-    assert "tmp-csv" not in resp.text
-    assert "tmp_csv" not in resp.text
     assert "tmp.csv" not in resp.text
     assert "normalTemperatureBaseline" in resp.text
     assert "temperature_bed1" not in resp.text
@@ -712,10 +720,9 @@ def test_occupancy_probability_demo_fixture_pairs_with_temperature_1(client):
     static_resp = client.get("/occupancy_probability_demo.js")
     assert static_resp.status_code == 200
     assert "window.TSFMOccupancyProbabilityDemo" in static_resp.text
-    assert 'sourceId: "occupancy_probability_door_reset_all"' in static_resp.text
+    assert 'sourceId: "occupancy_probability_tmp_csv"' in static_resp.text
     assert 'pairedTemperatureSourceId: "occupancy_temperature_1_demo"' in static_resp.text
-    assert "deltas_door_reset_all.parquet" in static_resp.text
-    assert "uint8/255" in static_resp.text
+    assert '"file": "tmp.csv"' in static_resp.text
 
     def list_body(key: str) -> str:
         match = re.search(rf"{key}: \[\n(?P<body>.*?)\n  \]", static_resp.text, re.S)
