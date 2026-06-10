@@ -7,7 +7,7 @@ from typing import Any
 
 from .schemas import UsecaseEvent
 
-_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v10"
+_SCHEMA_VERSION = "temperature_anomaly_llm_prompt.v11"
 _COPY_VERBATIM_FIELDS = [
     "representative_time",
     "observed_temperature",
@@ -21,6 +21,10 @@ _COPY_VERBATIM_FIELDS = [
     "detection_basis",
     "primary_context",
     "cause_candidate",
+]
+_OPTIONAL_COPY_VERBATIM_FIELDS = [
+    "occupancy_state",
+    "occupancy_attention",
 ]
 _MUST_NOT_INCLUDE = [
     "마크다운",
@@ -88,6 +92,7 @@ def build_temperature_llm_prompt(
         anomaly_events=anomaly_events,
         representative=representative,
     )
+    occupancy_context = _compact_occupancy_context(context)
     cause_candidates = _cause_candidates(context_events, representative)
     detection = {
         "status": status,
@@ -107,6 +112,7 @@ def build_temperature_llm_prompt(
         detection=detection,
         comparison_window=comparison_window,
         cause_candidates=cause_candidates,
+        occupancy_context=occupancy_context,
     )
     copy_fields = _copy_verbatim_fields(exact_values)
     narrative_plan = _narrative_plan(
@@ -114,7 +120,18 @@ def build_temperature_llm_prompt(
         basis_label=basis_label,
         context_events=context_events,
         cause_candidates=cause_candidates,
+        occupancy_context=occupancy_context,
     )
+    must_include = [
+        "대표 이상 시점",
+        "관측 온도",
+        basis_label,
+        "이탈 방향",
+        "primary_context 또는 주요 context 이벤트",
+        "원인 후보는 단정이 아니라 후보라는 표현",
+    ]
+    if occupancy_context:
+        must_include.append("재실/부재에 따른 사용자 주의 맥락")
     facts = {
         "scenario": scenario,
         "response_mode": {
@@ -127,7 +144,10 @@ def build_temperature_llm_prompt(
         "copy_verbatim_contract": {
             "source": "facts.exact_output_values",
             "fields": copy_fields,
-            "rule": "숫자, 단위, 시간, 원인 후보 문구는 이 필드의 문자열을 그대로 복사한다.",
+            "rule": (
+                "숫자, 단위, 시간, 원인 후보 문구, 재실/부재 주의 문구는 "
+                "이 필드의 문자열을 그대로 복사한다."
+            ),
         },
         "target_series": {
             "name": series_name,
@@ -145,19 +165,23 @@ def build_temperature_llm_prompt(
             representative=representative,
             anomaly_segments=anomaly_segments,
             context_events=context_events,
+            occupancy_context=occupancy_context,
         ),
-        "decision_boundary": _decision_boundary(cause_candidates),
+        "decision_boundary": _decision_boundary(cause_candidates, occupancy_context),
         "data_quality": _data_quality(detection, comparison_window),
         "context_events": context_events,
+        "occupancy_context": occupancy_context or {"available": False},
         "cause_candidates": cause_candidates,
         "operator_next_steps": _operator_next_steps(
             cause_candidates,
             context_events,
+            occupancy_context,
         ),
         "small_llm_guidance": _small_llm_guidance(
             exact_values,
             copy_fields=copy_fields,
             narrative_plan=narrative_plan,
+            occupancy_context=occupancy_context,
         ),
         "reasoning_guardrails": [
             f"{basis_label} 밖 이탈은 모델 판정이며 원인을 확정하지 않는다.",
@@ -168,6 +192,10 @@ def build_temperature_llm_prompt(
             (
                 "context_events는 이상 구간 인접 입력 이벤트만 포함하며 "
                 "원인 후보를 좁히는 근거로만 사용한다."
+            ),
+            (
+                "occupancy_context는 원인이 아니라 재실/부재에 따른 사용자 주의, "
+                "알림 우선순위, 확인 방향을 정하는 생활 상태 맥락으로만 사용한다."
             ),
             "payload에 없는 센서명, 온도값, 시간, 원인, 조치 내역을 만들지 않는다.",
             "exact_output_values의 숫자/단위/시간 문자열을 재계산하거나 반올림하지 않는다.",
@@ -188,8 +216,9 @@ def build_temperature_llm_prompt(
             "You write concise Korean operator briefs for a temperature anomaly demo. "
             "Use only the supplied facts. Separate observed temperature, model judgment, "
             "and candidate causes. Copy exact_output_values verbatim for numbers, units, "
-            "times, ranges, labels, and cause candidates. Do not invent root causes, sensors, "
-            "timestamps, thresholds, actions, or safety claims."
+            "times, ranges, labels, cause candidates, and occupancy attention. Use occupancy "
+            "only as user attention/notification context, never as a root cause. Do not invent "
+            "root causes, sensors, timestamps, thresholds, actions, or safety claims."
         ),
         "user": {
             "instruction": (
@@ -197,6 +226,7 @@ def build_temperature_llm_prompt(
                 "1문장은 대표 이상 시점, 관측 온도, 기준 범위와 이탈 방향을 말한다. "
                 f"2문장은 이상 구간 수, 구간별 요약, {basis_label} 기준 이탈 온도를 말한다. "
                 "마지막 문장은 입력 context와 원인 후보를 확정하지 않고 후보 해석으로만 말한다. "
+                "재실/부재 정보가 있으면 원인이 아니라 사용자 주의/알림 맥락으로만 활용하라. "
                 "숫자, 단위, 시간, 구간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라. "
                 "ISO timestamp, JSON field name, backend/model metadata는 출력하지 말라."
             ),
@@ -206,14 +236,7 @@ def build_temperature_llm_prompt(
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": copy_fields,
                 "sentence_plan": narrative_plan["sentence_order"],
-                "must_include": [
-                    "대표 이상 시점",
-                    "관측 온도",
-                    basis_label,
-                    "이탈 방향",
-                    "primary_context 또는 주요 context 이벤트",
-                    "원인 후보는 단정이 아니라 후보라는 표현",
-                ],
+                "must_include": must_include,
                 "must_not_include": _MUST_NOT_INCLUDE,
             },
         },
@@ -232,6 +255,7 @@ def _exact_output_values(
     detection: dict[str, Any],
     comparison_window: dict[str, Any],
     cause_candidates: list[dict[str, Any]],
+    occupancy_context: dict[str, Any] | None,
 ) -> dict[str, str]:
     if representative:
         observed = _format_celsius(representative.get("actual_c"))
@@ -270,6 +294,8 @@ def _exact_output_values(
         "primary_context": _context_event_text(context_events[0]) if context_events else "없음",
         "cause_candidate": str(first_cause.get("candidate") or "원인 후보 없음"),
         "cause_certainty": _certainty_text(first_cause.get("certainty")),
+        "occupancy_state": _occupancy_state_text(occupancy_context),
+        "occupancy_attention": _occupancy_attention_text(occupancy_context),
     }
 
 
@@ -279,17 +305,34 @@ def _narrative_plan(
     basis_label: str,
     context_events: list[dict[str, Any]],
     cause_candidates: list[dict[str, Any]],
+    occupancy_context: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    context_role = (
-        "입력 context와 시간 관계를 원인 후보로만 제시"
-        if context_events
-        else "추가 context가 없음을 전제로 반복 발생/센서 주변 조건 확인을 제시"
-    )
+    if occupancy_context and context_events:
+        context_role = (
+            "입력 context는 원인 후보로만 제시하고, 재실/부재 정보는 "
+            "사용자 주의/알림 맥락으로 분리해 제시"
+        )
+    elif occupancy_context:
+        context_role = (
+            "재실/부재 정보는 원인이 아니라 사용자 주의/알림 맥락으로 제시하고, "
+            "추가 context가 없으면 반복 발생/센서 주변 조건 확인을 제시"
+        )
+    elif context_events:
+        context_role = "입력 context와 시간 관계를 원인 후보로만 제시"
+    else:
+        context_role = "추가 context가 없음을 전제로 반복 발생/센서 주변 조건 확인을 제시"
     certainty = (
         str(cause_candidates[0].get("certainty") or "candidate_not_confirmed")
         if cause_candidates
         else "candidate_not_confirmed"
     )
+    context_candidate_fields = [
+        "primary_context",
+        "cause_candidate",
+        "cause_certainty",
+    ]
+    if occupancy_context:
+        context_candidate_fields.extend(["occupancy_state", "occupancy_attention"])
     return {
         "goal": "관측 사실, 모델 판정, 원인 후보를 분리한 짧은 운영자 설명",
         "sentence_order": [
@@ -315,11 +358,7 @@ def _narrative_plan(
             },
             {
                 "role": "context_candidate",
-                "must_use_exact_fields": [
-                    "primary_context",
-                    "cause_candidate",
-                    "cause_certainty",
-                ],
+                "must_use_exact_fields": context_candidate_fields,
                 "purpose": context_role,
                 "certainty": certainty,
             },
@@ -336,11 +375,17 @@ def _narrative_plan(
         },
         "primary_context": exact_values.get("primary_context"),
         "candidate_cause": exact_values.get("cause_candidate"),
+        "occupancy_attention": exact_values.get("occupancy_attention"),
     }
 
 
 def _copy_verbatim_fields(exact_values: dict[str, str]) -> list[str]:
-    return list(_COPY_VERBATIM_FIELDS)
+    fields = list(_COPY_VERBATIM_FIELDS)
+    for field in _OPTIONAL_COPY_VERBATIM_FIELDS:
+        value = str(exact_values.get(field) or "").strip()
+        if value and value != "없음":
+            fields.append(field)
+    return fields
 
 
 def _overall_direction_label(
@@ -370,6 +415,7 @@ def _evidence_summary(
     representative: dict[str, Any] | None,
     anomaly_segments: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
+    occupancy_context: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     evidence = [
         {
@@ -414,6 +460,25 @@ def _evidence_summary(
                 "source_fields": ["context_events"],
             }
         )
+    if occupancy_context:
+        evidence.append(
+            {
+                "type": "occupancy_context",
+                "summary": (
+                    f"{exact_values['occupancy_state']} · "
+                    f"{exact_values['occupancy_attention']}"
+                ),
+                "allowed_use": (
+                    "재실/부재에 따른 사용자 주의와 알림 우선순위 판단. "
+                    "온도 이상 원인으로 단정하지 않는다."
+                ),
+                "source_fields": [
+                    "occupancy_context",
+                    "exact_output_values.occupancy_state",
+                    "exact_output_values.occupancy_attention",
+                ],
+            }
+        )
     if detection.get("coverage"):
         coverage = detection["coverage"]
         evidence.append(
@@ -430,12 +495,20 @@ def _evidence_summary(
     return evidence
 
 
-def _decision_boundary(cause_candidates: list[dict[str, Any]]) -> dict[str, Any]:
+def _decision_boundary(
+    cause_candidates: list[dict[str, Any]],
+    occupancy_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    observed_facts = [
+        "actual_window 또는 observed에 들어온 실측 온도와 timestamp",
+        "context_events에 들어온 이벤트명과 이벤트 timestamp",
+    ]
+    if occupancy_context:
+        observed_facts.append(
+            "paired_occupancy_probability에 들어온 평균 재실 확률, 재실 판정 비율, 전환 이벤트"
+        )
     return {
-        "observed_facts": [
-            "actual_window 또는 observed에 들어온 실측 온도와 timestamp",
-            "context_events에 들어온 이벤트명과 이벤트 timestamp",
-        ],
+        "observed_facts": observed_facts,
         "model_inference": [
             (
                 "TSFM rolling forecast band, sliding context quantile band, "
@@ -455,6 +528,7 @@ def _decision_boundary(cause_candidates: list[dict[str, Any]]) -> dict[str, Any]
             "확정 원인",
             "센서 고장 단정",
             "설비/HVAC/화재/안전 위험 확정",
+            "재실/부재 상태만으로 온도 이상 원인 단정",
             "payload에 없는 추가 센서 또는 현장 조치",
         ],
     }
@@ -489,6 +563,7 @@ def _data_quality(
 def _operator_next_steps(
     cause_candidates: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
+    occupancy_context: dict[str, Any] | None,
 ) -> list[dict[str, str]]:
     if context_events:
         steps = [
@@ -500,6 +575,8 @@ def _operator_next_steps(
             ("반복 발생 확인", "같은 시간대나 같은 센서에서 반복 이탈이 있는지 확인한다."),
             ("센서 주변 확인", "센서 주변 열원/냉원/설치 위치 변화를 확인한다."),
         ]
+    if occupancy_context:
+        steps.insert(1, _occupancy_next_step(occupancy_context))
     if context_events:
         steps.append(("context 재확인", "context 이벤트는 원인 후보 근거이지 확정 원인이 아니다."))
     return [{"label": label, "description": description} for label, description in steps[:4]]
@@ -510,30 +587,44 @@ def _small_llm_guidance(
     *,
     copy_fields: list[str],
     narrative_plan: dict[str, Any],
+    occupancy_context: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    writing_hints = [
+        "narrative_plan.sentence_order를 따르되 문장 골격은 자연스럽게 작성한다.",
+        (
+            "원인 후보는 확정하지 않되, 입력 이벤트가 온도 변화와 맞물린 경우 "
+            "'우선 검토할 원인 후보'처럼 분석 결과로 읽히게 표현한다."
+        ),
+        "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다.",
+        "ISO timestamp, JSON field name, backend/model metadata는 출력하지 않는다.",
+    ]
+    validation_checklist = [
+        "모든 숫자/단위/시간은 exact_output_values 문자열과 일치해야 한다.",
+        "원인은 확정 표현 없이 후보로만 말해야 한다.",
+        "마크다운, JSON, field name을 출력하지 않아야 한다.",
+    ]
+    if occupancy_context:
+        writing_hints.insert(
+            3,
+            (
+                "재실/부재 정보는 원인 후보가 아니라 사용자 주의/알림 맥락이다. "
+                "exact_output_values.occupancy_attention 문구를 그대로 사용한다."
+            ),
+        )
+        validation_checklist.append(
+            "occupancy_attention은 원인 단정 없이 사용자 주의/알림 맥락으로만 표현해야 한다."
+        )
     return {
         "copy_verbatim_from": "facts.exact_output_values",
         "copy_verbatim_fields": copy_fields,
-        "writing_hints": [
-            "narrative_plan.sentence_order를 따르되 문장 골격은 자연스럽게 작성한다.",
-            (
-                "원인 후보는 확정하지 않되, 입력 이벤트가 온도 변화와 맞물린 경우 "
-                "'우선 검토할 원인 후보'처럼 분석 결과로 읽히게 표현한다."
-            ),
-            "입력 이벤트가 있으면 이벤트명과 이상 시점의 시간 관계를 짧게 연결한다.",
-            "ISO timestamp, JSON field name, backend/model metadata는 출력하지 않는다.",
-        ],
+        "writing_hints": writing_hints,
         "write_order": narrative_plan["sentence_order"],
         "avoid_phrases": [
             "관련 공간 상태 변화는 context 기반 후보",
             "context 기반 후보이며",
             "템플릿처럼 같은 문장 반복",
         ],
-        "validation_checklist": [
-            "모든 숫자/단위/시간은 exact_output_values 문자열과 일치해야 한다.",
-            "원인은 확정 표현 없이 후보로만 말해야 한다.",
-            "마크다운, JSON, field name을 출력하지 않아야 한다.",
-        ],
+        "validation_checklist": validation_checklist,
     }
 
 
@@ -907,6 +998,158 @@ def _compact_context_events(
             }
         )
     return compact[:4]
+
+
+def _compact_occupancy_context(context: dict[str, Any]) -> dict[str, Any] | None:
+    raw = context.get("paired_occupancy_probability")
+    if not isinstance(raw, dict):
+        return None
+    average = _probability_or_none(raw.get("average_p_occupy"))
+    occupied_ratio = _probability_or_none(raw.get("occupied_point_ratio"))
+    threshold = _probability_or_none(raw.get("threshold"))
+    threshold = 0.5 if threshold is None else threshold
+    events = _compact_occupancy_events(raw.get("events"))
+    if average is None and occupied_ratio is None and not events:
+        return None
+    state = _occupancy_state(average, occupied_ratio, threshold)
+    state_label = {
+        "occupied": "재실 가능성 높음",
+        "unoccupied": "비재실 가능성 높음",
+        "mixed": "재실/부재 혼재",
+    }[state]
+    return {
+        "available": True,
+        "source": "paired_occupancy_probability",
+        "source_id": raw.get("source_id"),
+        "scope": "temperature_anomaly_target_window",
+        "start_index": raw.get("start_index"),
+        "end_index": raw.get("end_index"),
+        "threshold": threshold,
+        "average_p_occupy": average,
+        "occupied_point_ratio": occupied_ratio,
+        "state": state,
+        "state_label": state_label,
+        "events": events,
+        "allowed_use": (
+            "사용자가 현장에 있을 가능성에 따른 주의/알림 맥락. "
+            "온도 이상 원인으로 단정하지 않는다."
+        ),
+    }
+
+
+def _compact_occupancy_events(raw_events: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_events, list):
+        return []
+    events: list[dict[str, Any]] = []
+    for raw in raw_events:
+        if not isinstance(raw, dict):
+            continue
+        timestamp = raw.get("aligned_timestamp") or raw.get("timestamp")
+        label = _occupancy_event_label(raw.get("label") or raw.get("type"))
+        probability = _probability_or_none(raw.get("p_occupy"))
+        if not label and not timestamp and probability is None:
+            continue
+        events.append(
+            {
+                "timestamp": timestamp,
+                "time": _short_timestamp_time(str(timestamp or "")),
+                "label": label or "재실 상태 이벤트",
+                "type": raw.get("type"),
+                "p_occupy": probability,
+            }
+        )
+    return events[:4]
+
+
+def _occupancy_state(
+    average: float | None,
+    occupied_ratio: float | None,
+    threshold: float,
+) -> str:
+    if occupied_ratio is not None:
+        if occupied_ratio >= 0.7:
+            return "occupied"
+        if occupied_ratio <= 0.3:
+            return "unoccupied"
+        return "mixed"
+    if average is None:
+        return "mixed"
+    if average >= min(1.0, threshold + 0.1):
+        return "occupied"
+    if average <= max(0.0, threshold - 0.1):
+        return "unoccupied"
+    return "mixed"
+
+
+def _occupancy_state_text(occupancy_context: dict[str, Any] | None) -> str:
+    if not occupancy_context:
+        return "없음"
+    pieces = [str(occupancy_context.get("state_label") or "재실/부재 정보")]
+    average = _probability_or_none(occupancy_context.get("average_p_occupy"))
+    occupied_ratio = _probability_or_none(occupancy_context.get("occupied_point_ratio"))
+    metrics = []
+    if average is not None:
+        metrics.append(f"평균 재실 확률 {_format_probability_percent(average)}")
+    if occupied_ratio is not None:
+        metrics.append(f"재실 판정 {_format_probability_percent(occupied_ratio)}")
+    if metrics:
+        pieces.append(f"({', '.join(metrics)})")
+    return "".join(pieces)
+
+
+def _occupancy_attention_text(occupancy_context: dict[str, Any] | None) -> str:
+    if not occupancy_context:
+        return "없음"
+    state = str(occupancy_context.get("state") or "mixed")
+    if state == "occupied":
+        return (
+            "재실 가능성이 높아 사용자가 체감하는 온도 변화와 불편 여부를 "
+            "먼저 확인하도록 안내합니다."
+        )
+    if state == "unoccupied":
+        return (
+            "비재실 가능성이 높아 원격 알림과 실내 상태를 확인하고 "
+            "장시간 방치 여부를 점검하도록 안내합니다."
+        )
+    return (
+        "재실/부재가 혼재되어 전환 시점과 이상 온도 시점을 함께 확인하도록 안내합니다."
+    )
+
+
+def _occupancy_next_step(occupancy_context: dict[str, Any]) -> tuple[str, str]:
+    state = str(occupancy_context.get("state") or "mixed")
+    if state == "occupied":
+        return ("재실 사용자 확인", "재실 가능성이 높으므로 체감 온도 변화와 불편 여부를 확인한다.")
+    if state == "unoccupied":
+        return ("부재 상태 알림", "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인한다.")
+    return ("재실 전환 확인", "재실/부재 전환 시점과 온도 이상 시점이 겹치는지 확인한다.")
+
+
+def _occupancy_event_label(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    upper = text.upper()
+    if "ENTER" in upper or "귀가" in text or "재실" in text:
+        return "귀가/재실 전환"
+    if "LEAVE" in upper or "외출" in text or "부재" in text:
+        return "외출/부재 전환"
+    if upper == "STAY" or "유지" in text:
+        return "재실 상태 유지"
+    return text
+
+
+def _probability_or_none(value: Any) -> float | None:
+    number = _float_or_none(value)
+    if number is None:
+        return None
+    if 1 < number <= 100:
+        number /= 100
+    return max(0.0, min(1.0, number))
+
+
+def _format_probability_percent(value: float) -> str:
+    return f"{value * 100:.1f}%"
 
 
 def _cause_candidates(

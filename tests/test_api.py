@@ -1511,6 +1511,87 @@ def test_temperature_llm_prompt_uses_only_anomaly_adjacent_context_events():
     assert "context_events는 이상 구간 인접 입력 이벤트만 포함" in facts_json
 
 
+def test_temperature_llm_prompt_uses_occupancy_as_attention_context():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": 100,
+            "timestamp": "2026-04-19T11:00:00",
+            "actual": 19.7,
+            "low": 21.5,
+            "high": 21.5,
+            "direction": "drop",
+            "breach_score": 9.0,
+        }
+    ]
+    assessment = {
+        "method": "rolling_forecast_quantile_band",
+        "band": {"low_key": "0.01", "high_key": "0.99"},
+        "band_basis_label": "98% TSFM 예측 구간",
+        "coverage": {"matched_points": 1, "length_mismatch": False},
+        "comparisons": comparisons,
+        "segment_summaries": _temperature_inference_segment_summaries(
+            comparisons,
+            {"matched_points": 1, "length_mismatch": False},
+            basis_label="98% TSFM 예측 구간",
+        ),
+    }
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="warning",
+        label="1 anomaly",
+        detector="rolling-forecast-quantile-band",
+        context={
+            "paired_occupancy_probability": {
+                "source_id": "occupancy_probability_tmp_csv_temperature_grid",
+                "threshold": 0.5,
+                "start_index": 100,
+                "end_index": 101,
+                "average_p_occupy": 0.08,
+                "occupied_point_ratio": 0.0,
+                "events": [
+                    {
+                        "timestamp": "2026-04-19T10:50:00",
+                        "label": "LEAVE_HOME_LAST",
+                        "type": "leave",
+                        "p_occupy": 0.1,
+                    }
+                ],
+            }
+        },
+        anomaly_assessment=assessment,
+        events=[],
+        anomaly_point_count=1,
+    )
+
+    facts = prompt["user"]["facts"]
+    exact = facts["exact_output_values"]
+    assert facts["occupancy_context"]["state"] == "unoccupied"
+    assert facts["occupancy_context"]["state_label"] == "비재실 가능성 높음"
+    assert facts["occupancy_context"]["events"][0]["label"] == "외출/부재 전환"
+    assert exact["occupancy_state"] == "비재실 가능성 높음(평균 재실 확률 8.0%, 재실 판정 0.0%)"
+    assert exact["occupancy_attention"] == (
+        "비재실 가능성이 높아 원격 알림과 실내 상태를 확인하고 "
+        "장시간 방치 여부를 점검하도록 안내합니다."
+    )
+    assert "occupancy_attention" in facts["copy_verbatim_contract"]["fields"]
+    assert "occupancy_attention" in facts["narrative_plan"]["sentence_order"][2][
+        "must_use_exact_fields"
+    ]
+    evidence_types = {item["type"] for item in facts["evidence_summary"]}
+    assert "occupancy_context" in evidence_types
+    assert prompt["user"]["output_contract"]["must_include"][-1] == (
+        "재실/부재에 따른 사용자 주의 맥락"
+    )
+    assert any(step["label"] == "부재 상태 알림" for step in facts["operator_next_steps"])
+    facts_json = json.dumps(facts, ensure_ascii=False)
+    assert "사용자 주의/알림 맥락" in facts_json
+    assert "재실/부재 상태만으로 온도 이상 원인 단정" in facts_json
+
+
 def test_temperature_prompt_ignores_blank_generic_context_event():
     from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
 
@@ -1932,7 +2013,7 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v10"
+    assert prompt["schema_version"] == "temperature_anomaly_llm_prompt.v11"
     facts = prompt["user"]["facts"]
     assert facts["scenario"] == "temperature_sliding_context_anomaly"
     assert "detection_score" not in facts["detection"]
@@ -3170,6 +3251,54 @@ def test_temperature_usecase_can_replace_description_with_configured_llm():
     assert "kWh" not in body["text_description"]
     assert "```" not in body["text_description"]
     assert "{" not in body["text_description"]
+
+
+def test_temperature_usecase_llm_uses_paired_occupancy_attention():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=2, quantiles=[0.01, 0.5, 0.99], max_horizon=2),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = _temperature_inference_payload()
+    payload["model_options"]["temperature_context"]["paired_occupancy_probability"] = {
+        "source_id": "occupancy_probability_tmp_csv_temperature_grid",
+        "threshold": 0.5,
+        "start_index": 5,
+        "end_index": 7,
+        "average_p_occupy": 0.96,
+        "occupied_point_ratio": 1.0,
+        "events": [
+            {
+                "timestamp": "2026-04-12T10:20:00",
+                "label": "ENTER_HOME_NEW",
+                "type": "enter",
+                "p_occupy": 0.93,
+            }
+        ],
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post("/api/usecases/temperature_anomaly/run", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    exact = facts["exact_output_values"]
+    assert facts["occupancy_context"]["state"] == "occupied"
+    assert facts["occupancy_context"]["events"][0]["label"] == "귀가/재실 전환"
+    assert exact["occupancy_state"] == "재실 가능성 높음(평균 재실 확률 96.0%, 재실 판정 100.0%)"
+    assert exact["occupancy_attention"] == (
+        "재실 가능성이 높아 사용자가 체감하는 온도 변화와 불편 여부를 "
+        "먼저 확인하도록 안내합니다."
+    )
+    assert exact["occupancy_attention"] in body["text_description"]
+    assert "occupancy_attention" in facts["copy_verbatim_contract"]["fields"]
+    assert any(step["label"] == "재실 사용자 확인" for step in facts["operator_next_steps"])
+    assert "원인이 아니라 재실/부재에 따른 사용자 주의" in json.dumps(
+        facts,
+        ensure_ascii=False,
+    )
 
 
 def test_temperature_usecase_streams_llm_description():

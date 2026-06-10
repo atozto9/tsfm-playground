@@ -219,14 +219,20 @@ class FakeTextGenerator:
         )
         cause = exact.get("cause_candidate", "원인 후보")
         primary_context = exact.get("primary_context", "없음")
+        occupancy_attention = exact.get("occupancy_attention", "없음")
         context_text = (
             f" 주요 context는 {primary_context}입니다."
             if primary_context and primary_context != "없음"
             else ""
         )
+        attention_text = (
+            f" {occupancy_attention}"
+            if occupancy_attention and occupancy_attention != "없음"
+            else ""
+        )
         return (
             f"{time}에 {observed}가 {band} 밖으로 벗어난 {direction} 이상온도입니다. "
-            f"{detection_sentence}{context_text} {cause} "
+            f"{detection_sentence}{context_text} {cause}{attention_text} "
             "다만 확정 원인으로 단정하지 않습니다."
         )
 
