@@ -2541,6 +2541,26 @@ label textarea {
 }
 .occ-follow-sensor-spark { height: 18px; }
 .occ-follow-sensor-empty { font-size: 0.72rem; color: var(--muted, #657386); padding: 6px 0; }
+/* prediction-point tips: zero-length round-cap lines render as PERFECT px circles even under the
+   non-uniform viewBox stretch (vector-effect keeps the stroke in screen px). The 재실 확률 tip carries a
+   soft expanding halo (same cadence family as the status-card live dot); the 귀가/외출 tips stay static. */
+.occ-now-dot {
+  stroke: var(--accent, #2866cc); stroke-width: 4.5; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; fill: none;
+}
+.occ-now-enter { stroke: var(--ok, #238a57); stroke-width: 3.5; }
+.occ-now-leave { stroke: var(--err, #c62828); stroke-width: 3.5; }
+.occ-now-halo {
+  stroke: var(--accent, #2866cc); stroke-linecap: round; vector-effect: non-scaling-stroke; fill: none;
+  animation: occNowPulse 1.8s ease-out infinite;
+}
+@keyframes occNowPulse {
+  0% { stroke-width: 5; opacity: 0.35; }
+  70%, 100% { stroke-width: 14; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .occ-now-halo { animation: none; opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .occupancy-follow-val { transition: none; }
 }

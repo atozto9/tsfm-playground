@@ -4393,9 +4393,26 @@ function updateFollowCardFrame(index) {
   const slice = (arr) => (arr || []).slice(lo, idx + 1);
   const setPath = (id, path) => { const el = $(id); if (el) el.setAttribute("d", path); };
   const probLine = occSparkPath(slice(sc.p_occupy), 0, 1);
+  const enterLine = occSparkPath(slice(sc.p_enter), 0, 1);
+  const leaveLine = occSparkPath(slice(sc.p_leave), 0, 1);
   setPath("occ-follow-prob-path", probLine);
-  setPath("occ-follow-enter-path", occSparkPath(slice(sc.p_enter), 0, 1));
-  setPath("occ-follow-leave-path", occSparkPath(slice(sc.p_leave), 0, 1));
+  setPath("occ-follow-enter-path", enterLine);
+  setPath("occ-follow-leave-path", leaveLine);
+  // prediction-point tip markers: pin a dot on the newest sample of each curve (the path's last point)
+  const tipAt = (d) => { const mt = d && d.match(/(-?[\d.]+) (-?[\d.]+)$/); return mt ? [mt[1], mt[2]] : null; };
+  const setNow = (id, tp) => {
+    const el = $(id);
+    if (!el) return;
+    if (!tp) { el.setAttribute("visibility", "hidden"); return; }
+    el.setAttribute("visibility", "visible");
+    el.setAttribute("x1", tp[0]); el.setAttribute("x2", tp[0]);
+    el.setAttribute("y1", tp[1]); el.setAttribute("y2", tp[1]);
+  };
+  const probTip = tipAt(probLine);
+  setNow("occ-follow-prob-now", probTip);
+  setNow("occ-follow-prob-now-halo", probTip);
+  setNow("occ-follow-enter-now", tipAt(enterLine));
+  setNow("occ-follow-leave-now", tipAt(leaveLine));
   const gtRects = pb.followGt !== false ? occGtSpansSvg(slice(sc.y_state), m) : "";
   const gP = $("occ-follow-prob-gt"); if (gP) gP.innerHTML = gtRects;
   const gE = $("occ-follow-event-gt"); if (gE) gE.replaceChildren();
