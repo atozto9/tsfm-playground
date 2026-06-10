@@ -192,6 +192,7 @@ def test_app_css_preserves_hidden_controls(client):
     assert ".temperature-usecase-realtime {\n  grid-template-columns: minmax(0, 1fr);" in resp.text
     assert ".temperature-usecase-realtime .usecase-metrics {\n  display: none;" in resp.text
     assert ".temperature-stream-description {\n  grid-column: 1 / -1;" in resp.text
+    assert "max-height: 280px;" in resp.text
     assert ".temperature-playback-cursor" in resp.text
     assert ".temperature-segment-row.is-active" in resp.text
     assert ".temperature-view-tabs" not in resp.text
@@ -616,11 +617,15 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TEMPERATURE_COMPACT_NOW_X = 93" in resp.text
     assert "left: TEMPERATURE_COMPACT_AXIS_LEFT," in resp.text
     assert "width: TEMPERATURE_COMPACT_NOW_X - TEMPERATURE_COMPACT_AXIS_LEFT" in resp.text
+    assert (
+        "top: 6,\n  width: TEMPERATURE_COMPACT_NOW_X - TEMPERATURE_COMPACT_AXIS_LEFT,\n"
+        "  height: 22,"
+    ) in resp.text
     assert "valueMin: min," in resp.text
     assert "valueMax: max," in resp.text
     assert "appendTemperatureCompactAxisLabels(svg, chart, box);" in resp.text
-    assert "function appendOccupancyCompactAxisLabels" in resp.text
-    assert "appendOccupancyCompactAxisLabels(svg, box);" in resp.text
+    assert "function appendOccupancyCompactAxisLabels" not in resp.text
+    assert "appendOccupancyCompactAxisLabels(svg, box);" not in resp.text
     assert "temperatureCompactVisibleWindow" in resp.text
     assert "function temperatureSegmentBoundaryLabel" in resp.text
     assert "temperaturePlaybackSegmentPayload(segment, phase = \"end\", frame = null)" in resp.text
