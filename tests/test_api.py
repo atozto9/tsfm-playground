@@ -187,6 +187,11 @@ def test_info_reports_fake_backend(client):
     assert body["loaded"] is True
     assert body["defaults"]["horizon"] == 6
     assert body["defaults"]["initial_demo"] == "power_real"
+    assert body["defaults"]["llm"]["max_new_tokens"] == 180
+    assert body["defaults"]["llm"]["temperature"] == 0.2
+    assert body["defaults"]["llm"]["top_p"] == 0.9
+    assert body["defaults"]["llm"]["top_k"] is None
+    assert body["defaults"]["llm"]["repetition_penalty"] == 1.0
     assert body["defaults"]["llm"]["runtime"]["loaded"] is False
     assert body["defaults"]["llm"]["runtime"]["load_error"] is None
     assert body["capabilities"]["quantiles"] is True

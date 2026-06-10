@@ -60,6 +60,8 @@ class LlmSettings:
     max_new_tokens: int = 180
     temperature: float = 0.2
     top_p: float = 0.9
+    top_k: int | None = None
+    repetition_penalty: float = 1.0
     llm_options: dict[str, Any] = field(default_factory=dict)
 
 
@@ -334,6 +336,10 @@ def _validate_llm_settings(cfg: LlmSettings) -> None:
         raise ValueError("llm.temperature must be >= 0.")
     if cfg.top_p <= 0 or cfg.top_p > 1:
         raise ValueError("llm.top_p must be between 0 and 1.")
+    if cfg.top_k is not None and cfg.top_k <= 0:
+        raise ValueError("llm.top_k must be positive when set.")
+    if cfg.repetition_penalty <= 0:
+        raise ValueError("llm.repetition_penalty must be positive.")
     if cfg.enabled and cfg.provider not in {"fake", "transformers"}:
         raise ValueError("llm.provider must be one of: fake, transformers.")
 

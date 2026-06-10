@@ -455,3 +455,26 @@ def test_transformers_llm_rejects_unpinned_remote_trust_code_in_model_kwargs():
         assert "commit SHA" in str(exc)
     else:
         raise AssertionError("expected unpinned trust_remote_code to be rejected")
+
+
+def test_transformers_generation_kwargs_include_sampling_controls():
+    generator = TransformersTextGenerator()
+    generator._cfg = LlmSettings(
+        enabled=True,
+        provider="transformers",
+        model_id="qwen-test",
+        max_new_tokens=256,
+        temperature=0.15,
+        top_p=0.85,
+        top_k=40,
+        repetition_penalty=1.08,
+    )
+
+    assert generator._generation_kwargs() == {
+        "max_new_tokens": 256,
+        "do_sample": True,
+        "temperature": 0.15,
+        "top_p": 0.85,
+        "top_k": 40,
+        "repetition_penalty": 1.08,
+    }

@@ -362,6 +362,10 @@ class TransformersTextGenerator:
         if self._cfg.temperature > 0:
             kwargs["temperature"] = self._cfg.temperature
             kwargs["top_p"] = self._cfg.top_p
+            if self._cfg.top_k is not None:
+                kwargs["top_k"] = self._cfg.top_k
+        if self._cfg.repetition_penalty != 1.0:
+            kwargs["repetition_penalty"] = self._cfg.repetition_penalty
         return kwargs
 
     def _generate_image_text_to_text(self, prompt: dict[str, Any]) -> str:

@@ -39,9 +39,13 @@ llm:
   device: "auto"
   allow_remote_download: true
   preload: false
-  max_new_tokens: 384
-  temperature: 0.2
-  top_p: 0.9
+  # Low-variance Korean operator summaries: enough room for 2-4 sentences,
+  # but less sampling spread and mild repeat suppression for small Qwen.
+  max_new_tokens: 256
+  temperature: 0.15
+  top_p: 0.85
+  top_k: 40
+  repetition_penalty: 1.08
   llm_options:
     task: text-generation
     torch_dtype: auto

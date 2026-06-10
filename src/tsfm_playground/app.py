@@ -392,6 +392,11 @@ def _forecast_defaults(settings: Settings) -> dict[str, object]:
             "model_id": settings.llm.model_path or settings.llm.model_id,
             "preload": settings.llm.preload,
             "task": settings.llm.llm_options.get("task"),
+            "max_new_tokens": settings.llm.max_new_tokens,
+            "temperature": settings.llm.temperature,
+            "top_p": settings.llm.top_p,
+            "top_k": settings.llm.top_k,
+            "repetition_penalty": settings.llm.repetition_penalty,
         },
     }
 

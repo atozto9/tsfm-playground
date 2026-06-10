@@ -77,7 +77,11 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.llm.device == "auto"
     assert settings.llm.preload is False
     assert settings.llm.allow_remote_download is True
-    assert settings.llm.max_new_tokens == 384
+    assert settings.llm.max_new_tokens == 256
+    assert settings.llm.temperature == 0.15
+    assert settings.llm.top_p == 0.85
+    assert settings.llm.top_k == 40
+    assert settings.llm.repetition_penalty == 1.08
     assert settings.llm.llm_options["task"] == "text-generation"
     assert "trust_remote_code" not in settings.llm.llm_options
 
