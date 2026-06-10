@@ -497,7 +497,7 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
   });
   assert.equal(summary.chart.max_day, 7);
   assert.equal(summary.chart.max_kwh, 94);
-  assert.equal(summary.chart.interval.label, "예측 구간 q0.1-q0.9");
+  assert.equal(summary.chart.interval.label, "80% 예측 구간");
   assert.deepEqual(
     summary.chart.interval.low_points.map((point) => [point.day, point.kwh]),
     [[5, 60], [6, 74], [7, 89]],
@@ -534,6 +534,7 @@ test("buildPowerMonthlySummary includes timestamped month ground truth when rang
     summary.charts.daily.interval.high_points.map((point) => [point.day, point.kwh]),
     [[6, 16], [7, 18]],
   );
+  assert.equal(summary.charts.daily.interval.label, "80% 예측 구간");
   assert.deepEqual(summary.charts.daily.series.map((series) => series.label), [
     "관측 일별",
     "예측 일별",

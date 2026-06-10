@@ -430,6 +430,20 @@
     return { low: keys[0].key, high: keys[keys.length - 1].key };
   }
 
+  function forecastIntervalLabel(bandKeys) {
+    const low = Number(bandKeys.low);
+    const high = Number(bandKeys.high);
+    if (Number.isFinite(low) && Number.isFinite(high) && high > low) {
+      const percent = (high - low) * 100;
+      const rounded = Math.round(percent);
+      const display = Math.abs(percent - rounded) < 0.05
+        ? String(rounded)
+        : percent.toFixed(1).replace(/\.0$/, "");
+      return `${display}% 예측 구간`;
+    }
+    return `예측 구간 q${bandKeys.low}-q${bandKeys.high}`;
+  }
+
   function contextStartForSeries(context, seriesId, historyLength) {
     if (!context) return 0;
     if (context.mode === "range" && context.start_index != null) return context.start_index;
@@ -762,7 +776,7 @@
     }
     return {
       id: "forecast_interval",
-      label: `예측 구간 q${bandKeys.low}-q${bandKeys.high}`,
+      label: forecastIntervalLabel(bandKeys),
       low_points: lowPoints,
       high_points: highPoints,
       quantiles: { low: bandKeys.low, high: bandKeys.high },
@@ -786,7 +800,7 @@
     const startDay = summary.observed.days || summary.period.current_day || 0;
     return {
       id: "forecast_interval",
-      label: `예측 구간 q${bandKeys.low}-q${bandKeys.high}`,
+      label: forecastIntervalLabel(bandKeys),
       low_points: low.slice(0, usableDays).map((value, index) => ({
         day: startDay + index + 1,
         timestamp: null,

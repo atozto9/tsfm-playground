@@ -183,7 +183,8 @@ def build_power_llm_prompt(
         "user": {
             "instruction": (
                 "월 단위 전기요금 예측 결과를 2~3문장으로 설명하라. "
-                "1문장은 현재 누적과 월말 예측, 1문장은 누진 구간과 예상 요금, "
+                "1문장은 현재 누적 전력 사용량과 월말 예측 전력 사용량, "
+                "1문장은 누진 구간과 예상 요금, "
                 "마지막에는 savings_recommendation.tip의 절감 권고를 포함하라. "
                 "숫자, 원/kWh, 날짜, 월, 구간, 리스크 문구는 exact_output_values에 있는 "
                 "문자열을 그대로 복사하라."
@@ -194,14 +195,14 @@ def build_power_llm_prompt(
                 "tone": "demo_operator_brief",
                 "must_copy_exact_values": _COPY_VERBATIM_FIELDS,
                 "sentence_plan": [
-                    "현재 누적과 월말 예측 사용량을 설명한다.",
+                    "현재 누적 전력 사용량과 월말 예측 전력 사용량을 설명한다.",
                     "적용 누진 구간과 예상 전기요금을 설명한다.",
                     "savings_recommendation.tip 절감 권고를 설명한다.",
                 ],
                 "must_include": [
                     "기준 날짜",
-                    "현재 누적 kWh",
-                    "월말 예측 kWh",
+                    "현재 누적 전력 사용량",
+                    "월말 예측 전력 사용량",
                     "적용 누진 구간",
                     "예상 전기요금",
                     "절감 권고",
@@ -432,7 +433,7 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
                     "current_cumulative",
                     "projected_month_total",
                 ],
-                "purpose": "현재 누적과 월말 예측 사용량 설명",
+                "purpose": "현재 누적 전력 사용량과 월말 예측 전력 사용량 설명",
             },
             {
                 "sentence": 2,
@@ -446,8 +447,8 @@ def _small_llm_guidance(exact_values: dict[str, str]) -> dict[str, Any]:
             },
         ],
         "response_template": (
-            f"{exact_values['billing_current_date']} 누적 사용량은 "
-            f"{exact_values['current_cumulative']}이고 월말 예측 사용량은 "
+            f"{exact_values['billing_current_date']} 누적 전력 사용량은 "
+            f"{exact_values['current_cumulative']}이며 월말 예측 전력 사용량은 "
             f"{exact_values['projected_month_total']}입니다. 적용 누진 구간은 "
             f"{exact_values['active_tier']}이며 예상 전기요금은 "
             f"{exact_values['estimated_bill']}입니다. {exact_values['savings_tip']}"

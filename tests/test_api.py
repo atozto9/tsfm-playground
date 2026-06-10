@@ -175,6 +175,7 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "contextEnd: POWER_DEMO_CONTEXT_END" in resp.text
     assert "targetStart: POWER_DEMO_TARGET_START" in resp.text
     assert "targetEnd: POWER_DEMO_TARGET_END" in resp.text
+    assert "quantiles: [0.05, 0.5, 0.95]" in resp.text
     assert "year: 2025" in resp.text
     assert "month: 11" in resp.text
     assert "current_day: 16" in resp.text
@@ -770,7 +771,7 @@ def test_power_tax_usecase_can_replace_description_with_configured_llm():
     assert resp.status_code == 200
     body = resp.json()
     exact = body["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
-    assert "월말 예측 사용량" in body["text_description"]
+    assert "월말 예측 전력 사용량" in body["text_description"]
     assert exact["current_cumulative"] in body["text_description"]
     assert exact["projected_month_total"] in body["text_description"]
     assert exact["active_tier"] in body["text_description"]
@@ -826,7 +827,7 @@ def test_power_tax_usecase_streams_llm_description():
     assert event_names[-1] == "done"
     done = events[-1]["response"]
     assert done["raw"]["llm"]["status"] == "generated"
-    assert "월말 예측 사용량" in done["text_description"]
+    assert "월말 예측 전력 사용량" in done["text_description"]
     assert "2026년 6월 5일 현재" in done["text_description"]
 
 

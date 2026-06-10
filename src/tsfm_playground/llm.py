@@ -162,12 +162,12 @@ class FakeTextGenerator:
             risk_message,
         )
         usage_subject = (
-            f"{current_date} 누적 사용량"
+            f"{current_date} 누적 전력 사용량"
             if current_date
-            else "현재 누적 사용량"
+            else "현재 누적 전력 사용량"
         )
         return (
-            f"{usage_subject}은 {current}이고 월말 예측 사용량은 {projected}입니다. "
+            f"{usage_subject}은 {current}이며 월말 예측 전력 사용량은 {projected}입니다. "
             f"적용 누진 구간은 {tier}이며 예상 전기요금은 {estimated}입니다. "
             f"{savings_tip}"
         ).strip()
@@ -650,7 +650,10 @@ def _validated_llm_result(response: UsecaseResponse, result: LlmResult) -> LlmRe
     result = _validated_power_bill_result(response, result)
     if result.status != "generated" or not result.text:
         return result
-    return _validated_power_current_date_result(response, result)
+    result = _validated_power_current_date_result(response, result)
+    if result.status != "generated" or not result.text:
+        return result
+    return _validated_power_usage_phrase_result(result)
 
 
 def _validated_occupancy_result(response: UsecaseResponse, result: LlmResult) -> LlmResult:
@@ -735,6 +738,24 @@ def _validated_power_current_date_result(
         return result
     extra = dict(result.extra or {})
     extra["date_validation"] = validation
+    return LlmResult(
+        status="generated",
+        provider=result.provider,
+        model_id=result.model_id,
+        text=text,
+        error=None,
+        extra=extra,
+    )
+
+
+def _validated_power_usage_phrase_result(result: LlmResult) -> LlmResult:
+    text, validation = _enforce_power_usage_phrase_text(result.text or "")
+    if validation["status"] == "ok":
+        return result
+    extra = dict(result.extra or {})
+    extra["usage_phrase_validation"] = validation
+    if result.text:
+        extra["usage_phrase_original_text"] = result.text
     return LlmResult(
         status="generated",
         provider=result.provider,
@@ -836,6 +857,24 @@ def _enforce_power_current_date_text(text: str, expected_date: str) -> tuple[str
         "status": "prefixed_current_date",
         "expected_current_date": expected_date,
     }
+
+
+def _enforce_power_usage_phrase_text(text: str) -> tuple[str, dict[str, Any]]:
+    corrected = re.sub(
+        r"(?P<prefix>(?:현재\s*)?누적)\s*kWh\s*(?:는|은)",
+        r"\g<prefix> 전력 사용량은",
+        text,
+        flags=re.IGNORECASE,
+    )
+    corrected = re.sub(
+        r"월말\s*예측\s*kWh\s*(?:는|은)",
+        "월말 예측 전력 사용량은",
+        corrected,
+        flags=re.IGNORECASE,
+    )
+    if corrected == text:
+        return text, {"status": "ok"}
+    return corrected, {"status": "normalized_usage_kwh_label"}
 
 
 def _looks_like_contract_echo(text: str) -> bool:

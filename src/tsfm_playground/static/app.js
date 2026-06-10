@@ -7319,7 +7319,7 @@ function usecaseDemoConfig(usecaseId) {
   if (usecaseId === "power_tax_forecast") {
     return {
       horizon: POWER_DEMO_HORIZON,
-      quantiles: [0.01, 0.5, 0.99],
+      quantiles: [0.05, 0.5, 0.95],
       contextMode: "range",
       contextStart: POWER_DEMO_CONTEXT_START,
       contextEnd: POWER_DEMO_CONTEXT_END,
