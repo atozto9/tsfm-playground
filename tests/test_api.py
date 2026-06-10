@@ -2435,17 +2435,24 @@ def test_temperature_segment_description_endpoint_uses_configured_llm():
     assert "19.2~19.6 °C" in body["text_description"]
     assert "하락 방향으로 기준보다 최대 1.4 °C" in body["text_description"]
     assert "temperature_living" not in body["text_description"]
-    assert (
+    repeated_attention = (
         "비재실 가능성이 높아 원격 알림과 실내 상태를 확인하고 "
         "장시간 방치 여부를 점검하도록 안내합니다."
-    ) in body["text_description"]
+    )
+    assert "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인합니다." in body[
+        "text_description"
+    ]
+    assert repeated_attention not in body["text_description"]
     assert end_resp.status_code == 200
     end_body = end_resp.json()
     assert end_body["phase"] == "end"
     assert end_body["fallback"] is False
     assert "이상 종료" in end_body["text_description"]
     assert "19.2~19.6 °C" in end_body["text_description"]
-    assert "비재실 가능성이 높아 원격 알림" in end_body["text_description"]
+    assert "비재실 상태에서 이어진 구간" in end_body["text_description"]
+    assert "장시간 방치 여부" in end_body["text_description"]
+    assert repeated_attention not in end_body["text_description"]
+    assert body["text_description"] != end_body["text_description"]
     assert "temperature_living" not in end_body["text_description"]
     assert end_body["llm"]["extra"]["segment_validation"]["status"] == "ok"
 

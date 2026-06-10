@@ -238,18 +238,32 @@ class FakeTextGenerator:
 
     def _generate_temperature_segment_event(self, facts: dict[str, Any]) -> str:
         exact = facts.get("exact_output_values", {})
+        guidance = facts.get("occupancy_guidance", {})
+        if guidance.get("available") is False:
+            guidance = {}
         phase = exact.get("phase_label", "이상 이벤트")
         time_range = exact.get("time_range", "해당 구간")
         observed = exact.get("observed_temperature", "관측 온도")
         deviation = exact.get("temperature_deviation", "기준 이탈")
         basis = exact.get("reference_basis", "정상 기준 구간")
         duration = exact.get("duration", "")
-        occupancy_attention = exact.get("occupancy_attention", "없음")
-        attention_text = (
-            f" {occupancy_attention}"
-            if occupancy_attention and occupancy_attention != "없음"
-            else ""
-        )
+        state_label = guidance.get("state_label")
+        if state_label == "비재실 가능성 높음":
+            note = (
+                "비재실 상태에서 이어진 구간이므로 실내 상태 기록과 "
+                "장시간 방치 여부를 후속 점검합니다."
+                if exact.get("phase") == "end"
+                else "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인합니다."
+            )
+        elif state_label == "재실 가능성 높음":
+            note = (
+                "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
+                if exact.get("phase") == "end"
+                else "재실 가능성이 높으므로 사용자의 체감 불편 여부를 함께 확인합니다."
+            )
+        else:
+            note = "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다." if guidance else ""
+        attention_text = f" {note}" if note else ""
         if exact.get("phase") == "end":
             duration_text = f" {duration} 동안" if duration else ""
             return (

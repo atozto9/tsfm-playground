@@ -564,13 +564,79 @@ def _temperature_segment_exact_values(
     }
 
 
+def _temperature_segment_occupancy_guidance(
+    exact: dict[str, str],
+    phase: str,
+) -> dict[str, object] | None:
+    state = str(exact.get("occupancy_state") or "").strip()
+    attention = str(exact.get("occupancy_attention") or "").strip()
+    if not attention or attention == "없음":
+        return None
+    if "비재실" in state or "비재실" in attention or "부재" in attention:
+        return {
+            "state_label": "비재실 가능성 높음",
+            "phase_note": (
+                "새 이상 감지 시 원격 알림 확인과 실내 상태 점검을 우선 언급한다."
+                if phase == "start"
+                else "구간 종료 후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 언급한다."
+            ),
+            "keyword_candidates": ["비재실", "부재", "원격", "실내", "방치"],
+            "style": (
+                "감지와 종료에서 같은 문장을 반복하지 말고 "
+                "즉시 확인과 후속 점검으로 다르게 표현한다."
+            ),
+        }
+    if "재실" in state or "재실" in attention:
+        return {
+            "state_label": "재실 가능성 높음",
+            "phase_note": (
+                "새 이상 감지 시 사용자가 느낄 수 있는 불편과 즉시 확인 필요성을 언급한다."
+                if phase == "start"
+                else "구간 종료 후 사용자 체감 불편 여부와 조치 이력을 확인하도록 언급한다."
+            ),
+            "keyword_candidates": ["재실", "사용자", "체감", "불편"],
+            "style": (
+                "감지와 종료에서 같은 문장을 반복하지 말고 "
+                "현재 불편 확인과 사후 확인으로 다르게 표현한다."
+            ),
+        }
+    return {
+        "state_label": state or "재실/부재 참고 정보 있음",
+        "phase_note": "재실/부재 정보는 원인이 아니라 사용자 주의 맥락으로만 짧게 반영한다.",
+        "keyword_candidates": ["재실", "부재", "사용자"],
+        "style": "같은 문장을 반복하지 말고 현재 이벤트에 맞게 자연스럽게 표현한다.",
+    }
+
+
+def _temperature_segment_occupancy_note(
+    exact: dict[str, str],
+    phase: str,
+) -> str:
+    guidance = _temperature_segment_occupancy_guidance(exact, phase)
+    if not guidance:
+        return ""
+    state = str(guidance.get("state_label") or "")
+    if state == "비재실 가능성 높음":
+        if phase == "start":
+            return "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인합니다."
+        return (
+            "비재실 상태에서 이어진 구간이므로 실내 상태 기록과 "
+            "장시간 방치 여부를 후속 점검합니다."
+        )
+    if state == "재실 가능성 높음":
+        if phase == "start":
+            return "재실 가능성이 높으므로 사용자의 체감 불편 여부를 함께 확인합니다."
+        return "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
+    return "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다."
+
+
 def _temperature_segment_fallback_description(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> str:
     exact = _temperature_segment_exact_values(body)
     severity_reason = exact["severity_reason"]
     reason_sentence = f" {severity_reason}" if severity_reason else ""
-    occupancy_attention = exact["occupancy_attention"]
+    occupancy_attention = _temperature_segment_occupancy_note(exact, body.phase)
     occupancy_sentence = (
         f" {occupancy_attention}" if occupancy_attention and occupancy_attention != "없음" else ""
     )
@@ -595,12 +661,16 @@ def _temperature_segment_llm_prompt(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, object]:
     exact = _temperature_segment_exact_values(body)
-    has_occupancy = exact.get("occupancy_attention") not in {"", "없음", None}
+    occupancy_guidance = _temperature_segment_occupancy_guidance(exact, body.phase)
+    has_occupancy = occupancy_guidance is not None
     phase_purpose = (
         "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 설명"
         if body.phase == "start"
         else "방금 완료된 이상 구간을 누적 결과 기준으로 정리"
     )
+    prompt_exact = dict(exact)
+    prompt_exact.pop("occupancy_state", None)
+    prompt_exact.pop("occupancy_attention", None)
     if body.phase == "start":
         sentence_plan = [
             {
@@ -622,14 +692,11 @@ def _temperature_segment_llm_prompt(
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": (
-                    ["severity_reason", "occupancy_state", "occupancy_attention"]
-                    if has_occupancy
-                    else ["severity_reason"]
-                ),
+                "must_use_exact_fields": ["severity_reason"],
+                "must_use_guidance": ["occupancy_guidance"] if has_occupancy else [],
                 "purpose": (
                     "구간이 진행 중이므로 원인과 종료를 단정하지 않고, "
-                    "재실/부재 정보는 사용자 주의/알림 맥락으로만 제시"
+                    "재실/부재 정보는 사용자 주의/알림 맥락으로 자연스럽게 제시"
                     if has_occupancy
                     else "구간이 진행 중이므로 원인과 종료를 단정하지 않음"
                 ),
@@ -658,14 +725,11 @@ def _temperature_segment_llm_prompt(
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": (
-                    ["severity_reason", "occupancy_state", "occupancy_attention"]
-                    if has_occupancy
-                    else ["severity_reason"]
-                ),
+                "must_use_exact_fields": ["severity_reason"],
+                "must_use_guidance": ["occupancy_guidance"] if has_occupancy else [],
                 "purpose": (
                     "이후 정상 복귀 여부를 계속 확인하고, 재실/부재 정보는 "
-                    "사용자 주의/알림 맥락으로만 제시"
+                    "사용자 주의/알림 맥락으로 자연스럽게 제시"
                     if has_occupancy
                     else "이후 정상 복귀 여부를 계속 확인한다고 표현"
                 ),
@@ -684,24 +748,24 @@ def _temperature_segment_llm_prompt(
         exact["observed_temperature"],
         exact["temperature_deviation"],
     ]
-    if has_occupancy:
-        copy_fields.extend(["occupancy_state", "occupancy_attention"])
-        must_include.append(exact["occupancy_attention"])
+    must_address = ["재실/부재 사용자 주의 맥락"] if has_occupancy else []
     return {
-        "schema_version": "temperature_realtime_segment_prompt.v3",
+        "schema_version": "temperature_realtime_segment_prompt.v4",
         "system": (
             "You write a concise Korean real-time operator note for one temperature "
             "anomaly playback checkpoint. Use only the supplied facts. The playback "
             "only knows points reached so far. Do not mention unseen future points or "
             "claim a confirmed root cause. Use occupancy only as user attention/"
-            "notification context, never as a root cause."
+            "notification context, never as a root cause. Do not repeat the same "
+            "occupancy sentence across start and end events."
         ),
         "user": {
             "instruction": (
                 "실시간 탐지 재생 중 현재 도달한 이상온도 이벤트를 1~2문장으로 설명하라. "
                 "facts.narrative_plan 순서대로 현재 체크포인트, 관측 온도, 기준, 이탈 정도를 "
                 "짧게 말하고, 시작 이벤트에서는 종료/원인을 단정하지 말라. "
-                "재실/부재 정보가 있으면 원인이 아니라 사용자 주의/알림 맥락으로만 활용하라. "
+                "재실/부재 정보가 있으면 occupancy_guidance의 의미만 반영하고, "
+                "감지와 종료에서 같은 문장을 반복하지 말라. "
                 "숫자, 단위, 시간, 구간, '이상 시작/이상 종료' 표현은 "
                 "exact_output_values 문자열을 그대로 복사하라."
             ),
@@ -714,7 +778,7 @@ def _temperature_segment_llm_prompt(
                     "length": "1~2 sentences",
                     "timing": "on_demand_playback_checkpoint",
                 },
-                "exact_output_values": exact,
+                "exact_output_values": prompt_exact,
                 "narrative_plan": {
                     "goal": phase_purpose,
                     "sentence_order": sentence_plan,
@@ -733,6 +797,7 @@ def _temperature_segment_llm_prompt(
                 "occupancy_context": (
                     _temperature_segment_occupancy_context(body) or {"available": False}
                 ),
+                "occupancy_guidance": occupancy_guidance or {"available": False},
                 "reasoning_guardrails": [
                     "재실/부재 정보는 온도 이상 원인이 아니라 사용자 주의/알림 맥락이다.",
                     (
@@ -747,6 +812,7 @@ def _temperature_segment_llm_prompt(
                 "must_copy_exact_values": copy_fields,
                 "sentence_plan": sentence_plan,
                 "must_include": must_include,
+                "must_address": must_address,
                 "must_not_include": [
                     "확정 원인",
                     "고장으로 단정",
@@ -777,14 +843,21 @@ def _validate_temperature_segment_description_text(
         "observed_temperature": exact.get("observed_temperature", ""),
         "temperature_deviation": exact.get("temperature_deviation", ""),
     }
-    if exact.get("occupancy_attention") not in {"", "없음", None}:
-        required["occupancy_attention"] = exact.get("occupancy_attention", "")
     compact_text = _compact_validation_text(text)
     missing = [
         key
         for key, value in required.items()
         if _compact_validation_text(value) not in compact_text
     ]
+    occupancy_guidance = _temperature_segment_occupancy_guidance(exact, exact.get("phase", ""))
+    if occupancy_guidance:
+        keywords = [
+            _compact_validation_text(keyword)
+            for keyword in occupancy_guidance.get("keyword_candidates", [])
+            if keyword
+        ]
+        if keywords and not any(keyword in compact_text for keyword in keywords):
+            missing.append("occupancy_context")
     if not missing:
         return {"status": "ok"}
     return {
