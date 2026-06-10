@@ -398,6 +398,31 @@
 
   // Nearest step index for a click x (epoch MS) -> handles decimated curves (plotly pointIndex would be a
   // STRIDED index). Reused to map click->step and to align a separate sensor grid to a step time.
+  // Precomputed step->sensor row map: for each step timestamp, the NEAREST sensor row by TIME.
+  // Two-pointer over both sorted arrays (O(n+S)); the output is monotone non-decreasing, so window
+  // slices [map[lo]..map[hi]] stay valid. Falls back to a CLIPPED IDENTITY when either grid has
+  // surrogate/absent timestamps (mirrors the status-card isIndexSurrogate guard). PURE.
+  function stepToSensorIndexMap(stepsUnix, sensorUnix) {
+    const n = Array.isArray(stepsUnix) ? stepsUnix.length : 0;
+    const S = Array.isArray(sensorUnix) ? sensorUnix.length : 0;
+    const out = new Int32Array(Math.max(0, n));
+    if (!n) return out;
+    if (!S || isIndexSurrogate(stepsUnix) || isIndexSurrogate(sensorUnix)) {
+      for (let i = 0; i < n; i += 1) out[i] = Math.max(0, Math.min(i, S - 1));
+      return out;
+    }
+    let j = 0;
+    for (let i = 0; i < n; i += 1) {
+      const t = Number(stepsUnix[i]);
+      while (j + 1 < S
+             && Math.abs(Number(sensorUnix[j + 1]) - t) <= Math.abs(Number(sensorUnix[j]) - t)) {
+        j += 1;
+      }
+      out[i] = j;
+    }
+    return out;
+  }
+
   function nearestIndex(unixSeconds, targetMs) {
     if (!Array.isArray(unixSeconds) || !unixSeconds.length) return -1;
     // Real epoch seconds -> compare in MS (the plot x is timestamp_unix*1000). For an index surrogate
@@ -1026,6 +1051,7 @@
     shadeForDevice,
     deviceShadeIndex,
     orderFollowDevices,
+    stepToSensorIndexMap,
     hslToHex,
     sensorLeadingGlowShape,
     comboKeyOf,

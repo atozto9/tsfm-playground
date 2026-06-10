@@ -7226,6 +7226,13 @@ function buildFollowSensorRows() {
     host.appendChild(row);
     pb.followSensorRows.push({ col, path, fill, vmin, vmax });
   });
+  // TIME-based step->sensor lookup, precomputed once per response/cache rebuild (O(n+S)); identity
+  // for today's 1:1 grids, correct-by-construction if the grids ever diverge.
+  const occ = state.lastUsecaseResponse && state.lastUsecaseResponse.raw
+    ? state.lastUsecaseResponse.raw.occupancy : null;
+  pb.followSensorMap = (occ && occ.steps_columns && U.stepToSensorIndexMap)
+    ? U.stepToSensorIndexMap(occ.steps_columns.timestamp_unix, cache.columns.timestamp_unix)
+    : null;
 }
 
 function occGtSpansSvg(yState, m, w = 100, h = 30) {
@@ -7304,7 +7311,9 @@ function updateFollowCardFrame(index) {
   (pb.followSensorRows || []).forEach((r) => {
     const col = r.col;
     if (!col || !col.length) { r.path.setAttribute("d", ""); if (r.fill) r.fill.setAttribute("d", ""); return; }
-    const map = (i) => Math.max(0, Math.min(col.length - 1, Math.round(i / (n - 1 || 1) * (col.length - 1))));
+    const sm = pb.followSensorMap;
+    const prop = (i) => Math.max(0, Math.min(col.length - 1, Math.round(i / (n - 1 || 1) * (col.length - 1))));
+    const map = (i) => (sm && sm.length === n ? Math.min(col.length - 1, sm[i]) : prop(i));
     const s = col.slice(map(lo), map(Math.min(n - 1, idx + fut)) + 1).map(Number);
     const vmin = Number.isFinite(r.vmin) ? r.vmin : 0;
     const vmax = Number.isFinite(r.vmax) && r.vmax !== vmin ? r.vmax : vmin + 1;

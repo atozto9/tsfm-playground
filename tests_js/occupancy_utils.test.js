@@ -570,3 +570,22 @@ test("orderFollowDevices: graceful — non-array -> [], empty caps -> stable ori
   assert.deepEqual(occ.orderFollowDevices(["energy_1", "energy_2", "energy_3", "contact_1"], caps),
     ["contact_1", "energy_1", "energy_2"]);
 });
+
+test("stepToSensorIndexMap: identical grids -> identity; inserted rows -> nearest by time; monotone", () => {
+  const steps = [0, 300, 600, 900];
+  assert.deepEqual(Array.from(occ.stepToSensorIndexMap(steps, steps)), [0, 1, 2, 3]);
+  // sensor grid has an extra row inserted at t=290 (a door row): nearest-by-time must skip past it
+  const sensor = [0, 290, 300, 600, 900];
+  const m = Array.from(occ.stepToSensorIndexMap(steps, sensor));
+  assert.deepEqual(m, [0, 2, 3, 4]);
+  for (let i = 1; i < m.length; i += 1) assert.ok(m[i] >= m[i - 1], "monotone");
+});
+
+test("stepToSensorIndexMap: shorter sensor grid clamps; surrogate steps -> clipped identity; empty -> []", () => {
+  assert.deepEqual(Array.from(occ.stepToSensorIndexMap([0, 300, 600], [0, 300])), [0, 1, 1]);
+  // surrogate steps (0..N-1 arange) must NOT be treated as epoch seconds
+  assert.deepEqual(Array.from(occ.stepToSensorIndexMap([0, 1, 2], [1776698090, 1776698390, 1776698690])),
+    [0, 1, 2]);
+  assert.equal(occ.stepToSensorIndexMap([], [0, 300]).length, 0);
+  assert.deepEqual(Array.from(occ.stepToSensorIndexMap([0, 300], [])), [0, 0]);
+});
