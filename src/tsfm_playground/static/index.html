@@ -134,15 +134,27 @@
           </aside>
         </div>
         <button type="button" id="occupancy-timeline-toggle" class="occupancy-timeline-toggle"
-                aria-expanded="false" aria-controls="occupancy-chart">
+                aria-expanded="false" aria-controls="occupancy-timeline-body">
           <span class="occ-tl-caret" aria-hidden="true">▸</span><span>전체 타임라인 보기</span>
         </button>
-        <div id="occupancy-chart" class="occupancy-chart chart" hidden></div>
-        <div id="occupancy-inspect" class="occupancy-inspect" hidden></div>
+        <div id="occupancy-timeline-body" class="occupancy-timeline-body" hidden>
+          <div id="occupancy-timeline-controls" class="occupancy-timeline-controls"></div>
+          <div id="occupancy-chart" class="occupancy-chart chart"></div>
+          <div id="occupancy-inspect" class="occupancy-inspect" hidden></div>
+        </div>
+      </div>
+      <div id="lower-panes-reveal" class="lower-panes-reveal" hidden>
+        <button
+          type="button"
+          id="lower-panes-reveal-btn"
+          class="lower-panes-reveal-btn"
+          aria-expanded="false"
+          aria-controls="input-pane forecast-controls-details result-pane"
+        >하단 패널 펼치기</button>
       </div>
     </section>
 
-    <section class="pane input-pane">
+    <section id="input-pane" class="pane input-pane">
       <div class="section-head input-head">
         <div class="title-stack">
           <h2>Input Series</h2>
@@ -417,7 +429,7 @@
       </details>
     </section>
 
-    <section class="pane result-pane">
+    <section id="result-pane" class="pane result-pane">
       <div class="section-head">
         <h2>Result</h2>
         <div class="row">

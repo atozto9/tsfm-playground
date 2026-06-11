@@ -32,6 +32,11 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="new-series-btn"' in resp.text
     assert 'id="demo-btn"' not in resp.text
     assert 'id="series-editor"' in resp.text
+    assert 'id="lower-panes-reveal"' in resp.text
+    assert 'id="lower-panes-reveal-btn"' in resp.text
+    assert "하단 패널 펼치기" in resp.text
+    assert 'id="input-pane-toggle-btn"' not in resp.text
+    assert 'id="result-pane-toggle-btn"' not in resp.text
     assert 'id="editor-mode-draw"' in resp.text
     assert 'id="draw-scope-focus"' in resp.text
     assert 'id="draw-focus-panel"' in resp.text
@@ -117,7 +122,13 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="occ-follow-prob-path"' in resp.text
     assert 'id="occ-follow-sensor-rows"' in resp.text
     assert 'id="occupancy-timeline-toggle"' in resp.text
+    assert 'aria-controls="occupancy-timeline-body"' in resp.text
+    assert 'id="occupancy-timeline-body"' in resp.text
+    assert 'id="occupancy-timeline-controls"' in resp.text
     assert 'id="occupancy-chart"' in resp.text
+    assert resp.text.index('id="occupancy-timeline-controls"') < resp.text.index(
+        'id="occupancy-chart"'
+    )
     assert 'id="occupancy-upload"' not in resp.text
     assert 'id="occupancy-sensor-panel"' not in resp.text
 
@@ -263,6 +274,12 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'metric.label === "누진 구간"' in resp.text
     assert 'powerMetricByKey(response, "estimated_bill")' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
+    assert "function shouldHideUsecaseLowerPanes(usecaseId)" in resp.text
+    assert 'usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly"' in resp.text
+    assert "function hideUsecaseLowerPanesForRun(usecaseId)" in resp.text
+    assert "hideUsecaseLowerPanesForRun(usecase.id);" in resp.text
+    assert "state.lowerPanesHidden = true;" in resp.text
+    assert "function revealLowerPanes()" in resp.text
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text
     assert "POWER_DEMO_CONTEXT_END = 320" in resp.text
@@ -325,6 +342,12 @@ def test_app_js_unhides_occupancy_ready_preview(client):
     assert "function occupancyComboPending" in resp.text
     assert "occupancy-decode-seg" in resp.text
     assert "occupancy-decode-chip" in resp.text
+    assert 'const timelineControls = $("occupancy-timeline-controls");' in resp.text
+    assert "const timelineHost = timelineControls || host;" in resp.text
+    assert "timelineHost.appendChild(decodeWrap);" in resp.text
+    assert "timelineHost.appendChild(opts);" in resp.text
+    assert 'const body = $("occupancy-timeline-body");' in resp.text
+    assert 'const bodyEl = $("occupancy-timeline-body");' in resp.text
     assert "host.insertBefore(pbRow, host.firstChild);" in resp.text
     assert "const lab = code === 2" in resp.text
     assert ': "\\ubb38\\uc5f4\\ub9bc";' in resp.text  # strip GT label: plain door-open
@@ -366,11 +389,17 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".temperature-summary-rows" in resp.text
     assert "align-content: start;" in resp.text
     assert ".controls-collapse-summary" in resp.text
+    assert ".lower-panes-reveal" in resp.text
+    assert ".lower-panes-reveal-btn" in resp.text
+    assert ".pane-toggle" not in resp.text
     assert ".usecase-description-line.note" in resp.text
     assert ".usecase-description-note-label" in resp.text
     assert ".occupancy-decode-seg" in resp.text
     assert ".occupancy-decode-chip" in resp.text
     assert ".occupancy-decode-badge" not in resp.text
+    assert ".occupancy-timeline-body" in resp.text
+    assert ".occupancy-timeline-controls" in resp.text
+    assert ".occupancy-timeline-controls > .occupancy-decode-seg" in resp.text
     assert ".occ-spark-gt .occ-gt-occupied" in resp.text
     assert ".occ-spark-gt .occ-gt-ok" not in resp.text
     assert ".occ-spark-gt .occ-gt-bad" not in resp.text

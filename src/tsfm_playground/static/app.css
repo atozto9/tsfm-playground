@@ -374,6 +374,22 @@ textarea {
   flex: 0 0 auto;
 }
 
+.lower-panes-reveal {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.lower-panes-reveal-btn {
+  padding: 6px 10px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
 .controls-collapse {
   display: grid;
   gap: 0;
@@ -3154,6 +3170,14 @@ label textarea {
   border-color: var(--accent, #2866cc); color: var(--accent, #2866cc);
   box-shadow: inset 0 0 0 1px var(--accent, #2866cc);
 }
+.occupancy-timeline-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.occupancy-timeline-body[hidden] {
+  display: none !important;
+}
 .occupancy-chart[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .occupancy-timeline-toggle, .occupancy-timeline-toggle .occ-tl-caret { transition: none; }
@@ -3603,11 +3627,11 @@ label textarea {
 /* staggered first-paint: the region assembles head -> pair -> chart */
 .occupancy-region > .occupancy-region-head,
 .occupancy-region > .occupancy-topgrid,
-.occupancy-region > .occupancy-chart {
+.occupancy-region > .occupancy-timeline-body {
   animation: occ-rise 0.42s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 .occupancy-region > .occupancy-topgrid { animation-delay: 60ms; }
-.occupancy-region > .occupancy-chart { animation-delay: 180ms; }
+.occupancy-region > .occupancy-timeline-body { animation-delay: 180ms; }
 @keyframes occ-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 /* loading shimmer for the input sensor list before /sensors lands */
 .empty-series.is-loading {
@@ -3629,7 +3653,8 @@ label textarea {
   color: var(--text, #172033);
   cursor: pointer;
 }
-.occupancy-controls-host {
+.occupancy-controls-host,
+.occupancy-timeline-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
@@ -3637,19 +3662,20 @@ label textarea {
   min-width: 0;
 }
 .occupancy-controls-host > .occupancy-playback { grid-column: 1 / -1; }
-/* the decode segment becomes a finished box matching 센서 선택 / 보기 옵션 (only inside the host) */
-.occupancy-controls-host > .occupancy-decode-seg {
+/* the decode segment becomes a finished box matching 센서 선택 / 보기 옵션 inside the timeline panel */
+.occupancy-timeline-controls > .occupancy-decode-seg {
   width: 100%; min-width: 0; box-sizing: border-box;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 8px 12px; border: 1px solid var(--border, #d0d7e2); border-radius: 8px;
   background: var(--panel-alt, rgba(127, 127, 127, 0.06));
 }
-.occupancy-controls-host > .occupancy-decode-seg .occupancy-decode-chips {
+.occupancy-timeline-controls > .occupancy-decode-seg .occupancy-decode-chips {
   flex-wrap: wrap;   /* the chips pill must wrap inside its third rather than bleed */
   min-width: 0;
 }
 @media (max-width: 1000px) {
-  .occupancy-controls-host { grid-template-columns: minmax(0, 1fr); }
+  .occupancy-controls-host,
+  .occupancy-timeline-controls { grid-template-columns: minmax(0, 1fr); }
 }
 .occupancy-main-panel .occupancy-playback {
   order: -1;
@@ -3682,7 +3708,16 @@ label textarea {
 .occupancy-region--expanded > .occupancy-status-card,
 .occupancy-region--expanded > .occupancy-input,
 .occupancy-region--expanded > .occupancy-inspect { flex: 0 0 auto; }
-.occupancy-region--expanded > .occupancy-chart { flex: 1 1 auto; min-height: 320px; }
+.occupancy-region--expanded > .occupancy-timeline-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 320px;
+}
+.occupancy-region--expanded > .occupancy-timeline-body > .occupancy-chart {
+  flex: 1 1 auto;
+  min-height: 320px;
+}
 .occupancy-playback {
   display: grid;
   grid-template-columns: auto auto minmax(220px, 1fr) minmax(260px, 360px);

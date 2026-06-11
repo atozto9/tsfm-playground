@@ -37,6 +37,7 @@ const state = {
   isRunningUsecase: false,
   isSwitching: false,
   isUploading: false,
+  lowerPanesHidden: false,
   defaultsApplied: false,
   horizonTouched: false,
   quantilesTouched: false,
@@ -6743,13 +6744,16 @@ function setupOccupancyExpand() {
 
 function renderOccupancyControls(response) {
   const host = $("occupancy-controls-host");
+  const timelineControls = $("occupancy-timeline-controls");
   const occ = response && response.raw ? response.raw.occupancy : null;
   if (!host || !occ) return;
   setupOccupancyExpand();
   host.innerHTML = "";
+  if (timelineControls) timelineControls.innerHTML = "";
   const comboHost = $("occupancy-combo-host");
   if (comboHost) comboHost.innerHTML = "";
   const occState = occupancyState();
+  const timelineHost = timelineControls || host;
 
   const decodeWrap = document.createElement("div");
   decodeWrap.className = "occupancy-decode-seg";
@@ -6789,7 +6793,7 @@ function renderOccupancyControls(response) {
     decodeChips.appendChild(chip);
   });
   decodeWrap.appendChild(decodeChips);
-  host.appendChild(decodeWrap);
+  timelineHost.appendChild(decodeWrap);
 
   const sensors = occ.sensors || [];
   const allIds = sensors.map((s) => s.type_id).sort((a, b) => a - b);
@@ -7052,7 +7056,7 @@ function renderOccupancyControls(response) {
     applyOccupancyGtVisibility();
   }));
   opts.appendChild(optsGrid);
-  host.appendChild(opts);
+  timelineHost.appendChild(opts);
 }
 
 // Show/hide ALL ground-truth overlays at once: the occupancy GT shading band (layout rect shapes, layer
@@ -7326,8 +7330,13 @@ function teardownOccupancyPlayback() {
 function renderOccupancyReadyState() {
   const region = $("occupancy-region");
   if (region) region.classList.add("is-ready");
+  const body = $("occupancy-timeline-body");
+  if (body) body.hidden = false;
   const gd = $("occupancy-chart");
-  if (!gd || !window.Plotly) return;
+  if (!gd || !window.Plotly) {
+    syncTimelineToggle();
+    return;
+  }
   gd.hidden = false;
   const muted = getCssVar("--muted", "#9e9e9e");
   window.Plotly.react(gd, [], {
@@ -7342,6 +7351,7 @@ function renderOccupancyReadyState() {
       font: { color: muted, size: 13 },
     }],
   }, { displayModeBar: false, responsive: true });
+  syncTimelineToggle();
 }
 
 function renderOccupancyChart(response) {
@@ -7351,6 +7361,8 @@ function renderOccupancyChart(response) {
   if (!occ || !occ.steps_columns || !$("occupancy-chart")) return;
   if (region && region.hidden) return;  // don't plot into a hidden (0-width) region
   if (region) region.classList.remove("is-ready");  // M2: leave the ready preview for the real timeline
+  const timelineBody = $("occupancy-timeline-body");
+  if (timelineBody) timelineBody.hidden = false;
   cancelOccupancyRaf();  // re-render (decode/theme): drop the old rAF; re-armed in init below
   const colors = occupancyChartColors();
   const steps = occ.steps_columns;
@@ -7382,6 +7394,7 @@ function renderOccupancyChart(response) {
   const chartEl = $("occupancy-chart");
   const nRows = pb.sensorRowNames.length;
   if (chartEl) {
+    chartEl.hidden = false;
     // Plotly.react can leave ghost y-axes when the row COUNT changes (toggle sensors / device on-off); purge
     // so the next react starts clean. Same-count re-renders (decode/theme) skip the purge -> react preserves.
     if (chartEl.dataset.occRows != null && Number(chartEl.dataset.occRows) !== nRows && window.Plotly) {
@@ -8162,6 +8175,8 @@ function syncTimelineToggle() {
   btn.classList.toggle("is-open", open);
   const lbl = btn.querySelector("span:last-child");
   if (lbl) lbl.textContent = open ? "타임라인 접기" : "전체 타임라인 보기";
+  const body = $("occupancy-timeline-body");
+  if (body) body.hidden = !open;
 }
 
 function resizeOccupancyCharts() {
@@ -9423,10 +9438,39 @@ function updateOccupancyUiScope() {
   const occ = occupancyActive();
   if (!occ && occupancyPlaybackState().playing) teardownOccupancyPlayback();  // stop the rAF; don't relayout a hidden chart
   if (!isTemperatureAnomalyMode() && state.temperaturePlayback) resetTemperaturePlayback();
+  const hideSharedPanes = occ || state.lowerPanesHidden;
   [".input-pane", ".controls-pane", ".result-pane"].forEach((sel) => {
     const pane = document.querySelector(sel);
-    if (pane) pane.hidden = occ;
+    if (pane) pane.hidden = hideSharedPanes;
   });
+  syncLowerPanesRevealControl();
+}
+
+function shouldHideUsecaseLowerPanes(usecaseId) {
+  return usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly";
+}
+
+function syncLowerPanesRevealControl() {
+  const reveal = $("lower-panes-reveal");
+  const button = $("lower-panes-reveal-btn");
+  const visible = state.lowerPanesHidden && !occupancyActive();
+  if (reveal) reveal.hidden = !visible;
+  if (!button) return;
+  button.setAttribute("aria-expanded", state.lowerPanesHidden ? "false" : "true");
+  button.disabled = !visible;
+}
+
+function hideUsecaseLowerPanesForRun(usecaseId) {
+  if (!shouldHideUsecaseLowerPanes(usecaseId)) return;
+  state.lowerPanesHidden = true;
+  updateOccupancyUiScope();
+}
+
+function revealLowerPanes() {
+  state.lowerPanesHidden = false;
+  updateOccupancyUiScope();
+  renderInputChart();
+  renderResultChart();
 }
 
 function render() {
@@ -10546,6 +10590,7 @@ async function runSelectedUsecase(options = {}) {
   state.usecaseLiveDescription = "";
   state.usecaseStreamingLlm = false;
   setStatus(state.usecaseLiveStage);
+  hideUsecaseLowerPanesForRun(usecase.id);
   disableBusyControls(true);
   updateForecastButton();
   renderUsecaseControls();
@@ -11198,6 +11243,7 @@ function wireDrawControls() {
 }
 
 function wireControls() {
+  $("lower-panes-reveal-btn").addEventListener("click", revealLowerPanes);
   $("new-series-btn").addEventListener("click", openSeriesEditor);
   $("add-series-btn").addEventListener("click", addFromText);
   $("cancel-edit-btn").addEventListener("click", cancelSeriesEdit);
@@ -11216,6 +11262,8 @@ function wireControls() {
     $("occupancy-timeline-toggle").addEventListener("click", () => {
       const open = !occupancyState().timelineOpen;
       occupancyState().timelineOpen = open;
+      const bodyEl = $("occupancy-timeline-body");
+      if (bodyEl) bodyEl.hidden = !open;
       const chartEl = $("occupancy-chart");
       if (chartEl) chartEl.hidden = !open;
       syncTimelineToggle();
