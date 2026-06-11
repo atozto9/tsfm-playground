@@ -269,6 +269,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert (
         "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
     )
+    assert 'initialDemoMode() === "power_real" && activeUsecase()?.id === "power_tax_forecast"' in resp.text
+    assert "loadUsecaseDemo();" in resp.text
     assert "POWER_DEMO_HORIZON = 14" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
     assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text

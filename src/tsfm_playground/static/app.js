@@ -10904,6 +10904,10 @@ function initialDemoMode() {
 }
 
 function loadConfiguredDemo() {
+  if (initialDemoMode() === "power_real" && activeUsecase()?.id === "power_tax_forecast") {
+    loadUsecaseDemo();
+    return;
+  }
   const definitions = demoDefinitions(initialDemoMode());
   state.series = definitions.map((definition) => ({
     id: state.nextSeriesId++,
