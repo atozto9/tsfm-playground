@@ -264,59 +264,84 @@ class FakeTextGenerator:
         guidance = facts.get("occupancy_guidance", {})
         if guidance.get("available") is False:
             guidance = {}
-        phase = exact.get("phase_label", "이상 이벤트")
         time_range = exact.get("time_range", "해당 구간")
         observed = exact.get("observed_temperature", "관측 온도")
         deviation = exact.get("temperature_deviation", "기준 이탈")
         basis = exact.get("reference_basis", "정상 기준 구간")
         duration = exact.get("duration", "")
-        severity = exact.get("severity_summary", "")
+        temperature_judgment = exact.get("temperature_judgment_phrase", "")
+        severity_judgment = exact.get("severity_judgment_phrase", "")
         safety_escalation = exact.get("safety_escalation", "")
         state_label = guidance.get("state_label")
+        presence_phrase = guidance.get("user_presence_phrase", "")
+        action_phrase = guidance.get("recommended_action_phrase", "")
+        notification_phrase = guidance.get("notification_phrase", "")
         safety_note = (
             safety_escalation
             if safety_escalation and safety_escalation != "없음"
             else ""
         )
+
+        def presence_context(phrase: str, fallback: str) -> str:
+            if phrase == "사용자 부재중으로 추정":
+                return "사용자 부재중으로 추정되는"
+            if phrase == "사용자 재실 가능성이 높음":
+                return "사용자 재실 가능성이 높은"
+            return phrase or fallback
+
+        def action_sentence(action: str) -> str:
+            if not action:
+                return ""
+            if action.endswith("우선"):
+                return f"{action}합니다"
+            if action.endswith("확인"):
+                return f"{action}을 우선합니다"
+            return f"{action}합니다"
+
         if state_label == "비재실 가능성 높음":
-            note = (
-                "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
-                "장시간 방치 여부를 후속 점검으로 확인합니다."
-                if exact.get("phase") == "end"
-                else safety_note
-                or "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
-            )
-        elif state_label == "재실 가능성 높음":
-            note = (
-                "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
-                if exact.get("phase") == "end"
-                else safety_note
-                or (
-                    "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
-                    "체감 불편 여부와 실내 상태를 확인합니다."
+            presence = presence_context(presence_phrase, "비재실 가능성이 높은")
+            action = action_sentence(action_phrase)
+            if exact.get("phase") == "end":
+                notification_text = f" {notification_phrase}이며," if notification_phrase else ""
+                note = (
+                    f"{presence} 구간에서 이상 온도가 이어져{notification_text} "
+                    "이후 실내 상태 기록과 장시간 방치 여부를 확인합니다."
                 )
-            )
+            else:
+                if safety_note:
+                    action_text = f" {notification_phrase}이며 {action}." if action else ""
+                    note = f"{presence} 시점이라 {safety_note}{action_text}"
+                else:
+                    notification_text = f"{notification_phrase}이며 " if notification_phrase else ""
+                    note = f"{presence} 시점이라 {notification_text}{action}."
+        elif state_label == "재실 가능성 높음":
+            presence = presence_context(presence_phrase, "재실 가능성이 높은")
+            action = action_sentence(action_phrase)
+            if exact.get("phase") == "end":
+                note = (
+                    f"{presence} 구간에서 이어진 이상 온도이므로 "
+                    "사용자 불편 여부와 조치 이력을 확인합니다."
+                )
+            else:
+                note = safety_note or f"{presence} 시점이므로 {action}."
         else:
             note = safety_note or (
                 "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다." if guidance else ""
             )
-        attention_text = f" {note}" if note else ""
-        severity_text = f" {severity}" if severity else ""
+        note_sentence = note.rstrip(".") + "." if note else ""
+        judgment = temperature_judgment or f"{basis} 대비 {deviation}입니다."
         if exact.get("phase") == "end":
             duration_text = f" {duration} 동안" if duration else ""
+            end_judgment = severity_judgment or f"{basis} 대비 {deviation}이 관측되었습니다."
             return (
-                f"{time_range}의 이상온도 구간에서 {phase} 이벤트가 확인되었습니다."
-                f"{duration_text} 관측 온도는 {observed}였고 "
-                f"{basis} 대비 {deviation}이 관측되었으며, "
-                f"이후 정상 범위 복귀 여부를 이어서 확인합니다.{severity_text}"
-                f"{attention_text}"
-            )
+                f"{time_range} 사이에{duration_text} {observed} 범위의 "
+                "이상 온도 구간 종료 이벤트가 확인되었습니다. "
+                f"{end_judgment} {note_sentence}"
+            ).strip()
         return (
-            f"{time_range}에 이상온도 구간 {phase} 이벤트가 발생했습니다. "
-            f"관측 온도는 {observed}이며 {basis} 대비 {deviation}입니다. "
-            f"원인은 단정하지 않고 주변 운전 조건과 센서 상태를 함께 확인합니다.{severity_text}"
-            f"{attention_text}"
-        )
+            f"{time_range} 시점에 이상 시작 이벤트가 발생했습니다. "
+            f"{observed} 온도가 {judgment} {note_sentence}"
+        ).strip()
 
     def _generate_occupancy(self, facts: dict[str, Any]) -> str:
         exact = facts.get("exact_output_values", {})

@@ -2629,24 +2629,27 @@ def test_temperature_segment_description_endpoint_uses_configured_llm():
     assert "이상 시작" in body["text_description"]
     assert "10:30~10:40" in body["text_description"]
     assert "19.2~19.6 °C" in body["text_description"]
-    assert "하락 방향으로 기준보다 최대 1.4 °C" in body["text_description"]
+    assert "TSFM 예측 구간보다 최대 1.4 °C 낮아 이상 온도" in body["text_description"]
     assert "temperature_living" not in body["text_description"]
     repeated_attention = (
         "비재실 가능성이 높아 원격 알림과 실내 상태를 확인하고 "
         "장시간 방치 여부를 점검하도록 안내합니다."
     )
-    assert "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다." in body[
-        "text_description"
-    ]
+    assert "사용자 부재중으로 추정되는 시점" in body["text_description"]
+    assert "사용자 알림 전송 대상" in body["text_description"]
+    assert "원격 알림 및 실내 상태 점검을 우선" in body["text_description"]
+    assert "알림을 보냅니다" not in body["text_description"]
     assert repeated_attention not in body["text_description"]
     assert end_resp.status_code == 200
     end_body = end_resp.json()
     assert end_body["phase"] == "end"
     assert end_body["fallback"] is False
-    assert "이상 종료" in end_body["text_description"]
+    assert "구간 종료 이벤트" in end_body["text_description"]
     assert "19.2~19.6 °C" in end_body["text_description"]
-    assert "이 구간 내 비재실 가능성이 높았으며" in end_body["text_description"]
+    assert "사용자 부재중으로 추정되는 구간" in end_body["text_description"]
+    assert "사용자 알림 전송 대상" in end_body["text_description"]
     assert "장시간 방치 여부" in end_body["text_description"]
+    assert "알림을 보냅니다" not in end_body["text_description"]
     assert repeated_attention not in end_body["text_description"]
     assert body["text_description"] != end_body["text_description"]
     assert "temperature_living" not in end_body["text_description"]
@@ -2752,7 +2755,18 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
         "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
         "즉시 확인 대상으로 다룹니다."
     )
+    assert facts["occupancy_guidance"]["user_presence_phrase"] == "사용자 부재중으로 추정"
+    assert facts["occupancy_guidance"]["recommended_action_phrase"] == (
+        "원격 알림 및 실내 상태 점검을 우선"
+    )
+    assert facts["occupancy_guidance"]["notification_phrase"] == "사용자 알림 전송 대상"
     assert facts["exact_output_values"]["severity_summary"] == "위험 수준으로 표시되었습니다."
+    assert facts["exact_output_values"]["temperature_judgment_phrase"] == (
+        "TSFM 예측 구간보다 최대 8.2 °C 높아 이상 온도로 판단합니다."
+    )
+    assert facts["exact_output_values"]["severity_judgment_phrase"] == (
+        "TSFM 예측 구간 대비 최대 8.2 °C 높아 위험 수준으로 판단됩니다."
+    )
     assert "severity_reason" not in facts["exact_output_values"]
     assert facts["exact_output_values"]["safety_escalation"] == (
         "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
@@ -2767,6 +2781,9 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     prompt_json = json.dumps(prompt, ensure_ascii=False)
     assert "현재 커서" not in prompt_json
     assert "즉시 확인 대상으로 다룹니다" in prompt_json
+    assert "사용자 알림 전송 대상" in prompt_json
+    assert "알림 전송 결과가 없으면" in prompt_json
+    assert "phrase_materials" in facts["writing_guidance"]
     assert "다른 시점이나 전체 타임라인" in prompt_json
     assert "기준 이탈 3.0 °C" not in prompt_json
     assert "위험 기준은 기준 이탈" not in prompt_json
@@ -3261,6 +3278,80 @@ def test_temperature_segment_description_rejects_occupancy_as_temperature_proper
     assert validation["reason"] == "ambiguous_occupancy_state"
     assert validation["force_fallback"] is True
     assert "이상 온도는 비재실" in validation["forbidden_phrases"]
+
+
+def test_temperature_segment_description_rejects_unbacked_notification_claim():
+    from tsfm_playground.llm import LlmResult
+
+    bad_text = (
+        "15:11~16:11 동안 27.2~33.0 °C 범위의 이상 온도 구간 종료 이벤트가 "
+        "확인되었습니다. TSFM 예측 구간보다 최대 6.9 °C 높아 위험 수준으로 "
+        "판단됩니다. 사용자 부재중 높은 이상 온도가 감지되어 사용자 핸드폰으로 "
+        "알림을 보냅니다."
+    )
+
+    class NotificationClaimSegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="notification-claim-segment",
+                text=bad_text,
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "end",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_hot",
+            "start_index": 512,
+            "end_index": 569,
+            "time_range": "15:11~16:11",
+            "duration_text": "1시간",
+            "direction": "rise",
+            "observed_min": 27.2,
+            "observed_max": 33.0,
+            "max_breach_delta_c": 6.9,
+            "severity": "critical",
+        },
+        "assessment": {
+            "series_id": "living",
+            "series_name": "temperature_living",
+            "band": {"basis_label": "TSFM 예측 구간"},
+        },
+        "occupancy_context": {
+            "source_id": "occupancy_probability_tmp_csv_temperature_grid",
+            "threshold": 0.5,
+            "start_index": 512,
+            "end_index": 570,
+            "average_p_occupy": 0.03,
+            "occupied_point_ratio": 0.0,
+        },
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = NotificationClaimSegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is True
+    assert body["text_description"] != bad_text
+    assert "알림을 보냅니다" not in body["text_description"]
+    validation = body["llm"]["extra"]["segment_validation"]
+    assert validation["status"] == "invalid"
+    assert validation["reason"] == "unsupported_notification_claim"
+    assert validation["force_fallback"] is True
+    assert any("알림을 보냅니다" in phrase for phrase in validation["forbidden_phrases"])
 
 
 def test_temperature_segment_description_endpoint_falls_back_when_enabled():

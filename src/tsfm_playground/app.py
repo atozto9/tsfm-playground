@@ -514,6 +514,47 @@ def _temperature_segment_deviation_text(segment: dict) -> str:
     return f"{direction} 방향으로 기준보다 최대 {delta:.1f} °C 벗어남"
 
 
+def _temperature_segment_delta_relation(segment: dict) -> str:
+    direction = _temperature_segment_direction_label(segment.get("direction"))
+    if direction == "상승":
+        return "높아"
+    if direction == "하락":
+        return "낮아"
+    return "벗어나"
+
+
+def _temperature_segment_level_phrase(segment: dict) -> str:
+    severity = str(segment.get("severity") or "warning")
+    if severity == "critical":
+        return "위험 수준"
+    if severity == "warning":
+        return "주의 수준"
+    if severity == "ok":
+        return "정상 복귀 확인 대상"
+    return "확인 대상"
+
+
+def _temperature_segment_judgment_phrase(segment: dict, basis: str) -> str:
+    value = segment.get("max_breach_delta_c")
+    try:
+        delta = float(value)
+    except (TypeError, ValueError):
+        return f"{basis} 대비 이상 온도 여부를 확인합니다."
+    relation = _temperature_segment_delta_relation(segment)
+    return f"{basis}보다 최대 {delta:.1f} °C {relation} 이상 온도로 판단합니다."
+
+
+def _temperature_segment_severity_judgment_phrase(segment: dict, basis: str) -> str:
+    value = segment.get("max_breach_delta_c")
+    try:
+        delta = float(value)
+    except (TypeError, ValueError):
+        return f"{basis} 대비 {_temperature_segment_level_phrase(segment)}으로 판단됩니다."
+    relation = _temperature_segment_delta_relation(segment)
+    level = _temperature_segment_level_phrase(segment)
+    return f"{basis} 대비 최대 {delta:.1f} °C {relation} {level}으로 판단됩니다."
+
+
 def _temperature_segment_occupancy_context(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, object] | None:
@@ -672,6 +713,11 @@ def _temperature_segment_exact_values(
         "severity": str(segment.get("severity") or "warning"),
         "severity_reason": str(segment.get("severity_reason") or "").strip(),
         "severity_summary": _temperature_segment_severity_summary(segment),
+        "temperature_judgment_phrase": _temperature_segment_judgment_phrase(segment, basis),
+        "severity_judgment_phrase": _temperature_segment_severity_judgment_phrase(
+            segment,
+            basis,
+        ),
         "occupancy_state_key": str(occupancy_context.get("state") if occupancy_context else ""),
         "occupancy_state": _occupancy_state_text(occupancy_context),
         "occupancy_attention": _occupancy_attention_text(occupancy_context),
@@ -713,7 +759,14 @@ def _temperature_segment_occupancy_guidance(
             "state_label": "비재실 가능성 높음",
             "state_scope": "이 이상온도 구간/이벤트 시점 기준",
             "state_sentence": "이 이상온도 구간 당시에는 비재실 가능성이 높았습니다.",
+            "user_presence_phrase": "사용자 부재중으로 추정",
             "preferred_sentence": preferred_sentence,
+            "recommended_action_phrase": "원격 알림 및 실내 상태 점검을 우선",
+            "notification_phrase": "사용자 알림 전송 대상",
+            "notification_rule": (
+                "실제 알림 전송 여부가 payload에 없으면 '알림을 보냅니다'로 확정하지 말고 "
+                "'알림 전송 대상' 또는 '원격 알림 우선'으로 표현한다."
+            ),
             "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
             "safety_override": safety_policy,
             "phase_note": (
@@ -766,7 +819,13 @@ def _temperature_segment_occupancy_guidance(
             "state_label": "재실 가능성 높음",
             "state_scope": "이 이상온도 구간/이벤트 시점 기준",
             "state_sentence": "이 이상온도 구간 당시에는 재실 가능성이 높았습니다.",
+            "user_presence_phrase": "사용자 재실 가능성이 높음",
             "preferred_sentence": preferred_sentence,
+            "recommended_action_phrase": "사용자 방해를 최소화한 실내 상태 및 체감 불편 여부 확인",
+            "notification_phrase": "사용자 확인 필요",
+            "notification_rule": (
+                "실제 알림 전송 여부가 payload에 없으면 '알림을 보냅니다'로 확정하지 않는다."
+            ),
             "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
             "safety_override": safety_policy,
             "phase_note": (
@@ -803,6 +862,9 @@ def _temperature_segment_occupancy_guidance(
         "state_scope": "이 이상온도 구간/이벤트 시점 기준",
         "phase_note": "재실/부재 정보는 원인이 아니라 사용자 주의 맥락으로만 짧게 반영한다.",
         "safety_override": safety_policy,
+        "user_presence_phrase": state or "재실/부재 상태 참고",
+        "recommended_action_phrase": "실내 상태와 사용자 주의 맥락 확인",
+        "notification_phrase": "사용자 확인 필요",
         "keyword_candidates": ["재실", "부재", "사용자"],
         "forbidden_phrases": [
             "실내 상태가 재실/부재 상태로 전환",
@@ -924,8 +986,12 @@ def _temperature_segment_llm_prompt(
                 "fact_fields_to_preserve": [
                     "reference_basis",
                     "temperature_deviation",
+                    "temperature_judgment_phrase",
                 ],
-                "purpose": "기준 구간과 이탈 온도를 운영 판단 근거로 자연스럽게 연결",
+                "purpose": (
+                    "기준 구간과 이탈 온도를 운영 판단 근거로 자연스럽게 연결하되, "
+                    "가능하면 temperature_judgment_phrase를 문장 재료로 활용"
+                ),
             },
             {
                 "role": "next_watch",
@@ -957,8 +1023,12 @@ def _temperature_segment_llm_prompt(
                     "observed_temperature",
                     "temperature_deviation",
                     "reference_basis",
+                    "severity_judgment_phrase",
                 ],
-                "purpose": "누적된 구간 관측값과 기준 이탈을 운영 판단 근거로 자연스럽게 연결",
+                "purpose": (
+                    "누적된 구간 관측값과 기준 이탈을 운영 판단 근거로 자연스럽게 연결하되, "
+                    "가능하면 severity_judgment_phrase를 문장 재료로 활용"
+                ),
             },
             {
                 "role": "next_watch",
@@ -1059,12 +1129,19 @@ def _temperature_segment_llm_prompt(
                         "짧은 키워드 요약이 아니라 관측 사실, 판단 근거, 확인 맥락이 "
                         "이어지는 운영자 설명문으로 쓴다."
                     ),
+                    "phrase_materials": (
+                        "exact_output_values의 temperature_judgment_phrase와 "
+                        "severity_judgment_phrase, occupancy_guidance의 user_presence_phrase, "
+                        "recommended_action_phrase, notification_phrase는 그대로 복사해도 되는 "
+                        "권장 표현 재료다. 문장 흐름에 맞게 조사와 종결은 자연스럽게 바꿀 수 있다."
+                    ),
                     "avoid": [
                         "전보식 요약",
                         "'관리해야 함' 같은 명사형/메모형 종결",
                         "필드명 또는 계약 내용을 그대로 나열",
                         "fallback 템플릿 문장 그대로 복사",
                         "위험 기준 수치나 내부 threshold 노출",
+                        "payload에 없는 실제 알림 전송 완료 표현",
                     ],
                 },
                 "narrative_plan": {
@@ -1099,6 +1176,11 @@ def _temperature_segment_llm_prompt(
                         "최종 구간 길이를 말하지 않는다."
                     ),
                     "payload에 없는 원인, 조치, 센서명을 만들지 않는다.",
+                    (
+                        "payload에 실제 알림 전송 결과가 없으면 '알림을 보냈습니다'나 "
+                        "'핸드폰으로 알림을 보냅니다'처럼 완료/실행을 단정하지 말고 "
+                        "'사용자 알림 전송 대상' 또는 '원격 알림을 우선'으로 표현한다."
+                    ),
                     "위험/주의 판정은 수준으로만 설명하고 내부 기준 숫자는 말하지 않는다.",
                     (
                         "재실 중 방해 최소화는 기본 원칙이지만 안전 위험 가능성이 있으면 "
@@ -1132,6 +1214,7 @@ def _temperature_segment_llm_prompt(
                     "재실/부재를 원인으로 단정",
                     "위험 기준 수치",
                     "내부 threshold",
+                    "실제 전송되지 않은 알림 완료 표현",
                     "필드명",
                     "JSON",
                     "Markdown",
@@ -1150,6 +1233,10 @@ _SEGMENT_VALIDATION_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
 _SEGMENT_FORBIDDEN_THRESHOLD_RE = re.compile(
     r"(?:위험|주의)\s*기준[^.。\n]*\d+(?:\.\d+)?\s*(?:°?\s*C|도|℃)?|"
     r"\d+(?:\.\d+)?\s*(?:°?\s*C|도|℃)\s*이상(?:으로)?\s*(?:위험|주의)",
+)
+_SEGMENT_UNSUPPORTED_NOTIFICATION_RE = re.compile(
+    r"(?:핸드폰|휴대폰|모바일)?[^.。\n]{0,16}알림(?:을)?\s*"
+    r"(?:보냅니다|보냈습니다|전송합니다|전송했습니다|발송합니다|발송했습니다)"
 )
 
 
@@ -1293,6 +1380,14 @@ def _validate_temperature_segment_description_text(
                 "force_fallback": True,
                 "forbidden_phrases": forbidden,
             }
+    notification_match = _SEGMENT_UNSUPPORTED_NOTIFICATION_RE.search(text)
+    if notification_match:
+        return {
+            "status": "invalid",
+            "reason": "unsupported_notification_claim",
+            "force_fallback": True,
+            "forbidden_phrases": [notification_match.group(0)],
+        }
     threshold_match = _SEGMENT_FORBIDDEN_THRESHOLD_RE.search(text)
     if threshold_match:
         return {
