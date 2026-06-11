@@ -298,13 +298,13 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "function revealLowerPanes()" in resp.text
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text
-    assert "POWER_DEMO_CONTEXT_END = 320" in resp.text
+    assert "POWER_DEMO_CONTEXT_END = 166" in resp.text
     assert (
         "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
     )
     assert 'initialDemoMode() === "power_real" && activeUsecase()?.id === "power_tax_forecast"' in resp.text
     assert "loadUsecaseDemo();" in resp.text
-    assert "POWER_DEMO_HORIZON = 14" in resp.text
+    assert "POWER_DEMO_HORIZON = 15" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
     assert "POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON" in resp.text
     assert "contextStart: POWER_DEMO_CONTEXT_START" in resp.text
@@ -317,8 +317,8 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "renderPowerIntervalBandSelect(intervalOptions)" in resp.text
     assert "forecastIntervalOptions(response)" in resp.text
     assert "year: 2025" in resp.text
-    assert "month: 11" in resp.text
-    assert "current_day: 16" in resp.text
+    assert "month: 6" in resp.text
+    assert "current_day: 15" in resp.text
     assert "status-badge-tooltip" in resp.text
     assert "node.tabIndex = 0" in resp.text
     assert 'critical: "위험"' in resp.text
