@@ -6674,7 +6674,7 @@ function renderTemperatureAnomalyPanel(response, options = {}) {
   const title = document.createElement("span");
   title.className = "temperature-anomaly-title";
   title.textContent = "이상온도 구간";
-  head.append(title, renderStatusBadge("event-severity", response.status, responseStatusReason(response)));
+  head.appendChild(title);
   panel.appendChild(head);
 
   if (!isRealtimePlayback) {

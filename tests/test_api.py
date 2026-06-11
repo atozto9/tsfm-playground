@@ -532,6 +532,11 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "renderResultMeta" in resp.text
     assert "Forecast response invalid · raw JSON shown" not in resp.text
     assert "renderUsecaseStreamSnapshot" in resp.text
+    assert 'title.textContent = "이상온도 구간";\n  head.appendChild(title);' in resp.text
+    assert (
+        'head.append(title, renderStatusBadge("event-severity", response.status, '
+        'responseStatusReason(response)));'
+    ) not in resp.text
     assert (
         "sourceId: occupancyTemperature1Demo.sourceId || OCCUPANCY_TEMPERATURE_1_SOURCE_ID"
     ) in resp.text
