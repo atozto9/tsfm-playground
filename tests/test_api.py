@@ -555,8 +555,10 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TEMPERATURE_DEMO_CONTEXT_START = 280" in resp.text
     assert "TEMPERATURE_DEMO_CONTEXT_END = 473" in resp.text
     assert "TEMPERATURE_DEMO_TARGET_START = TEMPERATURE_DEMO_CONTEXT_END" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_LENGTH = 479" in resp.text
     assert "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_START = 0" in resp.text
     assert "TEMPERATURE_SPIKE_CSV_DEMO_DEFAULT_CONTEXT_SIZE = 320" in resp.text
+    assert "TEMPERATURE_SPIKE_CSV_DEMO_TARGET_HORIZON = 281" in resp.text
     assert (
         "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_END = "
         "TEMPERATURE_SPIKE_CSV_DEMO_CONTEXT_LENGTH"
@@ -891,8 +893,11 @@ def test_temperature_tmp_1_demo_fixture_matches_spike_resolution(client):
 
     assert len(static_values) == len(static_timestamps) == 906
     assert static_timestamps[0] == "2026-04-20T14:58:08"
+    assert static_timestamps[159] == "2026-04-21T17:42:57"
+    assert static_timestamps[479] == "2026-04-24T00:13:00"
     assert static_timestamps[512] == "2026-04-24T05:46:04"
     assert static_timestamps[569] == "2026-04-24T15:21:22"
+    assert static_timestamps[759] == "2026-04-25T23:18:59"
     assert static_timestamps[-1] == "2026-04-26T23:52:32"
     assert static_values[0] == 25.19
     assert static_values[512] == 24.09
