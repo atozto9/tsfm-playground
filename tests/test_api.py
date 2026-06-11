@@ -695,6 +695,13 @@ def test_app_js_embeds_temperature_demo_sources(client):
         "payload.time_range = temperatureSegmentBoundaryLabel(segment, phase, frame);"
         in resp.text
     )
+    assert "function temperatureSegmentOccupancyContext(segment, phase = \"end\")" in resp.text
+    assert "occupancyProbabilityTargetSummary(startIndex, endIndex + 1)" in resp.text
+    assert (
+        "const occupancyContext = temperatureSegmentOccupancyContext(trigger.segment, trigger.phase);"
+        in resp.text
+    )
+    assert "pb.temperatureContext?.paired_occupancy_probability || null" not in resp.text
     assert (
         "const revealed = pb.segments.filter((segment) => frame.index > segment.endIndex);"
         in resp.text
@@ -2613,14 +2620,49 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     assert "전보식 요약" in facts["writing_guidance"]["avoid"]
     assert "fact_fields_to_preserve" in facts["narrative_plan"]["sentence_order"][0]
     assert "must_use_exact_fields" not in json.dumps(facts, ensure_ascii=False)
-    assert facts["occupancy_guidance"]["state_scope"] == (
-        "현재 커서나 전체 타임라인이 아니라 이 이상온도 구간/이벤트 시점 기준"
-    )
-    assert "재실/부재 상태로 전환" in facts["occupancy_guidance"]["forbidden_phrases"]
-    assert "현재 재생 커서나 전체 타임라인" in json.dumps(facts, ensure_ascii=False)
+    assert facts["occupancy_guidance"]["state_scope"] == "이 이상온도 구간/이벤트 시점 기준"
+    assert "forbidden_phrases" not in facts["occupancy_guidance"]
+    prompt_json = json.dumps(prompt, ensure_ascii=False)
+    assert "현재 커서" not in prompt_json
+    assert "다른 시점이나 전체 타임라인" in prompt_json
     assert contract["may_rephrase_exact_values"] is True
     assert contract["writing_guidance"]["avoid_terse_summary"] is True
     assert "must_copy_exact_values" not in contract
+
+
+def test_temperature_segment_description_prompt_keeps_mixed_occupancy_distinct():
+    from tsfm_playground.app import _temperature_segment_llm_prompt
+    from tsfm_playground.schemas import TemperatureAnomalySegmentDescriptionRequest
+
+    body = TemperatureAnomalySegmentDescriptionRequest(
+        phase="end",
+        series_name="temperature_living",
+        segment={
+            "segment_id": "segment_hot",
+            "start_index": 5,
+            "end_index": 8,
+            "time_range": "10:30~11:00",
+            "duration_text": "30분",
+            "direction": "rise",
+            "observed_min": 27.2,
+            "observed_max": 33.0,
+            "max_breach_delta_c": 6.9,
+        },
+        assessment={"band": {"basis_label": "TSFM 예측 구간"}},
+        occupancy_context={
+            "average_p_occupy": 0.5,
+            "occupied_point_ratio": 0.5,
+            "threshold": 0.5,
+        },
+    )
+
+    prompt = _temperature_segment_llm_prompt(body)
+    facts = prompt["user"]["facts"]
+    prompt_json = json.dumps(prompt, ensure_ascii=False)
+
+    assert facts["occupancy_context"]["state"] == "mixed"
+    assert facts["occupancy_guidance"]["state_label"].startswith("재실/부재 혼재")
+    assert "비재실 가능성이 높았습니다" not in prompt_json
 
 
 def test_temperature_segment_description_endpoint_accepts_semantic_llm_text():
@@ -2743,10 +2785,13 @@ def test_temperature_segment_description_rejects_ambiguous_occupancy_transition(
     from tsfm_playground.llm import LlmResult
 
     bad_text = (
-        "15:11~16:11 동안 27.2~33.0 °C의 상승 구간을 관측했습니다. "
-        "TSFM 예측 구간보다 최대 6.9 °C 이상 벗어난 높은 온도를 기록하며, "
-        "이는 기준 이탈 3.0 °C 이상의 위험 수준으로 판단됩니다. "
-        "이후 실내 상태가 재실/부재 상태로 전환되었으나, 온도 이상 원인은 아닙니다."
+        "15:11~16:11 구간 동안 27.2~33.0 °C의 온도를 관측하며, "
+        "상승 방향으로 기준보다 최대 6.9 °C 이상 벗어남했습니다. "
+        "이는 TSFM 예측 구간보다 6.9 °C 높은 위험 기준을 초과하여, "
+        "3.0 °C 이상으로 위험 구간으로 분류되었습니다. "
+        "현재 커서 상태는 재실/부재 혼재이며, "
+        "이 이상 구간 당시에는 비재실 가능성이 높았습니다. "
+        "이후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 확인하겠습니다."
     )
 
     class AmbiguousOccupancySegmentLlm:
@@ -2815,12 +2860,13 @@ def test_temperature_segment_description_rejects_ambiguous_occupancy_transition(
     assert body["fallback"] is True
     assert body["text_description"] != bad_text
     assert "비재실 상태에서 이어진 구간" in body["text_description"]
-    assert "재실/부재 상태로 전환" not in body["text_description"]
+    assert "현재 커서" not in body["text_description"]
+    assert "재실/부재 혼재" not in body["text_description"]
     validation = body["llm"]["extra"]["segment_validation"]
     assert validation["status"] == "invalid"
     assert validation["reason"] == "ambiguous_occupancy_state"
     assert validation["force_fallback"] is True
-    assert "실내 상태가 재실/부재" in validation["forbidden_phrases"]
+    assert "현재 커서" in validation["forbidden_phrases"]
     assert body["llm"]["extra"]["segment_fallback_enabled"] is False
     assert body["llm"]["extra"]["segment_fallback_applied"] is True
     assert body["llm"]["extra"]["segment_original_text"] == bad_text

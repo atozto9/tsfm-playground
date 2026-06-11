@@ -6019,11 +6019,19 @@ function temperaturePlaybackSegmentPayload(segment, phase = "end", frame = null)
   return payload;
 }
 
+function temperatureSegmentOccupancyContext(segment, phase = "end") {
+  const startIndex = Number(segment?.startIndex ?? segment?.start_index);
+  const rawEndIndex = Number(segment?.endIndex ?? segment?.end_index ?? startIndex);
+  if (!Number.isInteger(startIndex) || !Number.isInteger(rawEndIndex)) return null;
+  const endIndex = phase === "start" ? startIndex : rawEndIndex;
+  return occupancyProbabilityTargetSummary(startIndex, endIndex + 1);
+}
+
 function temperatureSegmentDescriptionRequestBody(trigger) {
   const pb = temperaturePlaybackState();
   const assessment = pb.assessment || {};
   const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
-  const occupancyContext = pb.temperatureContext?.paired_occupancy_probability || null;
+  const occupancyContext = temperatureSegmentOccupancyContext(trigger.segment, trigger.phase);
   return {
     phase: trigger.phase,
     segment: temperaturePlaybackSegmentPayload(trigger.segment, trigger.phase, frame),
