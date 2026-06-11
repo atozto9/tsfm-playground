@@ -102,6 +102,8 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
+    assert '<pre id="raw-json" class="raw-json" hidden></pre>' in resp.text
+    assert "No forecast yet." not in resp.text
     assert "occupancy_utils.js?v=20260611-occ-combo8" in resp.text
     assert 'id="occupancy-region"' in resp.text
     assert 'class="occupancy-main-panel"' in resp.text

@@ -9353,7 +9353,6 @@ function payloadSummaryLines(payload, compactLength) {
 }
 
 function rawJsonDisplayText(payload) {
-  if (!payload) return "No forecast yet.";
   if (state.rawJsonCachePayload === payload) return state.rawJsonCacheText;
   const compact = JSON.stringify(payload);
   const text = compact.length > RAW_JSON_INLINE_CHAR_LIMIT
@@ -9370,8 +9369,13 @@ function renderRawJson() {
   let text;
   if (state.isForecasting || state.isRunningUsecase) {
     text = state.isRunningUsecase ? "Running usecase..." : "Running forecast...";
-  } else {
+    raw.hidden = false;
+  } else if (payload) {
     text = rawJsonDisplayText(payload);
+    raw.hidden = false;
+  } else {
+    text = "";
+    raw.hidden = true;
   }
   if (raw.textContent !== text) raw.textContent = text;
   if (state.lastUsecaseResponse) {
