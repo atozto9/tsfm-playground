@@ -1921,6 +1921,10 @@ function readContextOptions() {
   };
 }
 
+function temperatureSegmentFallbackEnabled() {
+  return $("temperature-segment-fallback-enabled")?.checked === true;
+}
+
 function selectedTargetRange() {
   const length = shortestSelectedLength();
   const start = Number(state.targetRangeStart);
@@ -6021,6 +6025,7 @@ function temperatureSegmentDescriptionRequestBody(trigger) {
       band: assessment.band || {},
       band_basis_label: assessment.band_basis_label,
     },
+    fallback_enabled: temperatureSegmentFallbackEnabled(),
     ...(occupancyContext ? { occupancy_context: occupancyContext } : {}),
   };
 }
@@ -9225,6 +9230,7 @@ function updatePrimaryControlsForUsecase() {
   const anomaly = isTemperatureAnomalyMode();
   $("controls-title").textContent = anomaly ? "Anomaly Detection" : "Forecast";
   $("forecast-horizon-field").hidden = anomaly;
+  $("temperature-segment-fallback-field").hidden = !anomaly;
   $("quantiles-label").textContent = anomaly ? "Normal band" : "Quantiles";
   $("context-mode-label").textContent = anomaly ? "Context size" : "Context";
   $("forecast-btn").textContent = anomaly ? "Run Detection" : "Run Forecast";
@@ -9608,6 +9614,7 @@ function disableBusyControls(disabled) {
     "context-end-input",
     "anomaly-context-size-input",
     "anomaly-margin-input",
+    "temperature-segment-fallback-enabled",
     "clear-context-btn",
     "temperature-events-enabled",
     "add-temperature-event-btn",

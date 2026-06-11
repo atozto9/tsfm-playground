@@ -831,24 +831,129 @@ def _compact_validation_text(value: object) -> str:
     return re.sub(r"\s+", "", str(value or ""))
 
 
+_SEGMENT_VALIDATION_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_SEGMENT_VALIDATION_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
+
+
+def _segment_validation_numbers(value: object) -> set[str]:
+    numbers: set[str] = set()
+    for match in _SEGMENT_VALIDATION_NUMBER_RE.finditer(str(value or "")):
+        try:
+            number = float(match.group(0))
+        except ValueError:
+            continue
+        numbers.add(f"{number:g}")
+    return numbers
+
+
+def _segment_validation_text_contains_numbers(text: str, value: object) -> bool:
+    expected = _segment_validation_numbers(value)
+    if not expected:
+        return bool(_compact_validation_text(value) in _compact_validation_text(text))
+    observed = _segment_validation_numbers(text)
+    return expected.issubset(observed)
+
+
+def _segment_validation_time_present(text: str, value: object) -> bool:
+    compact_text = _compact_validation_text(text)
+    compact_value = _compact_validation_text(value)
+    if compact_value and compact_value in compact_text:
+        return True
+    times = _SEGMENT_VALIDATION_TIME_RE.findall(str(value or ""))
+    if not times:
+        return False
+    for raw_time in times:
+        hour_raw, minute_raw = raw_time.split(":", 1)
+        hour = str(int(hour_raw))
+        minute = str(int(minute_raw))
+        alternatives = {
+            f"{hour}:{minute_raw}",
+            f"{hour_raw}:{minute_raw}",
+            f"{hour}시{minute}분",
+            f"{hour}시{minute_raw}분",
+        }
+        if int(minute_raw) == 0:
+            alternatives.add(f"{hour}시")
+            alternatives.add(f"{hour_raw}시")
+        if not any(_compact_validation_text(item) in compact_text for item in alternatives):
+            return False
+    return True
+
+
+def _segment_validation_phase_present(text: str, exact: dict[str, str]) -> bool:
+    compact_text = _compact_validation_text(text)
+    phase_label = _compact_validation_text(exact.get("phase_label", ""))
+    if phase_label and phase_label in compact_text:
+        return True
+    phase = exact.get("phase")
+    if phase == "start":
+        return "시작" in compact_text and ("이상" in compact_text or "구간" in compact_text)
+    if phase == "end":
+        end_words = ("종료", "완료", "끝", "끝났", "마무리")
+        return any(word in compact_text for word in end_words) and (
+            "이상" in compact_text or "구간" in compact_text
+        )
+    return False
+
+
+def _segment_validation_direction_present(text: str, direction: str) -> bool:
+    compact_text = _compact_validation_text(text)
+    if not direction:
+        return True
+    if direction in compact_text:
+        return True
+    if direction == "하락":
+        return any(word in compact_text for word in ("낮", "낮아", "내려", "하한", "저온"))
+    if direction == "상승":
+        return any(word in compact_text for word in ("높", "높아", "올라", "상한", "고온"))
+    if direction == "혼합":
+        return any(word in compact_text for word in ("혼합", "상승", "하락", "오르", "내리"))
+    return any(word in compact_text for word in ("이탈", "벗어", "밖"))
+
+
+def _segment_validation_field_present(
+    field: str,
+    text: str,
+    exact: dict[str, str],
+) -> bool:
+    compact_text = _compact_validation_text(text)
+    value = exact.get(field, "")
+    compact_value = _compact_validation_text(value)
+    if compact_value and compact_value in compact_text:
+        return True
+    if field == "phase_label":
+        return _segment_validation_phase_present(text, exact)
+    if field == "time_range":
+        return _segment_validation_time_present(text, value)
+    if field == "observed_temperature":
+        return _segment_validation_text_contains_numbers(text, value)
+    if field == "temperature_deviation":
+        return _segment_validation_text_contains_numbers(
+            text,
+            value,
+        ) and _segment_validation_direction_present(text, exact.get("direction", ""))
+    return False
+
+
 def _validate_temperature_segment_description_text(
     text: str | None,
     exact: dict[str, str],
 ) -> dict[str, object]:
     if not text:
-        return {"status": "fallback", "reason": "empty_text"}
+        return {"status": "invalid", "reason": "empty_text"}
     required = {
         "phase_label": exact.get("phase_label", ""),
         "time_range": exact.get("time_range", ""),
         "observed_temperature": exact.get("observed_temperature", ""),
         "temperature_deviation": exact.get("temperature_deviation", ""),
     }
-    compact_text = _compact_validation_text(text)
     missing = [
         key
         for key, value in required.items()
-        if _compact_validation_text(value) not in compact_text
+        if value and not _segment_validation_field_present(key, text, exact)
     ]
+    warnings = []
+    compact_text = _compact_validation_text(text)
     occupancy_guidance = _temperature_segment_occupancy_guidance(exact, exact.get("phase", ""))
     if occupancy_guidance:
         keywords = [
@@ -857,11 +962,14 @@ def _validate_temperature_segment_description_text(
             if keyword
         ]
         if keywords and not any(keyword in compact_text for keyword in keywords):
-            missing.append("occupancy_context")
+            warnings.append("occupancy_context")
     if not missing:
-        return {"status": "ok"}
+        validation: dict[str, object] = {"status": "ok"}
+        if warnings:
+            validation["warnings"] = warnings
+        return validation
     return {
-        "status": "fallback",
+        "status": "invalid",
         "reason": "missing_required_exact_values",
         "missing": missing,
     }
@@ -871,30 +979,35 @@ def _temperature_segment_description_response(
     body: TemperatureAnomalySegmentDescriptionRequest,
     llm_result: object,
 ) -> TemperatureAnomalySegmentDescriptionResponse:
-    fallback_text = _temperature_segment_fallback_description(body)
     exact = _temperature_segment_exact_values(body)
-    generated = False
-    validation = {"status": "fallback", "reason": "llm_not_generated"}
+    fallback_enabled = bool(body.fallback_enabled)
+    use_llm_text = False
+    validation = {"status": "invalid", "reason": "llm_not_generated"}
     text = getattr(llm_result, "text", None)
     status = getattr(llm_result, "status", None)
     if status == "generated" and text:
         if str(text).lstrip().startswith(("{", "[")):
-            validation = {"status": "fallback", "reason": "contract_echo"}
+            validation = {"status": "invalid", "reason": "contract_echo"}
         else:
             validation = _validate_temperature_segment_description_text(str(text), exact)
-            generated = validation["status"] == "ok"
+        use_llm_text = validation["status"] == "ok" or not fallback_enabled
+    fallback_applied = not use_llm_text
     llm_raw = llm_result.to_raw() if hasattr(llm_result, "to_raw") else {}
     llm_extra = dict(llm_raw.get("extra") or {})
     llm_extra["segment_validation"] = validation
-    if not generated and text:
+    llm_extra["segment_fallback_enabled"] = fallback_enabled
+    llm_extra["segment_fallback_applied"] = fallback_applied
+    if fallback_applied and text:
         llm_extra["segment_original_text"] = text
     llm_raw["extra"] = llm_extra
     return TemperatureAnomalySegmentDescriptionResponse(
         phase=body.phase,
         segment_id=_temperature_segment_id(body.segment),
-        text_description=str(text) if generated and text else fallback_text,
+        text_description=(
+            str(text) if use_llm_text and text else _temperature_segment_fallback_description(body)
+        ),
         llm=llm_raw,
-        fallback=not generated,
+        fallback=fallback_applied,
     )
 
 

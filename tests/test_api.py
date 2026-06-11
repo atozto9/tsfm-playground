@@ -53,6 +53,7 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="context-end-input"' in resp.text
     assert 'id="anomaly-context-size-input"' in resp.text
     assert 'id="anomaly-margin-input"' in resp.text
+    assert 'id="temperature-segment-fallback-enabled" type="checkbox"' in resp.text
     assert 'id="context-summary"' in resp.text
     assert 'id="usecase-' + 'select"' not in resp.text
     assert 'id="load-usecase-demo-btn"' in resp.text
@@ -577,6 +578,10 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TEMPERATURE_PLAYBACK_MS_PER_POINT = 620" in resp.text
     assert "/api/usecases/temperature_anomaly/segment-description" in resp.text
     assert "/api/usecases/temperature_anomaly/segment-description/stream" in resp.text
+    assert "function temperatureSegmentFallbackEnabled()" in resp.text
+    assert "fallback_enabled: temperatureSegmentFallbackEnabled()" in resp.text
+    assert '$("temperature-segment-fallback-field").hidden = !anomaly;' in resp.text
+    assert '"temperature-segment-fallback-enabled",' in resp.text
     assert "abortTemperatureSegmentStreams" in resp.text
     assert "segmentStreamControllers: new Set()" in resp.text
     assert "segment_llm_delta" in resp.text
@@ -2512,7 +2517,64 @@ def test_temperature_segment_description_endpoint_streams_realtime_llm_text():
     assert done["llm"]["extra"]["segment_validation"]["status"] == "ok"
 
 
-def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text():
+def test_temperature_segment_description_endpoint_accepts_semantic_llm_text():
+    from tsfm_playground.llm import LlmResult
+
+    semantic_text = (
+        "10시 30분부터 10시 40분까지 이상 구간이 시작됐고, "
+        "관측 온도는 19.2도에서 19.6도 사이였습니다. "
+        "기준보다 최대 1.4도 낮았습니다."
+    )
+
+    class SemanticSegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="semantic-segment",
+                text=semantic_text,
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "10:30~10:40",
+            "direction": "drop",
+            "observed_min": 19.2,
+            "observed_max": 19.6,
+            "max_breach_delta_c": 1.4,
+        },
+        "assessment": {"band": {"basis_label": "TSFM 예측 구간"}},
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = SemanticSegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is False
+    assert body["text_description"] == semantic_text
+    assert body["llm"]["extra"]["segment_validation"]["status"] == "ok"
+    assert body["llm"]["extra"]["segment_fallback_enabled"] is False
+    assert body["llm"]["extra"]["segment_fallback_applied"] is False
+    assert "segment_original_text" not in body["llm"]["extra"]
+
+
+def test_temperature_segment_description_endpoint_keeps_invalid_llm_text_by_default():
     from tsfm_playground.llm import LlmResult
 
     class BadSegmentLlm:
@@ -2555,16 +2617,10 @@ def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["fallback"] is True
-    assert body["text_description"].startswith(
-        "10:30~10:40에 이상온도 구간이 시작되었습니다."
-    )
-    assert "temperature_living" not in body["text_description"]
-    assert "정상 기준 구간 대비 하락 방향으로 기준보다 최대 1.4 °C" in body[
-        "text_description"
-    ]
+    assert body["fallback"] is False
+    assert body["text_description"] == "이상온도 설명입니다."
     validation = body["llm"]["extra"]["segment_validation"]
-    assert validation["status"] == "fallback"
+    assert validation["status"] == "invalid"
     assert validation["reason"] == "missing_required_exact_values"
     assert validation["missing"] == [
         "phase_label",
@@ -2572,6 +2628,65 @@ def test_temperature_segment_description_endpoint_falls_back_on_invalid_llm_text
         "observed_temperature",
         "temperature_deviation",
     ]
+    assert body["llm"]["extra"]["segment_fallback_enabled"] is False
+    assert body["llm"]["extra"]["segment_fallback_applied"] is False
+    assert "segment_original_text" not in body["llm"]["extra"]
+
+
+def test_temperature_segment_description_endpoint_falls_back_when_enabled():
+    from tsfm_playground.llm import LlmResult
+
+    class BadSegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="bad-segment",
+                text="이상온도 설명입니다.",
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "fallback_enabled": True,
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "10:30~10:40",
+            "direction": "drop",
+            "observed_min": 19.2,
+            "observed_max": 19.6,
+            "max_breach_delta_c": 1.4,
+        },
+        "assessment": {"band": "malformed"},
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = BadSegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is True
+    assert body["text_description"].startswith("10:30~10:40에 이상온도 구간이 시작되었습니다.")
+    assert "temperature_living" not in body["text_description"]
+    assert "정상 기준 구간 대비 하락 방향으로 기준보다 최대 1.4 °C" in body["text_description"]
+    validation = body["llm"]["extra"]["segment_validation"]
+    assert validation["status"] == "invalid"
+    assert validation["reason"] == "missing_required_exact_values"
+    assert body["llm"]["extra"]["segment_fallback_enabled"] is True
+    assert body["llm"]["extra"]["segment_fallback_applied"] is True
+    assert body["llm"]["extra"]["segment_original_text"] == "이상온도 설명입니다."
 
 
 def test_temperature_anomaly_forecast_request_regularizes_irregular_context_timestamps():

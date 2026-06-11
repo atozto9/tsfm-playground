@@ -268,6 +268,7 @@ class TemperatureAnomalySegmentDescriptionRequest(BaseModel):
     assessment: dict[str, Any] = Field(default_factory=dict)
     occupancy_context: dict[str, Any] = Field(default_factory=dict)
     series_name: str | None = None
+    fallback_enabled: bool = False
 
 
 class TemperatureAnomalySegmentDescriptionResponse(BaseModel):
