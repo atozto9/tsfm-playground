@@ -1347,14 +1347,6 @@ textarea {
   stroke: var(--accent);
 }
 
-.temperature-occupancy-now-dot {
-  fill: var(--panel-bg);
-  stroke: var(--ok);
-  stroke-width: 1.7;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
 .temperature-anomaly-grid {
   stroke: var(--chart-grid);
   stroke-width: 1;

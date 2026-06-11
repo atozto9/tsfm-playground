@@ -5274,11 +5274,6 @@ function updateTemperatureOccupancyGraphFrame(frame) {
     threshold.setAttribute("y1", y.toFixed(2));
     threshold.setAttribute("y2", y.toFixed(2));
   }
-  const dot = graph.querySelector(".temperature-occupancy-now-dot");
-  if (!dot || !sample) return;
-  dot.setAttribute("visibility", "visible");
-  dot.setAttribute("cx", String(TEMPERATURE_COMPACT_NOW_X));
-  dot.setAttribute("cy", occupancyProbabilityY(sample.probability, box).toFixed(2));
 }
 
 function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
@@ -5348,13 +5343,6 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
       x2: TEMPERATURE_COMPACT_NOW_X,
       y1: 0,
       y2: TEMPERATURE_COMPACT_VIEWBOX.height,
-    }));
-    svg.appendChild(svgNode("circle", {
-      class: "temperature-occupancy-now-dot",
-      cx: TEMPERATURE_COMPACT_NOW_X,
-      cy: box.top + (box.height / 2),
-      r: 2.2,
-      visibility: "hidden",
     }));
   }
   root.append(head, svg);

@@ -726,6 +726,7 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "temperature-occupancy-prob-path" in resp.text
     assert "temperature-occupancy-gt-span" in resp.text
     assert "temperature-occupancy-event-tick" in resp.text
+    assert "temperature-occupancy-now-dot" not in resp.text
     assert "temperature-compact-window" not in resp.text
     assert 'viewBox: "0 0 100 30"' not in resp.text
     assert 'viewBox: "0 0 100 18"' not in resp.text
@@ -996,6 +997,7 @@ def test_temperature_usecase_reference_layout_css(client):
     assert ".temperature-occupancy-graph" in resp.text
     assert ".temperature-occupancy-prob-path" in resp.text
     assert ".temperature-occupancy-event-tick" in resp.text
+    assert ".temperature-occupancy-now-dot" not in resp.text
     assert ".temperature-live-chart .temperature-occupancy-spark" in resp.text
     assert 'grid-template-areas:\n      "metrics"\n      "events";' in resp.text
 
