@@ -287,7 +287,8 @@ textarea {
   grid-template-areas:
     "usecase usecase"
     "input controls"
-    "input result";
+    "input result"
+    "usecaseOutput usecaseOutput";
   gap: 14px;
   max-width: 1280px;
   margin: 12px auto;
@@ -326,6 +327,11 @@ textarea {
 
 .result-pane {
   grid-area: result;
+}
+
+.usecase-output-pane {
+  grid-area: usecaseOutput;
+  min-width: 0;
 }
 
 .section-head {
@@ -2893,19 +2899,6 @@ label textarea {
   transform: translateX(-50%);
 }
 
-.raw-json {
-  max-height: 280px;
-  margin: 12px 0 0;
-  padding: 12px;
-  overflow: auto;
-  color: var(--text);
-  background: var(--panel-alt);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
 @media (max-width: 1120px) {
   .usecase-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2921,7 +2914,8 @@ label textarea {
       "usecase"
       "input"
       "controls"
-      "result";
+      "result"
+      "usecaseOutput";
   }
 
   .usecase-cards,

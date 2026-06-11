@@ -57,8 +57,6 @@ const state = {
   focusEnd: 1,
   focusSpanReady: false,
   focusBrushDrag: null,
-  rawJsonCachePayload: null,
-  rawJsonCacheText: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -92,7 +90,6 @@ const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
 const POWER_INTERVAL_DEFAULT_BAND = "0.05:0.95";
 const POWER_DEMO_QUANTILES = [0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.99];
 const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
-const RAW_JSON_INLINE_CHAR_LIMIT = 200000;
 const USECASE_LLM_PENDING_TEXT = "응답 생성 중입니다.";
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
@@ -9008,6 +9005,21 @@ function displayUsecaseScore(response) {
     : `confidence ${(confidenceValue * 100).toFixed(1)}%`;
 }
 
+function syncUsecaseOutputPlacement(activeUsecaseId, showUsecaseOutput) {
+  const output = document.querySelector(".usecase-output");
+  const pane = $("usecase-output-pane");
+  const host = $("usecase-output-host");
+  const anchor = $("usecase-output-anchor");
+  const useBottomSlot = activeUsecaseId === "power_tax_forecast" && showUsecaseOutput && Boolean(host);
+  if (pane) pane.hidden = !useBottomSlot;
+  if (!output) return;
+  if (useBottomSlot) {
+    if (output.parentElement !== host) host.appendChild(output);
+    return;
+  }
+  if (anchor && output.previousElementSibling !== anchor) anchor.after(output);
+}
+
 function renderUsecaseResult() {
   const response = state.lastUsecaseResponse;
   const usecase = activeUsecase();
@@ -9021,8 +9033,9 @@ function renderUsecaseResult() {
   if (!kind || !confidence || !label || !description || !metrics || !events) return;
   removePowerSummaryMetrics();
   const activeUsecaseId = response?.usecase_id || usecase?.id || "";
+  const showUsecaseOutput = Boolean(response) || state.isRunningUsecase || Boolean(state.occStream);
+  syncUsecaseOutputPlacement(activeUsecaseId, showUsecaseOutput);
   if (output) {
-    const showUsecaseOutput = Boolean(response) || state.isRunningUsecase || Boolean(state.occStream);
     output.hidden = !showUsecaseOutput;
     output.className = [
       "usecase-output",
@@ -9314,74 +9327,24 @@ function currentJsonPayload() {
   return state.lastUsecaseResponse || state.lastResponse;
 }
 
-function formatPayloadBytes(charCount) {
-  const size = Number(charCount) || 0;
-  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-  if (size >= 1024) return `${Math.round(size / 1024)} KB`;
-  return `${size} B`;
-}
-
-function payloadSummaryLines(payload, compactLength) {
-  const lines = [
-    "Large JSON payload omitted from live view.",
-    `Compact size: ${formatPayloadBytes(compactLength)}`,
-    "Copy JSON keeps the complete response.",
-  ];
-  if (payload?.usecase_id) lines.push(`usecase: ${payload.usecase_id}`);
-  if (payload?.status) lines.push(`status: ${payload.status}`);
-  const forecastCount = Array.isArray(payload?.forecast?.forecasts)
-    ? payload.forecast.forecasts.length
-    : (Array.isArray(payload?.forecasts) ? payload.forecasts.length : null);
-  if (forecastCount != null) lines.push(`forecasts: ${forecastCount}`);
-  const assessment = payload?.raw?.anomaly_inference;
-  if (assessment) {
-    const comparisons = Array.isArray(assessment.comparisons)
-      ? assessment.comparisons.length
-      : null;
-    const segments = Number(assessment.anomaly_segment_count);
-    if (comparisons != null) lines.push(`target points: ${comparisons}`);
-    if (Number.isFinite(segments)) lines.push(`anomaly segments: ${segments}`);
-    if (assessment.context_length != null) lines.push(`context size: ${assessment.context_length}`);
-  }
-  return lines.join("\n");
-}
-
-function rawJsonDisplayText(payload) {
-  if (state.rawJsonCachePayload === payload) return state.rawJsonCacheText;
-  const compact = JSON.stringify(payload);
-  const text = compact.length > RAW_JSON_INLINE_CHAR_LIMIT
-    ? payloadSummaryLines(payload, compact.length)
-    : JSON.stringify(payload, null, 2);
-  state.rawJsonCachePayload = payload;
-  state.rawJsonCacheText = text;
-  return text;
-}
-
-function renderRawJson() {
-  const raw = $("raw-json");
+function renderResultMeta() {
   const payload = currentJsonPayload();
-  let text;
   if (state.isForecasting || state.isRunningUsecase) {
-    text = state.isRunningUsecase ? "Running usecase..." : "Running forecast...";
-    raw.hidden = false;
-  } else if (payload) {
-    text = rawJsonDisplayText(payload);
-    raw.hidden = false;
-  } else {
-    text = "";
-    raw.hidden = true;
+    $("result-meta").textContent = state.isRunningUsecase
+      ? "Running usecase..."
+      : "Running forecast...";
+    return;
   }
-  if (raw.textContent !== text) raw.textContent = text;
   if (state.lastUsecaseResponse) {
     $("result-meta").textContent = `${state.lastUsecaseResponse.kind} · ${state.lastUsecaseResponse.status}`;
     return;
   }
-  if (!state.lastResponse) {
+  if (!payload) {
     $("result-meta").textContent = "idle";
     return;
   }
   if (!Array.isArray(state.lastResponse.forecasts)) {
-    $("result-meta").textContent = "Forecast response invalid · raw JSON shown";
+    $("result-meta").textContent = "Forecast response invalid";
     return;
   }
   $("result-meta").textContent = "Forecast ready"
@@ -9445,13 +9408,19 @@ function updateOccupancyUiScope() {
 }
 
 function shouldHideUsecaseLowerPanes(usecaseId) {
-  return usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly";
+  return usecaseId === "temperature_anomaly";
+}
+
+function shouldShowLowerPanesReveal(usecaseId) {
+  return usecaseId === "temperature_anomaly";
 }
 
 function syncLowerPanesRevealControl() {
   const reveal = $("lower-panes-reveal");
   const button = $("lower-panes-reveal-btn");
-  const visible = state.lowerPanesHidden && !occupancyActive();
+  const visible = state.lowerPanesHidden
+    && !occupancyActive()
+    && shouldShowLowerPanesReveal(activeUsecase()?.id || "");
   if (reveal) reveal.hidden = !visible;
   if (!button) return;
   button.setAttribute("aria-expanded", state.lowerPanesHidden ? "false" : "true");
@@ -9476,7 +9445,7 @@ function render() {
   renderUsecaseControls();
   renderModels();
   renderInfo();
-  renderRawJson();
+  renderResultMeta();
   updateContextControls();
   updateTemperatureEventControls();
   updateOccupancyUiScope();

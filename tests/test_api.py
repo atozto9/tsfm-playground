@@ -64,6 +64,9 @@ def test_index_serves_forecast_workbench(client):
     assert 'id="load-usecase-demo-btn"' in resp.text
     assert 'id="run-usecase-btn"' in resp.text
     assert 'id="usecase-description"' in resp.text
+    assert 'id="usecase-output-anchor"' in resp.text
+    assert 'id="usecase-output-pane"' in resp.text
+    assert 'id="usecase-output-host"' in resp.text
     assert '<div class="usecase-output" hidden>' in resp.text
     assert '<span id="usecase-kind" class="usecase-kind"></span>' in resp.text
     assert '<div id="usecase-label" class="usecase-label"></div>' in resp.text
@@ -102,7 +105,8 @@ def test_index_serves_forecast_workbench(client):
     assert 'class="controls-collapse-body"' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse">' in resp.text
     assert '<details id="forecast-controls-details" class="controls-collapse" open' not in resp.text
-    assert '<pre id="raw-json" class="raw-json" hidden></pre>' in resp.text
+    assert 'id="raw-json"' not in resp.text
+    assert 'class="raw-json"' not in resp.text
     assert "No forecast yet." not in resp.text
     assert "occupancy_utils.js?v=20260611-occ-combo8" in resp.text
     assert 'id="occupancy-region"' in resp.text
@@ -262,6 +266,10 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-tier-marker-summary" in resp.text
     assert "power-tier-thresholds" in resp.text
     assert "power-usecase-output" in resp.text
+    assert "function syncUsecaseOutputPlacement(activeUsecaseId, showUsecaseOutput)" in resp.text
+    assert 'activeUsecaseId === "power_tax_forecast" && showUsecaseOutput' in resp.text
+    assert "host.appendChild(output)" in resp.text
+    assert "anchor.after(output)" in resp.text
     assert "월말 예측 사용량 (GT)" not in resp.text
     assert (
         "const showUsecaseOutput = Boolean(response) || state.isRunningUsecase "
@@ -282,7 +290,9 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'powerMetricByKey(response, "estimated_bill")' in resp.text
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "function shouldHideUsecaseLowerPanes(usecaseId)" in resp.text
-    assert 'usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly"' in resp.text
+    assert 'return usecaseId === "temperature_anomaly";' in resp.text
+    assert 'usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly"' not in resp.text
+    assert "function shouldShowLowerPanesReveal(usecaseId)" in resp.text
     assert "function hideUsecaseLowerPanesForRun(usecaseId)" in resp.text
     assert "hideUsecaseLowerPanesForRun(usecase.id);" in resp.text
     assert "state.lowerPanesHidden = true;" in resp.text
@@ -390,6 +400,9 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert resp.status_code == 200
     assert "repeat(auto-fit, minmax(min(100%, 250px), 1fr))" in resp.text
     assert "overflow-wrap: anywhere;" in resp.text
+    assert '"usecaseOutput usecaseOutput"' in resp.text
+    assert ".usecase-output-pane" in resp.text
+    assert "grid-area: usecaseOutput;" in resp.text
     assert 'grid-template-areas: "summary detail"' in resp.text
     assert ".power-usecase-output .usecase-metrics" in resp.text
     assert "display: none;" in resp.text
@@ -501,9 +514,11 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "TEMPERATURE_ANOMALY_DEFAULT_MARGIN_C = 0.3" in resp.text
     assert "parseNonNegativeNumber" in resp.text
     assert "min_breach_c" in resp.text
-    assert "RAW_JSON_INLINE_CHAR_LIMIT" in resp.text
-    assert "Large JSON payload omitted from live view." in resp.text
-    assert "rawJsonDisplayText" in resp.text
+    assert "RAW_JSON_INLINE_CHAR_LIMIT" not in resp.text
+    assert "Large JSON payload omitted from live view." not in resp.text
+    assert "rawJsonDisplayText" not in resp.text
+    assert "renderResultMeta" in resp.text
+    assert "Forecast response invalid · raw JSON shown" not in resp.text
     assert "renderUsecaseStreamSnapshot" in resp.text
     assert (
         "sourceId: occupancyTemperature1Demo.sourceId || OCCUPANCY_TEMPERATURE_1_SOURCE_ID"
