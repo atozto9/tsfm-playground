@@ -1361,25 +1361,6 @@ textarea {
   vector-effect: non-scaling-stroke;
 }
 
-.temperature-occupancy-event-tick {
-  stroke: var(--border-strong);
-  stroke-width: 1.15;
-  opacity: 0.85;
-  vector-effect: non-scaling-stroke;
-}
-
-.temperature-occupancy-event-tick.is-enter {
-  stroke: var(--ok);
-}
-
-.temperature-occupancy-event-tick.is-leave {
-  stroke: var(--err);
-}
-
-.temperature-occupancy-event-tick.is-stay {
-  stroke: var(--accent);
-}
-
 .temperature-anomaly-grid {
   stroke: var(--chart-grid);
   stroke-width: 1;

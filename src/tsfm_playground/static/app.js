@@ -5238,32 +5238,6 @@ function renderOccupancyProbabilityGtSpans(layer, visible, frame, box) {
   flushRun();
 }
 
-function renderOccupancyProbabilityEventTicks(layer, visible, frame, box) {
-  if (!layer) return;
-  layer.replaceChildren();
-  visible.points.forEach((point) => {
-    if (point.offset > frame.offset) return;
-    const sample = occupancyProbabilityAtPoint(point);
-    if (!sample?.doorEvent) return;
-    const x = temperatureCompactXForOffset(point.offset, visible, box);
-    const tick = svgNode("line", {
-      class: `temperature-occupancy-event-tick is-${sample.eventType}`,
-      x1: x.toFixed(2),
-      x2: x.toFixed(2),
-      y1: box.top.toFixed(1),
-      y2: (box.top + box.height).toFixed(1),
-    });
-    const title = svgNode("title");
-    title.textContent = compactParts([
-      shortTimestampLabel(sample.timestamp),
-      sample.eventLabel,
-      `재실 ${formatPercentValue(sample.probability, 0)}`,
-    ]);
-    tick.appendChild(title);
-    layer.appendChild(tick);
-  });
-}
-
 function updateTemperatureOccupancyGraphFrame(frame) {
   const pb = state.temperaturePlayback;
   const graph = pb?.panel?.querySelector(".temperature-occupancy-graph");
@@ -5283,12 +5257,6 @@ function updateTemperatureOccupancyGraphFrame(frame) {
   const visible = temperatureCompactVisibleWindow(pb.chart, frame);
   renderOccupancyProbabilityGtSpans(
     graph.querySelector(".temperature-occupancy-gt-layer"),
-    visible,
-    frame,
-    box,
-  );
-  renderOccupancyProbabilityEventTicks(
-    graph.querySelector(".temperature-occupancy-event-layer"),
     visible,
     frame,
     box,
@@ -5331,7 +5299,7 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
     viewBox: `0 0 ${TEMPERATURE_COMPACT_VIEWBOX.width} ${TEMPERATURE_COMPACT_VIEWBOX.height}`,
     preserveAspectRatio: "none",
     role: "img",
-    "aria-label": "재실 확률, 재실 구간, 출입 이벤트",
+    "aria-label": "재실 확률, 재실 구간",
   });
   const box = OCCUPANCY_COMPACT_BOX;
   svg.appendChild(svgNode("rect", {
@@ -5355,7 +5323,6 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
     class: "temperature-occupancy-prob-path",
     d: "",
   }));
-  svg.appendChild(svgNode("g", { class: "temperature-occupancy-event-layer" }));
   if (options.playback) {
     svg.appendChild(svgNode("rect", {
       class: "temperature-compact-future",
