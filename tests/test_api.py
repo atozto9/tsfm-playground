@@ -270,6 +270,14 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert 'activeUsecaseId === "power_tax_forecast" && showUsecaseOutput' in resp.text
     assert "host.appendChild(output)" in resp.text
     assert "anchor.after(output)" in resp.text
+    assert 'powerForecastRevealMode: "replay"' in resp.text
+    assert "POWER_FORECAST_REPLAY_INTERVAL_MS = 360" in resp.text
+    assert "POWER_FORECAST_REPLAY_HOLD_FRAMES = 1" in resp.text
+    assert "function syncPowerForecastReplay(chart)" in resp.text
+    assert "function powerChartForReplayFrame(chart, visiblePoints)" in resp.text
+    assert "function renderPowerForecastRevealControl()" in resp.text
+    assert "power-forecast-reveal-segmented" in resp.text
+    assert '["replay", "재생"]' in resp.text
     assert "월말 예측 사용량 (GT)" not in resp.text
     assert (
         "const showUsecaseOutput = Boolean(response) || state.isRunningUsecase "
@@ -409,6 +417,10 @@ def test_power_usecase_summary_kpi_layout_css(client):
     assert ".power-summary-metrics" in resp.text
     assert ".power-chart-controls" in resp.text
     assert ".power-interval-select" in resp.text
+    assert ".power-forecast-reveal-segmented" in resp.text
+    assert ".power-forecast-reveal-input" in resp.text
+    assert ".power-forecast-reveal-chip" in resp.text
+    assert ".power-cumulative-graph.is-replaying" in resp.text
     assert ".power-kpi-row" in resp.text
     assert ".power-kpi-value" in resp.text
     assert ".power-tier-panel" in resp.text

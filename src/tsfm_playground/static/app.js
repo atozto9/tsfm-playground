@@ -42,6 +42,9 @@ const state = {
   horizonTouched: false,
   quantilesTouched: false,
   powerChartMode: "daily",
+  powerForecastRevealMode: "replay",
+  powerForecastReplayFrame: 0,
+  powerForecastReplayTimer: null,
   powerIntervalBand: "0.05:0.95",
   targetRangeStart: null,
   targetRangeEnd: null,
@@ -89,6 +92,8 @@ const POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1;
 const POWER_DEMO_TARGET_END = POWER_DEMO_CONTEXT_END + POWER_DEMO_HORIZON;
 const POWER_INTERVAL_DEFAULT_BAND = "0.05:0.95";
 const POWER_DEMO_QUANTILES = [0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.99];
+const POWER_FORECAST_REPLAY_INTERVAL_MS = 360;
+const POWER_FORECAST_REPLAY_HOLD_FRAMES = 1;
 const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
 const USECASE_LLM_PENDING_TEXT = "응답 생성 중입니다.";
 const REAL_POWER_DEMO_ROWS = `
@@ -1684,6 +1689,7 @@ function buildTemperatureSpikeCsvDemo() {
 const TEMPERATURE_SPIKE_CSV_DEMO = buildTemperatureSpikeCsvDemo();
 
 function clearRunResults() {
+  stopPowerForecastReplay({ resetFrame: true });
   state.lastResponse = null;
   state.lastUsecaseResponse = null;
   state.usecaseLiveStage = "";
@@ -8525,6 +8531,82 @@ function powerChartIntervalPath(interval, chart, box) {
   )).join(" ") + " Z";
 }
 
+function stopPowerForecastReplay(options = {}) {
+  if (state.powerForecastReplayTimer) {
+    clearInterval(state.powerForecastReplayTimer);
+    state.powerForecastReplayTimer = null;
+  }
+  if (options.resetFrame) state.powerForecastReplayFrame = 0;
+}
+
+function powerForecastReplayPointCount(chart) {
+  const forecast = chart?.series?.find((series) => series.id === "forecast");
+  return Array.isArray(forecast?.points) ? forecast.points.length : 0;
+}
+
+function powerChartForReplayFrame(chart, visiblePoints) {
+  if (!chart || visiblePoints == null) return chart;
+  return {
+    ...chart,
+    interval: chart.interval
+      ? {
+        ...chart.interval,
+        low_points: chart.interval.low_points.slice(0, visiblePoints),
+        high_points: chart.interval.high_points.slice(0, visiblePoints),
+      }
+      : null,
+    series: chart.series.map((series) => (
+      series.id === "forecast"
+        ? { ...series, points: series.points.slice(0, visiblePoints) }
+        : series
+    )),
+  };
+}
+
+function selectedPowerChart(summary) {
+  const chartMode = state.powerChartMode === "cumulative" ? "cumulative" : "daily";
+  return summary?.charts?.[chartMode] || summary?.chart || null;
+}
+
+function syncPowerForecastReplay(chart) {
+  if (state.powerForecastRevealMode !== "replay") {
+    stopPowerForecastReplay({ resetFrame: true });
+    return;
+  }
+  const pointCount = powerForecastReplayPointCount(chart);
+  if (!pointCount) {
+    stopPowerForecastReplay({ resetFrame: true });
+    return;
+  }
+  const maxFrame = pointCount + POWER_FORECAST_REPLAY_HOLD_FRAMES;
+  if (state.powerForecastReplayFrame < 1 || state.powerForecastReplayFrame > maxFrame) {
+    state.powerForecastReplayFrame = 1;
+  }
+  if (state.powerForecastReplayTimer) return;
+  state.powerForecastReplayTimer = setInterval(() => {
+    const response = state.lastUsecaseResponse;
+    if (state.powerForecastRevealMode !== "replay" || response?.usecase_id !== "power_tax_forecast") {
+      stopPowerForecastReplay({ resetFrame: true });
+      return;
+    }
+    const summary = forecastUtils.buildPowerMonthlySummary(response, state.series, {
+      intervalBand: selectedPowerIntervalBand(),
+    });
+    const activeChart = selectedPowerChart(summary);
+    const activePointCount = powerForecastReplayPointCount(activeChart);
+    if (!activePointCount) {
+      stopPowerForecastReplay({ resetFrame: true });
+      renderUsecaseResult();
+      return;
+    }
+    const activeMaxFrame = activePointCount + POWER_FORECAST_REPLAY_HOLD_FRAMES;
+    state.powerForecastReplayFrame = state.powerForecastReplayFrame >= activeMaxFrame
+      ? 1
+      : state.powerForecastReplayFrame + 1;
+    renderUsecaseResult();
+  }, POWER_FORECAST_REPLAY_INTERVAL_MS);
+}
+
 function appendPowerChartInterval(svg, chart, box) {
   const interval = chart.interval;
   if (
@@ -8576,10 +8658,17 @@ function appendPowerChartSeries(svg, chart, box, series) {
 
 function renderPowerCumulativeGraph(summary, mode = state.powerChartMode) {
   const chartMode = mode === "cumulative" ? "cumulative" : "daily";
-  const chart = summary.charts?.[chartMode] || summary.chart;
+  const baseChart = summary.charts?.[chartMode] || summary.chart;
+  syncPowerForecastReplay(baseChart);
+  const revealFrame = state.powerForecastRevealMode === "replay"
+    ? Math.min(state.powerForecastReplayFrame, powerForecastReplayPointCount(baseChart))
+    : null;
+  const chart = powerChartForReplayFrame(baseChart, revealFrame);
   if (!chart || !Array.isArray(chart.series) || !chart.series.length) return null;
   const root = document.createElement("div");
-  root.className = "power-cumulative-graph";
+  root.className = `power-cumulative-graph ${
+    state.powerForecastRevealMode === "replay" ? "is-replaying" : ""
+  }`.trim();
 
   const svg = svgNode("svg", {
     viewBox: "0 0 360 104",
@@ -8703,10 +8792,45 @@ function renderPowerChartModeControl() {
     input.addEventListener("change", () => {
       if (!input.checked) return;
       state.powerChartMode = value;
+      stopPowerForecastReplay({ resetFrame: false });
+      state.powerForecastReplayFrame = state.powerForecastRevealMode === "replay" ? 1 : 0;
       renderUsecaseResult();
     });
     const chip = document.createElement("label");
     chip.className = "power-chart-mode-chip";
+    chip.htmlFor = id;
+    chip.textContent = label;
+    control.append(input, chip);
+  });
+  return control;
+}
+
+function renderPowerForecastRevealControl() {
+  const control = document.createElement("div");
+  control.className = "power-forecast-reveal-segmented";
+  control.setAttribute("role", "radiogroup");
+  control.setAttribute("aria-label", "전력 예측 표시 방식");
+  [
+    ["full", "전체"],
+    ["replay", "재생"],
+  ].forEach(([value, label]) => {
+    const id = `power-forecast-reveal-${value}`;
+    const input = document.createElement("input");
+    input.className = "power-forecast-reveal-input";
+    input.id = id;
+    input.type = "radio";
+    input.name = "power-forecast-reveal";
+    input.value = value;
+    input.checked = state.powerForecastRevealMode === value;
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      state.powerForecastRevealMode = value;
+      stopPowerForecastReplay({ resetFrame: false });
+      state.powerForecastReplayFrame = value === "replay" ? 1 : 0;
+      renderUsecaseResult();
+    });
+    const chip = document.createElement("label");
+    chip.className = "power-forecast-reveal-chip";
     chip.htmlFor = id;
     chip.textContent = label;
     control.append(input, chip);
@@ -8748,6 +8872,8 @@ function renderPowerIntervalBandSelect(options) {
   });
   select.addEventListener("change", () => {
     state.powerIntervalBand = select.value;
+    stopPowerForecastReplay({ resetFrame: false });
+    state.powerForecastReplayFrame = state.powerForecastRevealMode === "replay" ? 1 : 0;
     renderUsecaseResult();
   });
   return select;
@@ -8759,6 +8885,7 @@ function renderPowerChartControls(intervalOptions) {
   const intervalSelect = renderPowerIntervalBandSelect(intervalOptions);
   if (intervalSelect) controls.appendChild(intervalSelect);
   controls.appendChild(renderPowerChartModeControl());
+  controls.appendChild(renderPowerForecastRevealControl());
   return controls;
 }
 
@@ -9734,6 +9861,7 @@ async function switchModel(modelId) {
 
 async function runForecast() {
   state.isForecasting = true;
+  stopPowerForecastReplay({ resetFrame: true });
   setStatus("running...");
   disableBusyControls(true);
   updateForecastButton();
@@ -10542,6 +10670,7 @@ async function runSelectedUsecase(options = {}) {
     setStatus("No usecase selected.", "err");
     return;
   }
+  stopPowerForecastReplay({ resetFrame: true });
   // P15-M3: a new run (incl. a decode-mode / sensor-combo switch, which re-enters here) must ABORT
   // any stream still in flight -> the server sees the disconnect and stops the previous LIVE decode.
   abortUsecaseStream();
@@ -10716,6 +10845,7 @@ function activeUsecase() {
 
 function activateUsecase(usecaseId, options = {}) {
   if (!usecaseId) return;
+  stopPowerForecastReplay({ resetFrame: true });
   state.activeUsecaseId = usecaseId;
   state.lastUsecaseResponse = null;
   state.lowerPanesHidden = false;
