@@ -459,7 +459,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "function temperatureTmp1DemoDefinition(options = {})" in resp.text
     assert "function temperatureTmp1DemoContext()" in resp.text
     assert "function temperatureTmp1DemoIsUsable()" in resp.text
-    assert "const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: false });" in resp.text
+    assert "const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: true });" in resp.text
+    assert "function defaultTemperatureAnomalyDemoContext()" in resp.text
+    assert "temperatureTmp1DemoContext()" in resp.text
     assert "function occupancyTemperature1DemoDefinition(options = {})" in resp.text
     assert "const occupancyTemperature = occupancyTemperature1DemoDefinition" not in resp.text
     assert "function occupancyTemperature1DemoContext()" in resp.text
@@ -2611,6 +2613,11 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     assert "전보식 요약" in facts["writing_guidance"]["avoid"]
     assert "fact_fields_to_preserve" in facts["narrative_plan"]["sentence_order"][0]
     assert "must_use_exact_fields" not in json.dumps(facts, ensure_ascii=False)
+    assert facts["occupancy_guidance"]["state_scope"] == (
+        "현재 커서나 전체 타임라인이 아니라 이 이상온도 구간/이벤트 시점 기준"
+    )
+    assert "재실/부재 상태로 전환" in facts["occupancy_guidance"]["forbidden_phrases"]
+    assert "현재 재생 커서나 전체 타임라인" in json.dumps(facts, ensure_ascii=False)
     assert contract["may_rephrase_exact_values"] is True
     assert contract["writing_guidance"]["avoid_terse_summary"] is True
     assert "must_copy_exact_values" not in contract
@@ -2730,6 +2737,93 @@ def test_temperature_segment_description_endpoint_keeps_invalid_llm_text_by_defa
     assert body["llm"]["extra"]["segment_fallback_enabled"] is False
     assert body["llm"]["extra"]["segment_fallback_applied"] is False
     assert "segment_original_text" not in body["llm"]["extra"]
+
+
+def test_temperature_segment_description_rejects_ambiguous_occupancy_transition():
+    from tsfm_playground.llm import LlmResult
+
+    bad_text = (
+        "15:11~16:11 동안 27.2~33.0 °C의 상승 구간을 관측했습니다. "
+        "TSFM 예측 구간보다 최대 6.9 °C 이상 벗어난 높은 온도를 기록하며, "
+        "이는 기준 이탈 3.0 °C 이상의 위험 수준으로 판단됩니다. "
+        "이후 실내 상태가 재실/부재 상태로 전환되었으나, 온도 이상 원인은 아닙니다."
+    )
+
+    class AmbiguousOccupancySegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="ambiguous-occupancy-segment",
+                text=bad_text,
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "end",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_hot",
+            "start_index": 512,
+            "end_index": 569,
+            "time_range": "15:11~16:11",
+            "duration_text": "1시간",
+            "direction": "rise",
+            "observed_min": 27.2,
+            "observed_max": 33.0,
+            "max_breach_delta_c": 6.9,
+            "severity": "critical",
+            "severity_reason": "위험 기준은 기준 이탈 3.0 °C 이상입니다.",
+        },
+        "assessment": {
+            "series_id": "living",
+            "series_name": "temperature_living",
+            "band": {"basis_label": "TSFM 예측 구간"},
+        },
+        "occupancy_context": {
+            "source_id": "occupancy_probability_tmp_csv_temperature_grid",
+            "threshold": 0.5,
+            "start_index": 512,
+            "end_index": 570,
+            "average_p_occupy": 0.03,
+            "occupied_point_ratio": 0.0,
+            "events": [
+                {
+                    "timestamp": "2026-04-24T14:55:00",
+                    "label": "LEAVE_HOME_LAST",
+                    "type": "leave",
+                    "p_occupy": 0.04,
+                }
+            ],
+        },
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = AmbiguousOccupancySegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is True
+    assert body["text_description"] != bad_text
+    assert "비재실 상태에서 이어진 구간" in body["text_description"]
+    assert "재실/부재 상태로 전환" not in body["text_description"]
+    validation = body["llm"]["extra"]["segment_validation"]
+    assert validation["status"] == "invalid"
+    assert validation["reason"] == "ambiguous_occupancy_state"
+    assert validation["force_fallback"] is True
+    assert "실내 상태가 재실/부재" in validation["forbidden_phrases"]
+    assert body["llm"]["extra"]["segment_fallback_enabled"] is False
+    assert body["llm"]["extra"]["segment_fallback_applied"] is True
+    assert body["llm"]["extra"]["segment_original_text"] == bad_text
 
 
 def test_temperature_segment_description_endpoint_falls_back_when_enabled():

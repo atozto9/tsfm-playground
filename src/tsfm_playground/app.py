@@ -575,36 +575,61 @@ def _temperature_segment_occupancy_guidance(
     if "비재실" in state or "비재실" in attention or "부재" in attention:
         return {
             "state_label": "비재실 가능성 높음",
+            "state_scope": "현재 커서나 전체 타임라인이 아니라 이 이상온도 구간/이벤트 시점 기준",
+            "state_sentence": "이 이상온도 구간 당시에는 비재실 가능성이 높았습니다.",
             "phase_note": (
                 "새 이상 감지 시 원격 알림 확인과 실내 상태 점검을 우선 언급한다."
                 if phase == "start"
                 else "구간 종료 후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 언급한다."
             ),
             "keyword_candidates": ["비재실", "부재", "원격", "실내", "방치"],
+            "forbidden_phrases": [
+                "재실/부재 상태로 전환",
+                "재실 또는 부재 상태로 전환",
+                "실내 상태가 재실/부재",
+                "재실/부재 상태",
+            ],
             "style": (
                 "감지와 종료에서 같은 문장을 반복하지 말고 "
-                "즉시 확인과 후속 점검으로 다르게 표현한다."
+                "즉시 확인과 후속 점검으로 다르게 표현한다. "
+                "현재 재생 커서의 재실 상태나 전체 타임라인 전환을 섞어 말하지 않는다."
             ),
         }
     if "재실" in state or "재실" in attention:
         return {
             "state_label": "재실 가능성 높음",
+            "state_scope": "현재 커서나 전체 타임라인이 아니라 이 이상온도 구간/이벤트 시점 기준",
+            "state_sentence": "이 이상온도 구간 당시에는 재실 가능성이 높았습니다.",
             "phase_note": (
                 "새 이상 감지 시 사용자가 느낄 수 있는 불편과 즉시 확인 필요성을 언급한다."
                 if phase == "start"
                 else "구간 종료 후 사용자 체감 불편 여부와 조치 이력을 확인하도록 언급한다."
             ),
             "keyword_candidates": ["재실", "사용자", "체감", "불편"],
+            "forbidden_phrases": [
+                "재실/부재 상태로 전환",
+                "재실 또는 부재 상태로 전환",
+                "실내 상태가 재실/부재",
+                "재실/부재 상태",
+            ],
             "style": (
                 "감지와 종료에서 같은 문장을 반복하지 말고 "
-                "현재 불편 확인과 사후 확인으로 다르게 표현한다."
+                "현재 불편 확인과 사후 확인으로 다르게 표현한다. "
+                "현재 재생 커서의 재실 상태나 전체 타임라인 전환을 섞어 말하지 않는다."
             ),
         }
     return {
         "state_label": state or "재실/부재 참고 정보 있음",
+        "state_scope": "현재 커서나 전체 타임라인이 아니라 이 이상온도 구간/이벤트 시점 기준",
         "phase_note": "재실/부재 정보는 원인이 아니라 사용자 주의 맥락으로만 짧게 반영한다.",
         "keyword_candidates": ["재실", "부재", "사용자"],
-        "style": "같은 문장을 반복하지 말고 현재 이벤트에 맞게 자연스럽게 표현한다.",
+        "forbidden_phrases": [
+            "실내 상태가 재실/부재 상태로 전환",
+        ],
+        "style": (
+            "같은 문장을 반복하지 말고 현재 이벤트에 맞게 자연스럽게 표현한다. "
+            "현재 재생 커서의 재실 상태나 전체 타임라인 전환을 섞어 말하지 않는다."
+        ),
     }
 
 
@@ -780,8 +805,10 @@ def _temperature_segment_llm_prompt(
                 "정확히 보존하되 exact_output_values 문구를 그대로 복사할 필요는 없다. "
                 "시작 이벤트에서는 종료/원인을 단정하지 말고, 종료 이벤트에서는 누적 "
                 "구간과 후속 확인 맥락을 분명히 정리하라. 재실/부재 정보가 있으면 "
-                "occupancy_guidance의 의미만 반영하고, 감지와 종료에서 같은 문장을 "
-                "반복하지 말라. '~해야 함' 같은 메모식 종결, 필드명 나열, JSON/Markdown은 "
+                "occupancy_guidance의 의미만 반영하고, 해당 이상 구간/이벤트 시점의 "
+                "상태로만 말하라. 현재 재생 커서나 전체 타임라인의 재실 상태를 섞어 "
+                "말하지 말고, 감지와 종료에서 같은 문장을 반복하지 말라. "
+                "'~해야 함' 같은 메모식 종결, 필드명 나열, JSON/Markdown은 "
                 "사용하지 말라."
             ),
             "facts": {
@@ -833,6 +860,11 @@ def _temperature_segment_llm_prompt(
                 "occupancy_guidance": occupancy_guidance or {"available": False},
                 "reasoning_guardrails": [
                     "재실/부재 정보는 온도 이상 원인이 아니라 사용자 주의/알림 맥락이다.",
+                    (
+                        "occupancy_context와 occupancy_guidance는 이 이상온도 구간/이벤트 "
+                        "시점 기준이다. 현재 재생 커서나 전체 타임라인의 재실 상태를 "
+                        "섞어 말하지 않는다."
+                    ),
                     (
                         "시작 이벤트에서는 아직 지나가지 않은 종료 시점이나 "
                         "최종 구간 길이를 말하지 않는다."
@@ -1004,6 +1036,18 @@ def _validate_temperature_segment_description_text(
         ]
         if keywords and not any(keyword in compact_text for keyword in keywords):
             warnings.append("occupancy_context")
+        forbidden = [
+            phrase
+            for phrase in occupancy_guidance.get("forbidden_phrases", [])
+            if phrase and _compact_validation_text(phrase) in compact_text
+        ]
+        if forbidden:
+            return {
+                "status": "invalid",
+                "reason": "ambiguous_occupancy_state",
+                "force_fallback": True,
+                "forbidden_phrases": forbidden,
+            }
     if not missing:
         validation: dict[str, object] = {"status": "ok"}
         if warnings:
@@ -1031,7 +1075,10 @@ def _temperature_segment_description_response(
             validation = {"status": "invalid", "reason": "contract_echo"}
         else:
             validation = _validate_temperature_segment_description_text(str(text), exact)
-        use_llm_text = validation["status"] == "ok" or not fallback_enabled
+        force_fallback = bool(validation.get("force_fallback"))
+        use_llm_text = validation["status"] == "ok" or (
+            not fallback_enabled and not force_fallback
+        )
     fallback_applied = not use_llm_text
     llm_raw = llm_result.to_raw() if hasattr(llm_result, "to_raw") else {}
     llm_extra = dict(llm_raw.get("extra") or {})

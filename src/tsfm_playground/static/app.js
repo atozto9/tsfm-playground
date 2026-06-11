@@ -10811,11 +10811,11 @@ function temperatureDemoDefinitions() {
       name: TEMPERATURE_SPIKE_CSV_SERIES_NAME,
       values: TEMPERATURE_SPIKE_CSV_DEMO.living,
       timestamps: TEMPERATURE_SPIKE_CSV_DEMO.timestamps,
-      enabled: true,
+      enabled: false,
       temperatureContext: temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
     },
   ];
-  const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: false });
+  const tmp1Temperature = temperatureTmp1DemoDefinition({ enabled: true });
   if (tmp1Temperature) definitions.push(tmp1Temperature);
   return definitions;
 }
@@ -10858,6 +10858,12 @@ function temperatureDemoModelOptions(context = SYNTHETIC_TEMPERATURE_DEMO.contex
   return { temperature_context: nextContext };
 }
 
+function defaultTemperatureAnomalyDemoContext() {
+  return temperatureTmp1DemoContext()
+    || temperatureSpikeCsvDemoContext()
+    || TEMPERATURE_SPIKE_CSV_DEMO.context;
+}
+
 function realtimeTemperatureDemoConfig() {
   return {
     horizon: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_HORIZON,
@@ -10869,7 +10875,7 @@ function realtimeTemperatureDemoConfig() {
     targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
     targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
     modelOptions: realtimeTemperatureModelOptions(
-      temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
+      defaultTemperatureAnomalyDemoContext(),
     ),
     series: temperatureDemoDefinitions(),
   };
@@ -10919,7 +10925,7 @@ function usecaseDemoConfig(usecaseId) {
       targetStart: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_START,
       targetEnd: TEMPERATURE_SPIKE_CSV_DEMO_TARGET_END,
       modelOptions: temperatureDemoModelOptions(
-        temperatureSpikeCsvDemoContext() || TEMPERATURE_SPIKE_CSV_DEMO.context,
+        defaultTemperatureAnomalyDemoContext(),
       ),
       series: temperatureDemoDefinitions(),
     };
