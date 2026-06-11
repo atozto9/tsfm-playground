@@ -92,6 +92,7 @@ const POWER_INTERVAL_DEFAULT_BAND = "0.05:0.95";
 const POWER_DEMO_QUANTILES = [0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.99];
 const OPTIONAL_LLM_STREAM_IDLE_TIMEOUT_MS = 30000;
 const RAW_JSON_INLINE_CHAR_LIMIT = 200000;
+const USECASE_LLM_PENDING_TEXT = "응답 생성 중입니다.";
 const REAL_POWER_DEMO_ROWS = `
 2025-01-01,6.99
 2025-01-02,4.15
@@ -4571,7 +4572,7 @@ function renderPowerSummaryMetrics(response, summary) {
     ? `GT ${formatKwh(summary.ground_truth.kwh)}`
     : "";
   appendPowerKpiRow(host, {
-    label: groundTruthText ? "월말 예측 사용량 (GT)" : "월말 예측 사용량",
+    label: "월말 예측 사용량",
     value: powerMetricValue(projectedMetric) || (
       summary?.forecast?.projected_month_kwh != null
         ? formatKwh(summary.forecast.projected_month_kwh)
@@ -8881,6 +8882,29 @@ function renderUsecaseDescription(root, text) {
   });
 }
 
+function usecaseHasLlmResult(response) {
+  return !!(response && response.raw && response.raw.llm);
+}
+
+function shouldMaskPreLlmUsecaseDescription(response) {
+  return response?.usecase_id === "power_tax_forecast"
+    && state.isRunningUsecase
+    && !state.usecaseLiveDescription
+    && !usecaseHasLlmResult(response);
+}
+
+function usecaseDisplayDescription(response) {
+  if (!response) return state.usecaseLiveDescription || "";
+  if (shouldMaskPreLlmUsecaseDescription(response)) return USECASE_LLM_PENDING_TEXT;
+  return state.usecaseLiveDescription || response.text_description || "";
+}
+
+function usecaseLlmStageText(response, fallback = "Generating LLM description") {
+  return response?.usecase_id === "power_tax_forecast"
+    ? USECASE_LLM_PENDING_TEXT
+    : fallback;
+}
+
 function displayUsecaseLabel(response) {
   if (!response) return "";
   if (response.usecase_id === "power_tax_forecast") {
@@ -9030,7 +9054,7 @@ function renderUsecaseResult() {
     ? state.usecaseLiveStage
     : displayUsecaseScore(response);
   label.textContent = displayUsecaseLabel(response);
-  renderUsecaseDescription(description, state.usecaseLiveDescription || response.text_description);
+  renderUsecaseDescription(description, usecaseDisplayDescription(response));
   description.className = `usecase-description ${
     state.usecaseStreamingLlm ? "streaming" : ""
   }`.trim();
@@ -9075,11 +9099,11 @@ function renderUsecaseResult() {
     // render the narrative REGION-LOCALLY (below the LIVE/Input pair) + hide the shared TOP description for
     // occupancy, so the prose sits with the region hero and is ready for a future LLM-upgraded text_description.
     const occDesc = $("occupancy-description");
-    const occText = (state.usecaseLiveDescription || response.text_description || "").trim();
+    const occText = usecaseDisplayDescription(response).trim();
     if (occDesc) {
       occDesc.hidden = occText === "";
       if (occText !== "") {
-        renderUsecaseDescription(occDesc, state.usecaseLiveDescription || response.text_description);
+        renderUsecaseDescription(occDesc, usecaseDisplayDescription(response));
         occDesc.className = `usecase-description occupancy-description ${
           state.usecaseStreamingLlm ? "streaming" : ""
         }`.trim();
@@ -9732,7 +9756,7 @@ function handleUsecaseStreamEvent(event) {
       ? state.lastUsecaseResponse.forecast || state.lastResponse
       : state.lastResponse;
     state.usecaseLiveDescription = "";
-    state.usecaseLiveStage = "Usecase ready";
+    state.usecaseLiveStage = usecaseLlmStageText(state.lastUsecaseResponse, "Usecase ready");
     if (state.lastUsecaseResponse?.usecase_id === "temperature_anomaly") {
       renderUsecaseStreamSnapshot();
       return;
@@ -9795,7 +9819,10 @@ function handleUsecaseStreamEvent(event) {
   if (event.event === "llm_start") {
     state.usecaseStreamingLlm = true;
     state.usecaseLiveDescription = "";
-    state.usecaseLiveStage = event.message || "Generating LLM description";
+    state.usecaseLiveStage = usecaseLlmStageText(
+      state.lastUsecaseResponse,
+      event.message || "Generating LLM description",
+    );
     setStatus(state.usecaseLiveStage);
     renderUsecaseControls();
     return;
@@ -9807,7 +9834,7 @@ function handleUsecaseStreamEvent(event) {
     if (description && state.lastUsecaseResponse) {
       const response = state.lastUsecaseResponse;
       const isOcc = response.usecase_id === "occupancy_classification";
-      const liveText = state.usecaseLiveDescription || response.text_description;
+      const liveText = usecaseDisplayDescription(response);
       if (response.usecase_id === "temperature_anomaly") {
         const targets = [
           description,

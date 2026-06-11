@@ -244,6 +244,7 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "power-tier-marker-summary" in resp.text
     assert "power-tier-thresholds" in resp.text
     assert "power-usecase-output" in resp.text
+    assert "월말 예측 사용량 (GT)" not in resp.text
     assert (
         "const showUsecaseOutput = Boolean(response) || state.isRunningUsecase "
         "|| Boolean(state.occStream);"
@@ -298,6 +299,20 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "state.lastResponse.backend" not in resp.text
     assert "state.lastResponse.model_id" not in resp.text
     assert "state.lastResponse.forecasts || []" not in resp.text
+
+
+def test_app_js_masks_power_text_until_llm_output(client):
+    resp = client.get("/app.js")
+    assert resp.status_code == 200
+    assert 'USECASE_LLM_PENDING_TEXT = "응답 생성 중입니다."' in resp.text
+    assert "function shouldMaskPreLlmUsecaseDescription(response)" in resp.text
+    assert 'response?.usecase_id === "power_tax_forecast"' in resp.text
+    assert "&& state.isRunningUsecase" in resp.text
+    assert "&& !state.usecaseLiveDescription" in resp.text
+    assert "&& !usecaseHasLlmResult(response)" in resp.text
+    assert "function usecaseDisplayDescription(response)" in resp.text
+    assert "renderUsecaseDescription(description, usecaseDisplayDescription(response));" in resp.text
+    assert 'usecaseLlmStageText(state.lastUsecaseResponse, "Usecase ready")' in resp.text
 
 
 def test_app_js_unhides_occupancy_ready_preview(client):
