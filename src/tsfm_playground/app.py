@@ -539,6 +539,107 @@ def _temperature_segment_severity_summary(segment: dict[str, object]) -> str:
     return "확인 대상으로 표시되었습니다."
 
 
+_SEGMENT_SAFETY_CONTEXT_TERMS = (
+    "화재",
+    "연기",
+    "탄내",
+    "그을음",
+    "과열",
+    "불꽃",
+    "fire",
+    "smoke",
+    "burn",
+    "overheat",
+)
+
+
+def _temperature_segment_safety_policy(
+    exact: dict[str, str],
+    body: TemperatureAnomalySegmentDescriptionRequest,
+) -> dict[str, object]:
+    evidence_text = json.dumps(
+        {
+            "segment": body.segment,
+            "assessment": body.assessment,
+        },
+        ensure_ascii=False,
+        default=str,
+    ).lower()
+    has_safety_signal = any(term in evidence_text for term in _SEGMENT_SAFETY_CONTEXT_TERMS)
+    severity = str(exact.get("severity") or "")
+    direction = str(exact.get("direction") or "")
+    if has_safety_signal:
+        return {
+            "level": "immediate_safety_escalation",
+            "priority": "즉시 알림 및 현장 확인 우선",
+            "operator_language": (
+                "화재, 연기, 과열 등 안전 관련 입력 단서가 있으면 재실 여부와 무관하게 "
+                "즉시 알림과 현장 확인을 우선한다."
+            ),
+            "fire_language_rule": (
+                "화재는 확정하지 말고 '화재 가능성을 배제할 수 없음' 또는 "
+                "'안전 위험 가능성'으로만 표현한다."
+            ),
+            "occupancy_override": (
+                "재실 가능성이 높아도 사용자 방해 최소화보다 안전 알림을 우선한다."
+            ),
+        }
+    if severity == "critical" and direction == "상승":
+        return {
+            "level": "safety_watch",
+            "priority": "즉시 확인 우선",
+            "operator_language": (
+                "상승 방향의 위험 구간은 과열 등 안전 위험 가능성을 배제하지 않고 "
+                "즉시 확인 대상으로 설명한다."
+            ),
+            "fire_language_rule": (
+                "TSFM 이탈만으로 화재를 언급하지 않는다. 명시적 화재/연기/과열 단서나 "
+                "실내 온도로 보기 어려운 극단적 고온이 있을 때만 가능성으로 언급한다."
+            ),
+            "occupancy_override": (
+                "재실 가능성이 높아도 안전 확인이 필요하면 즉시 알림/현장 확인을 우선한다."
+            ),
+        }
+    if severity == "critical":
+        return {
+            "level": "urgent_check",
+            "priority": "즉시 확인",
+            "operator_language": (
+                "위험 수준 구간은 원인을 확정하지 않되 즉시 확인 대상으로 설명한다."
+            ),
+            "fire_language_rule": "화재나 고장으로 단정하지 않는다.",
+            "occupancy_override": (
+                "재실 가능성이 높은 경우에도 불편 확인과 안전 확인을 함께 고려한다."
+            ),
+        }
+    return {
+        "level": "routine",
+        "priority": "일반 확인",
+        "operator_language": (
+            "명시적 안전 단서가 없으면 사용자 방해를 줄이며 체감 불편과 주변 조건을 확인한다."
+        ),
+        "fire_language_rule": "화재 가능성은 언급하지 않는다.",
+        "occupancy_override": "없음",
+    }
+
+
+def _temperature_segment_safety_sentence(policy: dict[str, object]) -> str:
+    level = str(policy.get("level") or "routine")
+    if level == "immediate_safety_escalation":
+        return (
+            "안전 관련 입력 단서가 있어 화재 가능성을 배제하지 않고 "
+            "즉시 알림과 현장 확인을 우선합니다."
+        )
+    if level == "safety_watch":
+        return (
+            "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
+            "즉시 확인 대상으로 다룹니다."
+        )
+    if level == "urgent_check":
+        return "위험 수준 구간이므로 원인을 단정하지 않고 즉시 확인 대상으로 다룹니다."
+    return ""
+
+
 def _temperature_segment_exact_values(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, str]:
@@ -558,7 +659,7 @@ def _temperature_segment_exact_values(
         or str(body.assessment.get("band_basis_label") or "").strip()
         or "정상 기준 구간"
     )
-    return {
+    exact = {
         "phase": body.phase,
         "phase_label": phase_label,
         "segment_id": _temperature_segment_id(segment),
@@ -575,20 +676,33 @@ def _temperature_segment_exact_values(
         "occupancy_state": _occupancy_state_text(occupancy_context),
         "occupancy_attention": _occupancy_attention_text(occupancy_context),
     }
+    safety_policy = _temperature_segment_safety_policy(exact, body)
+    exact["safety_escalation"] = (
+        _temperature_segment_safety_sentence(safety_policy) or "없음"
+    )
+    return exact
 
 
 def _temperature_segment_occupancy_guidance(
     exact: dict[str, str],
     phase: str,
+    safety_policy: dict[str, object] | None = None,
 ) -> dict[str, object] | None:
     state_key = str(exact.get("occupancy_state_key") or "").strip()
     state = str(exact.get("occupancy_state") or "").strip()
     attention = str(exact.get("occupancy_attention") or "").strip()
+    safety_policy = safety_policy or {"level": "routine"}
+    safety_level = str(safety_policy.get("level") or "routine")
+    safety_sentence = _temperature_segment_safety_sentence(safety_policy)
     if not attention or attention == "없음":
         return None
     if state_key == "unoccupied" or (not state_key and "비재실" in state):
         preferred_sentence = (
-            "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
+            (
+                safety_sentence
+                if phase == "start" and safety_level in {"immediate_safety_escalation", "safety_watch"}
+                else "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
+            )
             if phase == "start"
             else (
                 "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
@@ -601,8 +715,14 @@ def _temperature_segment_occupancy_guidance(
             "state_sentence": "이 이상온도 구간 당시에는 비재실 가능성이 높았습니다.",
             "preferred_sentence": preferred_sentence,
             "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
+            "safety_override": safety_policy,
             "phase_note": (
-                "새 이상 감지 시 원격 알림 및 실내 상태 점검을 우선적으로 수행한다고 언급한다."
+                (
+                    "새 이상 감지 시 안전 위험 가능성이 있으면 즉시 알림 및 현장 확인을 우선하고, "
+                    "화재는 가능성으로만 표현한다."
+                    if safety_level != "routine"
+                    else "새 이상 감지 시 원격 알림 및 실내 상태 점검을 우선적으로 수행한다고 언급한다."
+                )
                 if phase == "start"
                 else "구간 종료 후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 언급한다."
             ),
@@ -632,8 +752,12 @@ def _temperature_segment_occupancy_guidance(
     if state_key == "occupied" or (not state_key and "재실" in state and "비재실" not in state):
         preferred_sentence = (
             (
-                "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
-                "체감 불편 여부와 실내 상태를 확인합니다."
+                safety_sentence
+                if safety_level in {"immediate_safety_escalation", "safety_watch"}
+                else (
+                    "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
+                    "체감 불편 여부와 실내 상태를 확인합니다."
+                )
             )
             if phase == "start"
             else "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
@@ -644,8 +768,14 @@ def _temperature_segment_occupancy_guidance(
             "state_sentence": "이 이상온도 구간 당시에는 재실 가능성이 높았습니다.",
             "preferred_sentence": preferred_sentence,
             "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
+            "safety_override": safety_policy,
             "phase_note": (
-                "새 이상 감지 시 사용자 호출이나 알림을 단정하지 말고 방해를 최소화한 확인을 언급한다."
+                (
+                    "새 이상 감지 시 안전 위험 가능성이 있으면 사용자 방해 최소화보다 "
+                    "즉시 알림 및 현장 확인을 우선하고, 화재는 가능성으로만 표현한다."
+                    if safety_level != "routine"
+                    else "새 이상 감지 시 사용자 호출이나 알림을 단정하지 말고 방해를 최소화한 확인을 언급한다."
+                )
                 if phase == "start"
                 else "구간 종료 후 사용자 체감 불편 여부와 조치 이력을 확인하도록 언급한다."
             ),
@@ -661,9 +791,6 @@ def _temperature_segment_occupancy_guidance(
                 "이상 온도는 재실",
                 "이상온도는 재실",
                 "온도는 재실",
-                "즉시 안내",
-                "즉시 알림",
-                "즉시 사용자",
             ],
             "style": (
                 "감지와 종료에서 같은 문장을 반복하지 말고 "
@@ -675,6 +802,7 @@ def _temperature_segment_occupancy_guidance(
         "state_label": state or "재실/부재 참고 정보 있음",
         "state_scope": "이 이상온도 구간/이벤트 시점 기준",
         "phase_note": "재실/부재 정보는 원인이 아니라 사용자 주의 맥락으로만 짧게 반영한다.",
+        "safety_override": safety_policy,
         "keyword_candidates": ["재실", "부재", "사용자"],
         "forbidden_phrases": [
             "실내 상태가 재실/부재 상태로 전환",
@@ -691,13 +819,19 @@ def _temperature_segment_occupancy_guidance(
 def _temperature_segment_occupancy_note(
     exact: dict[str, str],
     phase: str,
+    safety_policy: dict[str, object] | None = None,
 ) -> str:
-    guidance = _temperature_segment_occupancy_guidance(exact, phase)
+    safety_policy = safety_policy or {"level": "routine"}
+    safety_level = str(safety_policy.get("level") or "routine")
+    safety_sentence = _temperature_segment_safety_sentence(safety_policy)
+    guidance = _temperature_segment_occupancy_guidance(exact, phase, safety_policy)
     if not guidance:
         return ""
     state = str(guidance.get("state_label") or "")
     if state == "비재실 가능성 높음":
         if phase == "start":
+            if safety_sentence and safety_level in {"immediate_safety_escalation", "safety_watch"}:
+                return safety_sentence
             return "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
         return (
             "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
@@ -705,6 +839,8 @@ def _temperature_segment_occupancy_note(
         )
     if state == "재실 가능성 높음":
         if phase == "start":
+            if safety_sentence and safety_level in {"immediate_safety_escalation", "safety_watch"}:
+                return safety_sentence
             return (
                 "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
                 "체감 불편 여부와 실내 상태를 확인합니다."
@@ -717,9 +853,16 @@ def _temperature_segment_fallback_description(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> str:
     exact = _temperature_segment_exact_values(body)
+    safety_policy = _temperature_segment_safety_policy(exact, body)
     severity_summary = exact["severity_summary"]
     reason_sentence = f" {severity_summary}" if severity_summary else ""
-    occupancy_attention = _temperature_segment_occupancy_note(exact, body.phase)
+    safety_sentence = _temperature_segment_safety_sentence(safety_policy)
+    occupancy_attention = _temperature_segment_occupancy_note(exact, body.phase, safety_policy)
+    safety_text = (
+        f" {safety_sentence}"
+        if safety_sentence and safety_sentence not in occupancy_attention
+        else ""
+    )
     occupancy_sentence = (
         f" {occupancy_attention}" if occupancy_attention and occupancy_attention != "없음" else ""
     )
@@ -728,7 +871,7 @@ def _temperature_segment_fallback_description(
             f"{exact['time_range']}에 이상온도 구간이 시작되었습니다. "
             f"관측 온도는 {exact['observed_temperature']}이고 "
             f"{exact['reference_basis']} 대비 {exact['temperature_deviation']}입니다."
-            f"{reason_sentence}{occupancy_sentence}"
+            f"{reason_sentence}{safety_text}{occupancy_sentence}"
         ).strip()
     return (
         f"{exact['time_range']}의 이상온도 구간이 종료되었습니다. "
@@ -744,8 +887,14 @@ def _temperature_segment_llm_prompt(
     body: TemperatureAnomalySegmentDescriptionRequest,
 ) -> dict[str, object]:
     exact = _temperature_segment_exact_values(body)
-    occupancy_guidance = _temperature_segment_occupancy_guidance(exact, body.phase)
+    safety_policy = _temperature_segment_safety_policy(exact, body)
+    occupancy_guidance = _temperature_segment_occupancy_guidance(
+        exact,
+        body.phase,
+        safety_policy,
+    )
     has_occupancy = occupancy_guidance is not None
+    has_safety_escalation = str(safety_policy.get("level") or "routine") != "routine"
     phase_purpose = (
         "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 운영자가 이해하도록 설명"
         if body.phase == "start"
@@ -823,6 +972,12 @@ def _temperature_segment_llm_prompt(
                 ),
             },
         ]
+    if has_safety_escalation:
+        for step in sentence_plan:
+            if step.get("role") == "next_watch":
+                fields = step.setdefault("fact_fields_to_preserve", [])
+                if isinstance(fields, list) and "safety_escalation" not in fields:
+                    fields.append("safety_escalation")
     required_fact_fields = [
         "phase_label",
         "time_range",
@@ -832,6 +987,8 @@ def _temperature_segment_llm_prompt(
     ]
     if body.phase == "end":
         required_fact_fields.append("duration")
+    if has_safety_escalation:
+        required_fact_fields.append("safety_escalation")
     detail_floor = (
         "감지 시점, 관측 온도, 기준 대비 이탈 정도, 판정 수준, "
         "현재 확인 필요성을 모두 자연스럽게 연결한다."
@@ -846,8 +1003,10 @@ def _temperature_segment_llm_prompt(
         exact["temperature_deviation"],
     ]
     must_address = ["재실/부재 사용자 주의 맥락"] if has_occupancy else []
+    if has_safety_escalation:
+        must_address.append("안전 위험 가능성과 즉시 알림/현장 확인 우선순위")
     return {
-        "schema_version": "temperature_realtime_segment_prompt.v5",
+        "schema_version": "temperature_realtime_segment_prompt.v6",
         "system": (
             "You write a Korean real-time operator note for one temperature anomaly "
             "playback checkpoint. Use only the supplied facts, but write like a "
@@ -856,8 +1015,10 @@ def _temperature_segment_llm_prompt(
             "natural Korean wording and sentence structure. The playback only knows "
             "points reached so far. Do not mention unseen future points or claim a "
             "confirmed root cause. Use occupancy only as user attention/notification "
-            "context, never as a root cause. Do not repeat the same occupancy sentence "
-            "across start and end events."
+            "context, never as a root cause. Apply safety_escalation_policy: if supplied "
+            "facts support possible fire, smoke, overheating, or an urgent safety risk, "
+            "immediate notification/checking outranks disturbance minimization. Do not "
+            "repeat the same occupancy sentence across start and end events."
         ),
         "user": {
             "instruction": (
@@ -871,6 +1032,9 @@ def _temperature_segment_llm_prompt(
                 "occupancy_guidance의 의미만 반영하고, 해당 이상 구간/이벤트 시점의 "
                 "상태로만 말하라. 다른 시점이나 전체 타임라인의 재실 상태를 섞어 "
                 "말하지 말고, 감지와 종료에서 같은 문장을 반복하지 말라. "
+                "safety_escalation_policy가 routine이 아니면 사용자 방해 최소화보다 "
+                "즉시 알림과 현장 확인을 우선순위로 설명하라. 화재는 확정하지 말고 "
+                "가능성을 배제하지 않는 수준으로만 표현하라. "
                 "'~해야 함' 같은 메모식 종결, 필드명 나열, JSON/Markdown은 "
                 "사용하지 말라."
             ),
@@ -922,6 +1086,7 @@ def _temperature_segment_llm_prompt(
                     _temperature_segment_occupancy_context(body) or {"available": False}
                 ),
                 "occupancy_guidance": prompt_occupancy_guidance or {"available": False},
+                "safety_escalation_policy": safety_policy,
                 "reasoning_guardrails": [
                     "재실/부재 정보는 온도 이상 원인이 아니라 사용자 주의/알림 맥락이다.",
                     (
@@ -935,6 +1100,15 @@ def _temperature_segment_llm_prompt(
                     ),
                     "payload에 없는 원인, 조치, 센서명을 만들지 않는다.",
                     "위험/주의 판정은 수준으로만 설명하고 내부 기준 숫자는 말하지 않는다.",
+                    (
+                        "재실 중 방해 최소화는 기본 원칙이지만 안전 위험 가능성이 있으면 "
+                        "즉시 알림/현장 확인이 우선이다."
+                    ),
+                    (
+                        "화재는 확정 원인으로 쓰지 않는다. 화재/연기/과열 같은 명시적 단서나 "
+                        "실내 온도로 보기 어려운 극단적 고온이 있을 때만 '가능성을 배제할 수 없음' "
+                        "수준으로 표현한다."
+                    ),
                 ],
             },
             "output_contract": {

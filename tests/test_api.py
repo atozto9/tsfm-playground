@@ -1719,6 +1719,81 @@ def test_temperature_llm_prompt_uses_occupancy_as_attention_context():
     assert "재실/부재 상태만으로 온도 이상 원인 단정" in facts_json
 
 
+def test_temperature_llm_prompt_prioritizes_safety_escalation_over_occupancy():
+    from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
+    from tsfm_playground.usecases import _temperature_inference_segment_summaries
+
+    comparisons = [
+        {
+            "index": 100,
+            "timestamp": "2026-04-19T11:00:00",
+            "actual": 46.0,
+            "low": 21.5,
+            "high": 34.0,
+            "direction": "rise",
+            "breach_score": 12.0,
+        }
+    ]
+    assessment = {
+        "method": "rolling_forecast_quantile_band",
+        "band": {"low_key": "0.01", "high_key": "0.99"},
+        "band_basis_label": "98% TSFM 예측 구간",
+        "coverage": {"matched_points": 1, "length_mismatch": False},
+        "comparisons": comparisons,
+        "segment_summaries": _temperature_inference_segment_summaries(
+            comparisons,
+            {"matched_points": 1, "length_mismatch": False},
+            basis_label="98% TSFM 예측 구간",
+        ),
+    }
+
+    prompt = build_temperature_llm_prompt(
+        series_name="temperature_living",
+        status="critical",
+        label="1 anomaly",
+        detector="rolling-forecast-quantile-band",
+        context={
+            "events": [
+                {
+                    "type": "smoke_detected",
+                    "label": "연기 감지",
+                    "timestamp": "2026-04-19T11:00:00",
+                }
+            ],
+            "paired_occupancy_probability": {
+                "threshold": 0.5,
+                "start_index": 100,
+                "end_index": 101,
+                "average_p_occupy": 0.96,
+                "occupied_point_ratio": 1.0,
+            },
+        },
+        anomaly_assessment=assessment,
+        events=[],
+        anomaly_point_count=1,
+    )
+
+    facts = prompt["user"]["facts"]
+    exact = facts["exact_output_values"]
+    contract = prompt["user"]["output_contract"]
+    assert facts["safety_escalation_policy"]["level"] == "immediate_safety_escalation"
+    assert exact["occupancy_attention"] == (
+        "재실 가능성이 높지만 안전 위험 가능성을 배제할 수 없어 "
+        "즉시 알림과 현장 확인을 우선하도록 안내합니다."
+    )
+    assert exact["safety_escalation"] == (
+        "안전 관련 입력 단서가 있어 화재 가능성을 배제하지 않고 "
+        "즉시 알림과 현장 확인을 우선합니다."
+    )
+    assert "safety_escalation" in facts["copy_verbatim_contract"]["fields"]
+    assert facts["operator_next_steps"][0]["label"] == "안전 알림"
+    assert "안전 위험 가능성과 알림 우선순위" in contract["must_include"]
+    assert "화재나 과열 가능성을 배제하지 않고" in exact["cause_candidate"]
+    prompt_json = json.dumps(prompt, ensure_ascii=False)
+    assert "화재는 확정하지 말고" in prompt_json
+    assert "사용자 방해 최소화보다 즉시 알림" in prompt_json
+
+
 def test_temperature_prompt_ignores_blank_generic_context_event():
     from tsfm_playground.temperature_prompt import build_temperature_llm_prompt
 
@@ -2659,7 +2734,7 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     facts = prompt["user"]["facts"]
     contract = prompt["user"]["output_contract"]
 
-    assert prompt["schema_version"] == "temperature_realtime_segment_prompt.v5"
+    assert prompt["schema_version"] == "temperature_realtime_segment_prompt.v6"
     assert "2~4개의 완성된" in prompt["user"]["instruction"]
     assert "그대로 복사할 필요는 없다" in prompt["user"]["instruction"]
     assert facts["response_mode"]["length"] == "2~4 complete Korean sentences"
@@ -2669,17 +2744,24 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     assert "must_use_exact_fields" not in json.dumps(facts, ensure_ascii=False)
     assert facts["occupancy_guidance"]["state_scope"] == "이 이상온도 구간/이벤트 시점 기준"
     assert facts["occupancy_guidance"]["preferred_sentence"] == (
-        "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
+        "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
+        "즉시 확인 대상으로 다룹니다."
     )
     assert facts["exact_output_values"]["severity_summary"] == "위험 수준으로 표시되었습니다."
     assert "severity_reason" not in facts["exact_output_values"]
+    assert facts["exact_output_values"]["safety_escalation"] == (
+        "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
+        "즉시 확인 대상으로 다룹니다."
+    )
+    assert facts["safety_escalation_policy"]["level"] == "safety_watch"
+    assert "안전 위험 가능성과 즉시 알림/현장 확인 우선순위" in contract["must_address"]
     assert facts["occupancy_guidance"]["subject_rule"] == (
         "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다."
     )
     assert "forbidden_phrases" not in facts["occupancy_guidance"]
     prompt_json = json.dumps(prompt, ensure_ascii=False)
     assert "현재 커서" not in prompt_json
-    assert "원격 알림 및 실내 상태 점검" in prompt_json
+    assert "즉시 확인 대상으로 다룹니다" in prompt_json
     assert "다른 시점이나 전체 타임라인" in prompt_json
     assert "기준 이탈 3.0 °C" not in prompt_json
     assert "위험 기준은 기준 이탈" not in prompt_json
@@ -2793,6 +2875,70 @@ def test_temperature_segment_description_softens_occupied_start_attention():
     assert "체감 불편 여부" in body["text_description"]
     assert "즉시 안내" not in body["text_description"]
     assert "즉시 알림" not in body["text_description"]
+
+
+def test_temperature_segment_description_allows_immediate_safety_escalation():
+    from tsfm_playground.llm import LlmResult
+
+    class SafetySegmentLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="safety-segment",
+                text=(
+                    "15:11에 이상 시작 이벤트가 확인되었습니다. 관측 온도는 46.0 °C이며 "
+                    "TSFM 예측 구간 대비 상승 방향으로 기준보다 최대 12.0 °C 높음입니다. "
+                    "연기 감지 입력이 함께 있어 화재 가능성을 배제하지 않고 즉시 알림과 "
+                    "현장 확인을 우선합니다."
+                ),
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "fallback_enabled": True,
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_hot",
+            "start_index": 5,
+            "end_index": 5,
+            "time_range": "15:11",
+            "direction": "rise",
+            "observed_min": 46.0,
+            "observed_max": 46.0,
+            "max_breach_delta_c": 12.0,
+            "severity": "critical",
+            "context_note": "연기 감지 입력",
+        },
+        "assessment": {"band": {"basis_label": "TSFM 예측 구간"}},
+        "occupancy_context": {
+            "threshold": 0.5,
+            "start_index": 5,
+            "end_index": 5,
+            "average_p_occupy": 0.96,
+            "occupied_point_ratio": 1.0,
+        },
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = SafetySegmentLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is False
+    assert "화재 가능성을 배제하지 않고" in body["text_description"]
+    assert "즉시 알림" in body["text_description"]
+    assert body["llm"]["extra"]["segment_validation"]["status"] == "ok"
 
 
 def test_temperature_segment_description_prompt_keeps_mixed_occupancy_distinct():

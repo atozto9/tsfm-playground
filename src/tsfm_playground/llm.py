@@ -237,6 +237,7 @@ class FakeTextGenerator:
         cause = exact.get("cause_candidate", "원인 후보")
         primary_context = exact.get("primary_context", "없음")
         occupancy_attention = exact.get("occupancy_attention", "없음")
+        safety_escalation = exact.get("safety_escalation", "없음")
         context_text = (
             f" 주요 context는 {primary_context}입니다."
             if primary_context and primary_context != "없음"
@@ -247,9 +248,14 @@ class FakeTextGenerator:
             if occupancy_attention and occupancy_attention != "없음"
             else ""
         )
+        safety_text = (
+            f" {safety_escalation}"
+            if safety_escalation and safety_escalation != "없음" and safety_escalation not in attention_text
+            else ""
+        )
         return (
             f"{time}에 {observed}가 {band} 밖으로 벗어난 {direction} 이상온도입니다. "
-            f"{detection_sentence}{context_text} {cause}{attention_text} "
+            f"{detection_sentence}{context_text} {cause}{attention_text}{safety_text} "
             "다만 확정 원인으로 단정하지 않습니다."
         )
 
@@ -265,25 +271,35 @@ class FakeTextGenerator:
         basis = exact.get("reference_basis", "정상 기준 구간")
         duration = exact.get("duration", "")
         severity = exact.get("severity_summary", "")
+        safety_escalation = exact.get("safety_escalation", "")
         state_label = guidance.get("state_label")
+        safety_note = (
+            safety_escalation
+            if safety_escalation and safety_escalation != "없음"
+            else ""
+        )
         if state_label == "비재실 가능성 높음":
             note = (
                 "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
                 "장시간 방치 여부를 후속 점검으로 확인합니다."
                 if exact.get("phase") == "end"
-                else "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
+                else safety_note
+                or "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
             )
         elif state_label == "재실 가능성 높음":
             note = (
                 "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
                 if exact.get("phase") == "end"
-                else (
+                else safety_note
+                or (
                     "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
                     "체감 불편 여부와 실내 상태를 확인합니다."
                 )
             )
         else:
-            note = "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다." if guidance else ""
+            note = safety_note or (
+                "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다." if guidance else ""
+            )
         attention_text = f" {note}" if note else ""
         severity_text = f" {severity}" if severity else ""
         if exact.get("phase") == "end":

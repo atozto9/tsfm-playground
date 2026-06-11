@@ -25,6 +25,7 @@ _COPY_VERBATIM_FIELDS = [
 _OPTIONAL_COPY_VERBATIM_FIELDS = [
     "occupancy_state",
     "occupancy_attention",
+    "safety_escalation",
 ]
 _MUST_NOT_INCLUDE = [
     "마크다운",
@@ -46,6 +47,18 @@ _MUST_NOT_INCLUDE = [
 ]
 _CONTEXT_EVENT_ADJACENCY = timedelta(minutes=30)
 _CONTEXT_EVENT_INDEX_MARGIN = 3
+_SAFETY_CONTEXT_TERMS = (
+    "화재",
+    "연기",
+    "탄내",
+    "그을음",
+    "과열",
+    "불꽃",
+    "fire",
+    "smoke",
+    "burn",
+    "overheat",
+)
 
 
 def _assessment_uses_forecast(assessment: dict[str, Any] | None) -> bool:
@@ -63,6 +76,94 @@ def _assessment_basis_label(assessment: dict[str, Any] | None) -> str:
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
     return "TSFM 예측 구간" if _assessment_uses_forecast(assessment) else "정상 context 구간"
+
+
+def _context_events_contain_safety_signal(context_events: list[dict[str, Any]]) -> bool:
+    for event in context_events:
+        text = " ".join(str(value or "") for value in event.values()).lower()
+        if any(term in text for term in _SAFETY_CONTEXT_TERMS):
+            return True
+    return False
+
+
+def _temperature_safety_escalation_policy(
+    *,
+    status: str,
+    representative: dict[str, Any] | None,
+    context_events: list[dict[str, Any]],
+) -> dict[str, Any]:
+    direction = _direction_label(str(representative.get("direction") or "")) if representative else ""
+    has_safety_signal = _context_events_contain_safety_signal(context_events)
+    if has_safety_signal:
+        return {
+            "level": "immediate_safety_escalation",
+            "priority": "즉시 알림 및 현장 확인 우선",
+            "operator_language": (
+                "화재, 연기, 과열 등 안전 관련 입력 단서가 있으면 재실 여부와 무관하게 "
+                "즉시 알림과 현장 확인을 우선한다."
+            ),
+            "fire_language_rule": (
+                "화재는 확정하지 말고 '화재 가능성을 배제할 수 없음' 또는 "
+                "'안전 위험 가능성'으로만 표현한다."
+            ),
+            "occupancy_override": (
+                "재실 가능성이 높아도 사용자 방해 최소화보다 안전 알림을 우선한다."
+            ),
+        }
+    if status == "critical" and direction == "상승":
+        return {
+            "level": "safety_watch",
+            "priority": "즉시 확인 우선",
+            "operator_language": (
+                "상승 방향의 위험 구간은 과열 등 안전 위험 가능성을 배제하지 않고 "
+                "즉시 확인 대상으로 설명한다."
+            ),
+            "fire_language_rule": (
+                "TSFM 이탈만으로 화재를 언급하지 않는다. 명시적 화재/연기/과열 단서나 "
+                "실내 온도로 보기 어려운 극단적 고온이 있을 때만 가능성으로 언급한다."
+            ),
+            "occupancy_override": (
+                "재실 가능성이 높아도 안전 확인이 필요하면 즉시 알림/현장 확인을 우선한다."
+            ),
+        }
+    if status == "critical":
+        return {
+            "level": "urgent_check",
+            "priority": "즉시 확인",
+            "operator_language": (
+                "위험 수준 구간은 원인을 확정하지 않되 즉시 확인 대상으로 설명한다."
+            ),
+            "fire_language_rule": "화재나 고장으로 단정하지 않는다.",
+            "occupancy_override": (
+                "재실 가능성이 높은 경우에도 불편 확인과 안전 확인을 함께 고려한다."
+            ),
+        }
+    return {
+        "level": "routine",
+        "priority": "일반 확인",
+        "operator_language": (
+            "명시적 안전 단서가 없으면 사용자 방해를 줄이며 체감 불편과 주변 조건을 확인한다."
+        ),
+        "fire_language_rule": "화재 가능성은 언급하지 않는다.",
+        "occupancy_override": "없음",
+    }
+
+
+def _safety_escalation_text(policy: dict[str, Any]) -> str:
+    level = str(policy.get("level") or "routine")
+    if level == "immediate_safety_escalation":
+        return (
+            "안전 관련 입력 단서가 있어 화재 가능성을 배제하지 않고 "
+            "즉시 알림과 현장 확인을 우선합니다."
+        )
+    if level == "safety_watch":
+        return (
+            "상승 방향의 위험 구간이므로 과열 등 안전 위험 가능성을 배제하지 않고 "
+            "즉시 확인 대상으로 다룹니다."
+        )
+    if level == "urgent_check":
+        return "위험 수준 구간이므로 원인을 단정하지 않고 즉시 확인 대상으로 다룹니다."
+    return "없음"
 
 
 def build_temperature_llm_prompt(
@@ -93,6 +194,11 @@ def build_temperature_llm_prompt(
         representative=representative,
     )
     occupancy_context = _compact_occupancy_context(context)
+    safety_policy = _temperature_safety_escalation_policy(
+        status=status,
+        representative=representative,
+        context_events=context_events,
+    )
     cause_candidates = _cause_candidates(context_events, representative)
     detection = {
         "status": status,
@@ -113,6 +219,7 @@ def build_temperature_llm_prompt(
         comparison_window=comparison_window,
         cause_candidates=cause_candidates,
         occupancy_context=occupancy_context,
+        safety_policy=safety_policy,
     )
     copy_fields = _copy_verbatim_fields(exact_values)
     narrative_plan = _narrative_plan(
@@ -121,6 +228,7 @@ def build_temperature_llm_prompt(
         context_events=context_events,
         cause_candidates=cause_candidates,
         occupancy_context=occupancy_context,
+        safety_policy=safety_policy,
     )
     must_include = [
         "대표 이상 시점",
@@ -132,6 +240,8 @@ def build_temperature_llm_prompt(
     ]
     if occupancy_context:
         must_include.append("재실/부재에 따른 사용자 주의 맥락")
+    if safety_policy["level"] != "routine":
+        must_include.append("안전 위험 가능성과 알림 우선순위")
     facts = {
         "scenario": scenario,
         "response_mode": {
@@ -145,7 +255,7 @@ def build_temperature_llm_prompt(
             "source": "facts.exact_output_values",
             "fields": copy_fields,
             "rule": (
-                "숫자, 단위, 시간, 원인 후보 문구, 재실/부재 주의 문구는 "
+                "숫자, 단위, 시간, 원인 후보 문구, 재실/부재 주의 문구, 안전 알림 문구는 "
                 "이 필드의 문자열을 그대로 복사한다."
             ),
         },
@@ -168,6 +278,7 @@ def build_temperature_llm_prompt(
             occupancy_context=occupancy_context,
         ),
         "decision_boundary": _decision_boundary(cause_candidates, occupancy_context),
+        "safety_escalation_policy": safety_policy,
         "data_quality": _data_quality(detection, comparison_window),
         "context_events": context_events,
         "occupancy_context": occupancy_context or {"available": False},
@@ -176,12 +287,14 @@ def build_temperature_llm_prompt(
             cause_candidates,
             context_events,
             occupancy_context,
+            safety_policy,
         ),
         "small_llm_guidance": _small_llm_guidance(
             exact_values,
             copy_fields=copy_fields,
             narrative_plan=narrative_plan,
             occupancy_context=occupancy_context,
+            safety_policy=safety_policy,
         ),
         "reasoning_guardrails": [
             f"{basis_label} 밖 이탈은 모델 판정이며 원인을 확정하지 않는다.",
@@ -208,6 +321,15 @@ def build_temperature_llm_prompt(
                 "detector 내부 점수나 비율 표현을 쓰지 않고 "
                 "temperature_deviation과 segment_evidence_summary의 °C 표현만 사용한다."
             ),
+            (
+                "재실 중 방해 최소화는 기본 원칙이지만 안전 위험 가능성이 있으면 "
+                "즉시 알림/현장 확인이 우선이다."
+            ),
+            (
+                "화재는 확정 원인으로 쓰지 않는다. 화재/연기/과열 같은 명시적 단서나 "
+                "실내 온도로 보기 어려운 극단적 고온이 있을 때만 '가능성을 배제할 수 없음' "
+                "수준으로 표현한다."
+            ),
         ],
     }
     return {
@@ -217,8 +339,11 @@ def build_temperature_llm_prompt(
             "Use only the supplied facts. Separate observed temperature, model judgment, "
             "and candidate causes. Copy exact_output_values verbatim for numbers, units, "
             "times, ranges, labels, cause candidates, and occupancy attention. Use occupancy "
-            "only as user attention/notification context, never as a root cause. Do not invent "
-            "root causes, sensors, timestamps, thresholds, actions, or safety claims."
+            "only as user attention/notification context, never as a root cause. Apply "
+            "safety_escalation_policy: if supplied facts support possible fire, smoke, "
+            "overheating, or an urgent safety risk, immediate notification/checking outranks "
+            "disturbance minimization. Do not invent root causes, sensors, timestamps, "
+            "thresholds, actions, or confirmed safety claims."
         ),
         "user": {
             "instruction": (
@@ -227,6 +352,9 @@ def build_temperature_llm_prompt(
                 f"2문장은 이상 구간 수, 구간별 요약, {basis_label} 기준 이탈 온도를 말한다. "
                 "마지막 문장은 입력 context와 원인 후보를 확정하지 않고 후보 해석으로만 말한다. "
                 "재실/부재 정보가 있으면 원인이 아니라 사용자 주의/알림 맥락으로만 활용하라. "
+                "다만 safety_escalation_policy가 routine이 아니면 사용자 방해 최소화보다 "
+                "즉시 알림과 현장 확인을 우선순위로 설명하라. 화재는 확정하지 말고 "
+                "가능성을 배제하지 않는 수준으로만 표현하라. "
                 "숫자, 단위, 시간, 구간, 원인 후보는 exact_output_values 문자열을 그대로 복사하라. "
                 "ISO timestamp, JSON field name, backend/model metadata는 출력하지 말라."
             ),
@@ -256,6 +384,7 @@ def _exact_output_values(
     comparison_window: dict[str, Any],
     cause_candidates: list[dict[str, Any]],
     occupancy_context: dict[str, Any] | None,
+    safety_policy: dict[str, Any],
 ) -> dict[str, str]:
     if representative:
         observed = _format_celsius(representative.get("actual_c"))
@@ -295,7 +424,8 @@ def _exact_output_values(
         "cause_candidate": str(first_cause.get("candidate") or "원인 후보 없음"),
         "cause_certainty": _certainty_text(first_cause.get("certainty")),
         "occupancy_state": _occupancy_state_text(occupancy_context),
-        "occupancy_attention": _occupancy_attention_text(occupancy_context),
+        "occupancy_attention": _occupancy_attention_text(occupancy_context, safety_policy),
+        "safety_escalation": _safety_escalation_text(safety_policy),
     }
 
 
@@ -306,7 +436,9 @@ def _narrative_plan(
     context_events: list[dict[str, Any]],
     cause_candidates: list[dict[str, Any]],
     occupancy_context: dict[str, Any] | None,
+    safety_policy: dict[str, Any],
 ) -> dict[str, Any]:
+    safety_level = str(safety_policy.get("level") or "routine")
     if occupancy_context and context_events:
         context_role = (
             "입력 context는 원인 후보로만 제시하고, 재실/부재 정보는 "
@@ -333,6 +465,12 @@ def _narrative_plan(
     ]
     if occupancy_context:
         context_candidate_fields.extend(["occupancy_state", "occupancy_attention"])
+    if safety_level != "routine":
+        context_candidate_fields.append("safety_escalation")
+        context_role = (
+            f"{context_role}. 안전 위험 가능성이 있으면 재실 방해 최소화보다 "
+            "즉시 알림/현장 확인을 우선한다"
+        )
     return {
         "goal": "관측 사실, 모델 판정, 원인 후보를 분리한 짧은 운영자 설명",
         "sentence_order": [
@@ -564,17 +702,32 @@ def _operator_next_steps(
     cause_candidates: list[dict[str, Any]],
     context_events: list[dict[str, Any]],
     occupancy_context: dict[str, Any] | None,
+    safety_policy: dict[str, Any],
 ) -> list[dict[str, str]]:
-    if context_events:
+    safety_level = str(safety_policy.get("level") or "routine")
+    if safety_level != "routine":
         steps = [
-            ("입력 이벤트 확인", "입력 이벤트와 대표 이상 시점의 시간 관계를 대조한다."),
-            ("센서 주변 확인", "입력 이벤트가 센서 주변 환경에 준 영향을 확인한다."),
+            (
+                "안전 알림",
+                "안전 위험 가능성을 배제하지 않고 즉시 알림과 현장 확인을 우선한다.",
+            )
         ]
     else:
-        steps = [
-            ("반복 발생 확인", "같은 시간대나 같은 센서에서 반복 이탈이 있는지 확인한다."),
-            ("센서 주변 확인", "센서 주변 열원/냉원/설치 위치 변화를 확인한다."),
-        ]
+        steps = []
+    if context_events:
+        steps.extend(
+            [
+                ("입력 이벤트 확인", "입력 이벤트와 대표 이상 시점의 시간 관계를 대조한다."),
+                ("센서 주변 확인", "입력 이벤트가 센서 주변 환경에 준 영향을 확인한다."),
+            ]
+        )
+    else:
+        steps.extend(
+            [
+                ("반복 발생 확인", "같은 시간대나 같은 센서에서 반복 이탈이 있는지 확인한다."),
+                ("센서 주변 확인", "센서 주변 열원/냉원/설치 위치 변화를 확인한다."),
+            ]
+        )
     if occupancy_context:
         steps.insert(1, _occupancy_next_step(occupancy_context))
     if context_events:
@@ -588,6 +741,7 @@ def _small_llm_guidance(
     copy_fields: list[str],
     narrative_plan: dict[str, Any],
     occupancy_context: dict[str, Any] | None,
+    safety_policy: dict[str, Any],
 ) -> dict[str, Any]:
     writing_hints = [
         "narrative_plan.sentence_order를 따르되 문장 골격은 자연스럽게 작성한다.",
@@ -613,6 +767,17 @@ def _small_llm_guidance(
         )
         validation_checklist.append(
             "occupancy_attention은 원인 단정 없이 사용자 주의/알림 맥락으로만 표현해야 한다."
+        )
+    if str(safety_policy.get("level") or "routine") != "routine":
+        writing_hints.insert(
+            3,
+            (
+                "안전 위험 가능성이 있으면 재실 중 방해 최소화보다 즉시 알림과 현장 확인을 "
+                "우선한다. 단, 화재는 확정하지 않고 가능성으로만 말한다."
+            ),
+        )
+        validation_checklist.append(
+            "safety_escalation은 확정 원인이 아니라 안전 우선 확인 맥락으로 표현해야 한다."
         )
     return {
         "copy_verbatim_from": "facts.exact_output_values",
@@ -1097,10 +1262,29 @@ def _occupancy_state_text(occupancy_context: dict[str, Any] | None) -> str:
     return "".join(pieces)
 
 
-def _occupancy_attention_text(occupancy_context: dict[str, Any] | None) -> str:
+def _occupancy_attention_text(
+    occupancy_context: dict[str, Any] | None,
+    safety_policy: dict[str, Any] | None = None,
+) -> str:
     if not occupancy_context:
         return "없음"
+    safety_level = str((safety_policy or {}).get("level") or "routine")
     state = str(occupancy_context.get("state") or "mixed")
+    if safety_level in {"immediate_safety_escalation", "safety_watch"}:
+        if state == "occupied":
+            return (
+                "재실 가능성이 높지만 안전 위험 가능성을 배제할 수 없어 "
+                "즉시 알림과 현장 확인을 우선하도록 안내합니다."
+            )
+        if state == "unoccupied":
+            return (
+                "비재실 가능성이 높지만 안전 위험 가능성을 배제할 수 없어 "
+                "즉시 원격 알림과 실내 상태 확인을 우선하도록 안내합니다."
+            )
+        return (
+            "재실/부재가 혼재되어도 안전 위험 가능성이 있으면 즉시 알림과 "
+            "현장 확인을 우선하도록 안내합니다."
+        )
     if state == "occupied":
         return (
             "재실 가능성이 높아 사용자 방해를 최소화하면서 체감 온도 변화와 "
@@ -1304,6 +1488,11 @@ def _context_event_candidate(
         event_text = "입력 이벤트"
     direction = _direction_label(str(representative.get("direction"))) if representative else ""
     lower_event = event_text.lower()
+    if any(term in lower_event or term in event_text for term in _SAFETY_CONTEXT_TERMS):
+        return (
+            f"{event_text} 시점과 온도 변화가 겹쳐 "
+            "화재나 과열 가능성을 배제하지 않고 우선 확인할 안전 관련 후보입니다."
+        )
     if "에어컨" in event_text or "aircon" in lower_event or "냉방" in event_text:
         if direction == "하락":
             return (
