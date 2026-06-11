@@ -746,7 +746,8 @@ def _temperature_segment_occupancy_guidance(
         preferred_sentence = (
             (
                 safety_sentence
-                if phase == "start" and safety_level in {"immediate_safety_escalation", "safety_watch"}
+                if phase == "start"
+                and safety_level in {"immediate_safety_escalation", "safety_watch"}
                 else "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
             )
             if phase == "start"
@@ -767,14 +768,19 @@ def _temperature_segment_occupancy_guidance(
                 "실제 알림 전송 여부가 payload에 없으면 '알림을 보냅니다'로 확정하지 말고 "
                 "'알림 전송 대상' 또는 '원격 알림 우선'으로 표현한다."
             ),
-            "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
+            "subject_rule": (
+                "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다."
+            ),
             "safety_override": safety_policy,
             "phase_note": (
                 (
                     "새 이상 감지 시 안전 위험 가능성이 있으면 즉시 알림 및 현장 확인을 우선하고, "
                     "화재는 가능성으로만 표현한다."
                     if safety_level != "routine"
-                    else "새 이상 감지 시 원격 알림 및 실내 상태 점검을 우선적으로 수행한다고 언급한다."
+                    else (
+                        "새 이상 감지 시 원격 알림 및 실내 상태 점검을 "
+                        "우선적으로 수행한다고 언급한다."
+                    )
                 )
                 if phase == "start"
                 else "구간 종료 후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 언급한다."
@@ -826,14 +832,19 @@ def _temperature_segment_occupancy_guidance(
             "notification_rule": (
                 "실제 알림 전송 여부가 payload에 없으면 '알림을 보냅니다'로 확정하지 않는다."
             ),
-            "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
+            "subject_rule": (
+                "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다."
+            ),
             "safety_override": safety_policy,
             "phase_note": (
                 (
                     "새 이상 감지 시 안전 위험 가능성이 있으면 사용자 방해 최소화보다 "
                     "즉시 알림 및 현장 확인을 우선하고, 화재는 가능성으로만 표현한다."
                     if safety_level != "routine"
-                    else "새 이상 감지 시 사용자 호출이나 알림을 단정하지 말고 방해를 최소화한 확인을 언급한다."
+                    else (
+                        "새 이상 감지 시 사용자 호출이나 알림을 단정하지 말고 "
+                        "방해를 최소화한 확인을 언급한다."
+                    )
                 )
                 if phase == "start"
                 else "구간 종료 후 사용자 체감 불편 여부와 조치 이력을 확인하도록 언급한다."

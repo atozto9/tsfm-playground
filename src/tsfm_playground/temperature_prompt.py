@@ -92,7 +92,11 @@ def _temperature_safety_escalation_policy(
     representative: dict[str, Any] | None,
     context_events: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    direction = _direction_label(str(representative.get("direction") or "")) if representative else ""
+    direction = (
+        _direction_label(str(representative.get("direction") or ""))
+        if representative
+        else ""
+    )
     has_safety_signal = _context_events_contain_safety_signal(context_events)
     if has_safety_signal:
         return {
@@ -1305,7 +1309,8 @@ def _occupancy_next_step(occupancy_context: dict[str, Any]) -> tuple[str, str]:
     if state == "occupied":
         return (
             "재실 사용자 확인",
-            "재실 가능성이 높으므로 사용자 방해를 최소화하면서 체감 온도 변화와 불편 여부를 확인한다.",
+            "재실 가능성이 높으므로 사용자 방해를 최소화하면서 "
+            "체감 온도 변화와 불편 여부를 확인한다.",
         )
     if state == "unoccupied":
         return ("부재 상태 알림", "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인한다.")

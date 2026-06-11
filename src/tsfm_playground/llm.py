@@ -250,7 +250,11 @@ class FakeTextGenerator:
         )
         safety_text = (
             f" {safety_escalation}"
-            if safety_escalation and safety_escalation != "없음" and safety_escalation not in attention_text
+            if (
+                safety_escalation
+                and safety_escalation != "없음"
+                and safety_escalation not in attention_text
+            )
             else ""
         )
         return (

@@ -299,7 +299,10 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "withPowerRangeTariffPeriod" in resp.text
     assert "function shouldHideUsecaseLowerPanes(usecaseId)" in resp.text
     assert 'return usecaseId === "temperature_anomaly";' in resp.text
-    assert 'usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly"' not in resp.text
+    assert (
+        'usecaseId === "power_tax_forecast" || usecaseId === "temperature_anomaly"'
+        not in resp.text
+    )
     assert "function shouldShowLowerPanesReveal(usecaseId)" in resp.text
     assert "function hideUsecaseLowerPanesForRun(usecaseId)" in resp.text
     assert "hideUsecaseLowerPanesForRun(usecase.id);" in resp.text
@@ -320,7 +323,10 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert (
         "POWER_DEMO_CONTEXT_START = POWER_DEMO_CONTEXT_END - POWER_DEMO_CONTEXT_LENGTH" in resp.text
     )
-    assert 'initialDemoMode() === "power_real" && activeUsecase()?.id === "power_tax_forecast"' in resp.text
+    assert (
+        'initialDemoMode() === "power_real" && activeUsecase()?.id === "power_tax_forecast"'
+        in resp.text
+    )
     assert "loadUsecaseDemo();" in resp.text
     assert "POWER_DEMO_HORIZON = 15" in resp.text
     assert "POWER_DEMO_TARGET_START = POWER_DEMO_CONTEXT_END - 1" in resp.text
@@ -364,7 +370,10 @@ def test_app_js_masks_power_text_until_llm_output(client):
     assert "&& !state.usecaseLiveDescription" in resp.text
     assert "&& !usecaseHasLlmResult(response)" in resp.text
     assert "function usecaseDisplayDescription(response)" in resp.text
-    assert "renderUsecaseDescription(description, usecaseDisplayDescription(response));" in resp.text
+    assert (
+        "renderUsecaseDescription(description, usecaseDisplayDescription(response));"
+        in resp.text
+    )
     assert 'usecaseLlmStageText(state.lastUsecaseResponse, "Usecase ready")' in resp.text
 
 
@@ -690,7 +699,11 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "function temperatureSegmentDescriptionKey(trigger)" in resp.text
     assert "function resumeTemperaturePlaybackAfterSegmentDescription(key)" in resp.text
     assert "resumeTemperaturePlaybackAfterSegmentDescription(key);" in resp.text
-    assert "pb.resumeAfterSegmentDescriptionKey = temperatureSegmentDescriptionKey(transition.trigger);" in resp.text
+    assert (
+        "pb.resumeAfterSegmentDescriptionKey = "
+        "temperatureSegmentDescriptionKey(transition.trigger);"
+        in resp.text
+    )
     assert 'pb.resumeAfterSegmentDescriptionKey = "";' in resp.text
     assert "segment_llm_delta" in resp.text
     assert "segment_llm_done" in resp.text
@@ -749,7 +762,8 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "function temperatureSegmentOccupancyContext(segment, phase = \"end\")" in resp.text
     assert "occupancyProbabilityTargetSummary(startIndex, endIndex + 1)" in resp.text
     assert (
-        "const occupancyContext = temperatureSegmentOccupancyContext(trigger.segment, trigger.phase);"
+        "const occupancyContext = "
+        "temperatureSegmentOccupancyContext(trigger.segment, trigger.phase);"
         in resp.text
     )
     assert "pb.temperatureContext?.paired_occupancy_probability || null" not in resp.text
@@ -1047,10 +1061,16 @@ def test_temperature_usecase_reference_layout_css(client):
     assert "--temperature-band-fill: rgba(79, 178, 134, 0.32);" in resp.text
     assert "fill: var(--temperature-band-fill);" in resp.text
     assert "stroke: var(--temperature-band-border);" in resp.text
-    assert ".temperature-anomaly-graph-compact .temperature-anomaly-band {\n  opacity: 0.82;" in resp.text
+    assert (
+        ".temperature-anomaly-graph-compact .temperature-anomaly-band {\n  opacity: 0.82;"
+        in resp.text
+    )
     assert ".temperature-anomaly-range.usecase-status-critical" not in resp.text
     assert ".temperature-anomaly-line {\n  stroke: var(--err);" in resp.text
-    assert ".temperature-anomaly-dot {\n  fill: var(--panel-bg);\n  stroke: var(--err);" in resp.text
+    assert (
+        ".temperature-anomaly-dot {\n  fill: var(--panel-bg);\n  stroke: var(--err);"
+        in resp.text
+    )
     assert (
         ".temperature-anomaly-graph-compact.is-alert .temperature-compact-now-dot {\n"
         "  stroke: var(--err);"
