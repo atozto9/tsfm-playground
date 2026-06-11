@@ -164,16 +164,22 @@ def _delta_frame(y_state, door, y_event, mode, combo_noise, rng):
     )
 
 
-def _sensor_frame(unix, y_state, door, rng):
-    """Synthetic per-capability input signals correlated with occupancy (for the sensor panel)."""
+def _sensor_frame(unix, y_state, door, rng, sensors=None):
+    """Synthetic per-DEVICE input signals correlated with occupancy (for the sensor panel).
+
+    One column per device (motion_1, motion_2, ..., contact_1, ...) matching the SENSORS
+    config so the UI device-toggle rows render correctly. Devices within the same
+    capability share the same base signal; the column naming follows the
+    ``<capability>_<ordinal>`` convention the rest of the pipeline expects.
+    """
     n = len(unix)
     occ = y_state.astype(float)
     dt = pd.to_datetime(unix, unit="s")
     tod = np.sin((dt.hour.to_numpy() + dt.minute.to_numpy() / 60.0) * 2 * np.pi / 24.0)
     power = np.clip(occ * 1.8 + 0.3 + rng.normal(0, 0.15, n), 0.0, None)
-    return pd.DataFrame(
-        {
-            "timestamp_unix": unix.astype("int64"),
+    # per-capability base signals - state caps (contact, switch) are clean binary so rising edges
+    # land exactly on door rows; analog caps keep their natural variation.
+    cap_signals = {
             "motion": np.clip(occ * 0.7 + door * 0.3 + rng.normal(0, 0.08, n), 0.0, 1.0),
             "contact": np.clip(door + rng.normal(0, 0.02, n), 0.0, 1.0),
             "temperature": 21.0 + occ * 1.5 + tod * 2.0 + rng.normal(0, 0.2, n),
@@ -181,8 +187,13 @@ def _sensor_frame(unix, y_state, door, rng):
             "energy": np.cumsum(power) * STEP_SECONDS / 3600.0,
             "humidity": 45.0 + occ * 5.0 + rng.normal(0, 1.0, n),
             "switch": (occ + rng.normal(0, 0.1, n) > 0.6).astype(float),
-        }
-    )
+    }
+    cols: dict[str, np.ndarray] = {"timestamp_unix": unix.astype("int64")}
+    for s in sensors or SENSORS:
+        base_signal = cap_signals.get(s.capability)
+        for di in range(s.device_count):
+            cols[f"{s.capability}_{di + 1}"] = base_signal
+    return pd.DataFrame(cols)
 
 
 
@@ -462,16 +473,12 @@ def main(argv: list[str] | None = None) -> None:
         predictions_source = "gt_proxy_placeholder"  # no model -- p_occupy is a GT proxy
     else:
         y_state, door, y_event = _ground_truth(unix, np.random.default_rng(args.seed))
-        sensor_df = _sensor_frame(unix, y_state, door, np.random.default_rng(args.seed + 1))
+        sensor_df = _sensor_frame(unix, y_state, door, np.random.default_rng(args.seed + 1), sensors_eff)
     save_shared_timeline(_timeline_frame(unix, y_state, door, y_event), out / "timeline.parquet")
     save_sensor_frame(sensor_df, out / "sensors.parquet")
     sensor_stats = {
-        s.capability: {
-            "min": float(sensor_df[s.capability].min()),
-            "max": float(sensor_df[s.capability].max()),
-        }
-        for s in sensors_eff
-        if s.capability in sensor_df.columns
+        c: {"min": float(sensor_df[s.capability].min()), "max": float(sensor_df[s.capability].max())}
+        for c in sensor_df.columns if c != "timestamp_unix"
     }
 
     combos = _combos(args.combos)
@@ -486,6 +493,11 @@ def main(argv: list[str] | None = None) -> None:
             save_delta_frame(delta, out / f"deltas_{mode}_{ck}.parquet", dtype=args.quantize)
             written += 1
 
+    # Build per-device -> capability type_id map (motion_1 -> 0, contact_1 -> 1, ...)
+    device_capability: dict[str, int] = {}
+    for s in sensors_eff:
+        for di in range(s.device_count):
+            device_capability[f"{s.capability}_{di + 1}"] = s.type_id
     write_meta(
         out / "meta.json",
         house_id=HOUSE_ID,
@@ -499,6 +511,7 @@ def main(argv: list[str] | None = None) -> None:
         has_sensors=True,
         predictions_source=predictions_source,
         sensor_stats=sensor_stats,
+        sensor_device_map=device_capability,
     )
     print(
         f"wrote timeline + sensors + {written} deltas + meta.json to {out} "
