@@ -281,6 +281,15 @@ def test_app_js_embeds_recent_kepco_power_demo(client):
     assert "function hideUsecaseLowerPanesForRun(usecaseId)" in resp.text
     assert "hideUsecaseLowerPanesForRun(usecase.id);" in resp.text
     assert "state.lowerPanesHidden = true;" in resp.text
+    assert (
+        "state.activeUsecaseId = usecaseId;\n"
+        "  state.lastUsecaseResponse = null;\n"
+        "  state.lowerPanesHidden = false;"
+    ) in resp.text
+    assert (
+        "const demo = usecaseDemoConfig(usecase ? usecase.id : \"\");\n"
+        "  state.lowerPanesHidden = false;"
+    ) in resp.text
     assert "function revealLowerPanes()" in resp.text
     assert "daysInCalendarMonth" in resp.text
     assert "POWER_DEMO_CONTEXT_LENGTH = 150" in resp.text

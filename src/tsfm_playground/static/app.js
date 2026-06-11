@@ -4273,6 +4273,7 @@ function selectTemperatureAnomalyDefault(usecase) {
     return;
   }
   setTemperatureAnomalyView("realtime");
+  revealLowerPanes();
 }
 
 function renderUsecaseCardModes(usecase) {
@@ -4298,6 +4299,7 @@ function renderUsecaseCardModes(usecase) {
         return;
       }
       setTemperatureAnomalyView(view);
+      revealLowerPanes();
     });
     const title = document.createElement("span");
     title.className = "usecase-card-mode-name";
@@ -10763,6 +10765,7 @@ function activateUsecase(usecaseId, options = {}) {
   if (!usecaseId) return;
   state.activeUsecaseId = usecaseId;
   state.lastUsecaseResponse = null;
+  state.lowerPanesHidden = false;
   if (options.loadDemo) {
     loadUsecaseDemo();
     return;
@@ -10947,6 +10950,7 @@ function usecaseDemoConfig(usecaseId) {
 function loadUsecaseDemo() {
   const usecase = activeUsecase();
   const demo = usecaseDemoConfig(usecase ? usecase.id : "");
+  state.lowerPanesHidden = false;
   state.series = demo.series.map((definition) => ({
     id: state.nextSeriesId++,
     name: definition.name,
