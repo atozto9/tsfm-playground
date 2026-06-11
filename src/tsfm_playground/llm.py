@@ -267,10 +267,10 @@ class FakeTextGenerator:
         state_label = guidance.get("state_label")
         if state_label == "비재실 가능성 높음":
             note = (
-                "비재실 상태에서 이어진 구간이므로 실내 상태 기록과 "
-                "장시간 방치 여부를 후속 점검합니다."
+                "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
+                "장시간 방치 여부를 후속 점검으로 확인합니다."
                 if exact.get("phase") == "end"
-                else "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인합니다."
+                else "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
             )
         elif state_label == "재실 가능성 높음":
             note = (

@@ -575,12 +575,22 @@ def _temperature_segment_occupancy_guidance(
     if not attention or attention == "없음":
         return None
     if state_key == "unoccupied" or (not state_key and "비재실" in state):
+        preferred_sentence = (
+            "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
+            if phase == "start"
+            else (
+                "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
+                "장시간 방치 여부를 후속 점검으로 확인합니다."
+            )
+        )
         return {
             "state_label": "비재실 가능성 높음",
             "state_scope": "이 이상온도 구간/이벤트 시점 기준",
             "state_sentence": "이 이상온도 구간 당시에는 비재실 가능성이 높았습니다.",
+            "preferred_sentence": preferred_sentence,
+            "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
             "phase_note": (
-                "새 이상 감지 시 원격 알림 확인과 실내 상태 점검을 우선 언급한다."
+                "새 이상 감지 시 원격 알림 및 실내 상태 점검을 우선적으로 수행한다고 언급한다."
                 if phase == "start"
                 else "구간 종료 후 실내 상태 기록과 장시간 방치 여부를 후속 점검으로 언급한다."
             ),
@@ -595,6 +605,11 @@ def _temperature_segment_occupancy_guidance(
                 "재실/부재 혼재",
                 "재실과 부재가 혼재",
                 "혼재",
+                "이상 온도는 비재실",
+                "이상온도는 비재실",
+                "온도는 비재실",
+                "이상 온도가 비재실",
+                "이상온도가 비재실",
             ],
             "style": (
                 "감지와 종료에서 같은 문장을 반복하지 말고 "
@@ -603,10 +618,17 @@ def _temperature_segment_occupancy_guidance(
             ),
         }
     if state_key == "occupied" or (not state_key and "재실" in state and "비재실" not in state):
+        preferred_sentence = (
+            "재실 가능성이 높아 사용자의 체감 불편 여부를 우선적으로 확인합니다."
+            if phase == "start"
+            else "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
+        )
         return {
             "state_label": "재실 가능성 높음",
             "state_scope": "이 이상온도 구간/이벤트 시점 기준",
             "state_sentence": "이 이상온도 구간 당시에는 재실 가능성이 높았습니다.",
+            "preferred_sentence": preferred_sentence,
+            "subject_rule": "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다.",
             "phase_note": (
                 "새 이상 감지 시 사용자가 느낄 수 있는 불편과 즉시 확인 필요성을 언급한다."
                 if phase == "start"
@@ -621,6 +643,9 @@ def _temperature_segment_occupancy_guidance(
                 "현재 커서",
                 "커서 상태",
                 "비재실 가능성이 높",
+                "이상 온도는 재실",
+                "이상온도는 재실",
+                "온도는 재실",
             ],
             "style": (
                 "감지와 종료에서 같은 문장을 반복하지 말고 "
@@ -655,10 +680,10 @@ def _temperature_segment_occupancy_note(
     state = str(guidance.get("state_label") or "")
     if state == "비재실 가능성 높음":
         if phase == "start":
-            return "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인합니다."
+            return "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
         return (
-            "비재실 상태에서 이어진 구간이므로 실내 상태 기록과 "
-            "장시간 방치 여부를 후속 점검합니다."
+            "이 구간 내 비재실 가능성이 높았으며, 이후 실내 상태 기록과 "
+            "장시간 방치 여부를 후속 점검으로 확인합니다."
         )
     if state == "재실 가능성 높음":
         if phase == "start":
