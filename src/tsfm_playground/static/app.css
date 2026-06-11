@@ -24,6 +24,8 @@
   --chart-band: rgba(79, 178, 134, 0.18);
   --chart-grid: #dbe3ee;
   --gt-line: #a46513;
+  --temperature-band-fill: rgba(79, 178, 134, 0.32);
+  --temperature-band-border: rgba(35, 138, 87, 0.58);
   --temperature-actual-line: #273244;
   --temperature-anomaly-fill: rgba(220, 65, 78, 0.14);
   --temperature-anomaly-fill-critical: rgba(220, 65, 78, 0.22);
@@ -1199,6 +1201,37 @@ textarea {
   overflow: visible;
 }
 
+.temperature-compact-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.temperature-compact-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.temperature-compact-legend-swatch {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid currentColor;
+}
+
+.temperature-compact-legend-prob {
+  color: var(--ok);
+}
+
 .temperature-anomaly-graph-compact svg {
   min-height: 0;
 }
@@ -1239,7 +1272,7 @@ textarea {
 }
 
 .temperature-anomaly-graph-compact .temperature-anomaly-band {
-  opacity: 0.62;
+  opacity: 0.82;
 }
 
 .temperature-anomaly-graph-compact .temperature-anomaly-actual,
@@ -1358,8 +1391,10 @@ textarea {
 }
 
 .temperature-anomaly-band {
-  fill: var(--chart-band);
-  stroke: none;
+  fill: var(--temperature-band-fill);
+  stroke: var(--temperature-band-border);
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
 }
 
 .temperature-anomaly-range {
@@ -1947,8 +1982,8 @@ textarea {
 .temperature-anomaly-swatch.temperature-anomaly-band {
   width: 14px;
   height: 8px;
-  border: 1px solid color-mix(in srgb, var(--ok) 55%, var(--border));
-  background: var(--chart-band);
+  border: 1px solid var(--temperature-band-border);
+  background: var(--temperature-band-fill);
 }
 
 .temperature-anomaly-swatch.temperature-anomaly-actual {

@@ -190,6 +190,9 @@ def test_app_css_preserves_hidden_controls(client):
     )
     assert ".temperature-compact-flow-head {\n  display: flex;" in resp.text
     assert ".temperature-compact-flow-spark {\n  display: block;" in resp.text
+    assert ".temperature-compact-legend {\n  display: flex;" in resp.text
+    assert ".temperature-compact-legend-prob {\n  color: var(--ok);" in resp.text
+    assert ".temperature-compact-legend-gt" not in resp.text
     assert ".temperature-compact-axis-label {\n  fill: var(--muted);" in resp.text
     assert ".temperature-compact-lane-bg {\n  fill:" in resp.text
     assert "temperature-compact-bound" not in resp.text
@@ -581,6 +584,9 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "월말 계산 --" in resp.text
     assert "월말 ${formatKwh(usage.projected_month_kwh)}" in resp.text
     assert "temperatureSegmentObservedRange" in resp.text
+    assert "function temperatureBandLegendLabel(assessment)" in resp.text
+    assert "예측 범위" in resp.text
+    assert "temperatureBandLabel(assessment, { includeQuantiles: true })" in resp.text
     assert "forecast_progress" in resp.text
     assert "이상 탐지 진행 중" in resp.text
     assert "temperatureSegmentDeviationText" in resp.text
@@ -720,6 +726,11 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert "temperature-compact-flow-current" in resp.text
     assert "temperature-compact-now-dot" in resp.text
     assert "temperature-compact-segment-span" in resp.text
+    assert "renderTemperatureCompactLegend" in resp.text
+    assert "root.append(head, renderTemperatureCompactLegend([" in resp.text
+    assert "예측 범위" in resp.text
+    assert "재실 확률" in resp.text
+    assert "정답 재실" not in resp.text
     assert "renderTemperatureOccupancyProbabilityGraph" in resp.text
     assert "updateTemperatureOccupancyGraphFrame" in resp.text
     assert "temperature-occupancy-graph" in resp.text
@@ -991,6 +1002,10 @@ def test_temperature_usecase_reference_layout_css(client):
     assert ".temperature-summary-row" in resp.text
     assert ".temperature-input-event-lane-bg" in resp.text
     assert ".temperature-input-event-caption" in resp.text
+    assert "--temperature-band-fill: rgba(79, 178, 134, 0.32);" in resp.text
+    assert "fill: var(--temperature-band-fill);" in resp.text
+    assert "stroke: var(--temperature-band-border);" in resp.text
+    assert ".temperature-anomaly-graph-compact .temperature-anomaly-band {\n  opacity: 0.82;" in resp.text
     assert ".temperature-anomaly-swatch.temperature-anomaly-event" in resp.text
     assert ".temperature-input-events-panel" not in resp.text
     assert ".temperature-usecase-result-ready .temperature-anomaly-graph svg" in resp.text

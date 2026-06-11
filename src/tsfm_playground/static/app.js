@@ -4670,6 +4670,13 @@ function temperatureBandLabel(assessment, { includeQuantiles = false } = {}) {
   return includeQuantiles ? `${label}(${quantileLabel})` : label;
 }
 
+function temperatureBandLegendLabel(assessment) {
+  const bandName = temperatureAssessmentUsesForecast(assessment)
+    ? "예측 범위"
+    : "정상 기준 범위";
+  return `${bandName} · ${temperatureBandLabel(assessment, { includeQuantiles: true })}`;
+}
+
 function temperatureAssessmentUsesForecast(assessment) {
   return assessment?.method === "rolling_forecast_quantile_band";
 }
@@ -5050,6 +5057,22 @@ function appendTemperatureCompactAxisLabels(svg, chart, box) {
   svg.append(top, bottom);
 }
 
+function renderTemperatureCompactLegend(items) {
+  const legend = document.createElement("div");
+  legend.className = "temperature-compact-legend";
+  items.forEach(([swatchClass, text]) => {
+    const item = document.createElement("span");
+    item.className = "temperature-compact-legend-item";
+    const swatch = document.createElement("span");
+    swatch.className = swatchClass;
+    const label = document.createElement("span");
+    label.textContent = text;
+    item.append(swatch, label);
+    legend.appendChild(item);
+  });
+  return legend;
+}
+
 function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
   const root = document.createElement("div");
   root.className = "temperature-anomaly-graph temperature-anomaly-graph-compact";
@@ -5079,7 +5102,7 @@ function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
     viewBox: `0 0 ${TEMPERATURE_COMPACT_VIEWBOX.width} ${TEMPERATURE_COMPACT_VIEWBOX.height}`,
     preserveAspectRatio: "none",
     role: "img",
-    "aria-label": "온도 실측, 정상 범위, 누적 이상온도 구간",
+    "aria-label": "온도 실측, 예측 범위, 누적 이상온도 구간",
   });
   const box = TEMPERATURE_COMPACT_BOX;
   svg.appendChild(svgNode("rect", {
@@ -5135,7 +5158,11 @@ function renderTemperatureCompactPlaybackGraph(chart, options = {}) {
       visibility: "hidden",
     }));
   }
-  root.append(head, svg);
+  root.append(head, renderTemperatureCompactLegend([
+    ["temperature-anomaly-swatch temperature-anomaly-band", "예측 범위"],
+    ["temperature-anomaly-swatch temperature-anomaly-actual", "실측"],
+    ["temperature-anomaly-swatch temperature-anomaly-range", "이상 구간"],
+  ]), svg);
   return root;
 }
 
@@ -5192,7 +5219,7 @@ function renderOccupancyProbabilityGtSpans(layer, visible, frame, box) {
       rx: 2,
     });
     const title = svgNode("title");
-    title.textContent = "정답 재실 구간";
+    title.textContent = "재실 구간";
     rect.appendChild(title);
     layer.appendChild(rect);
     runStart = null;
@@ -5304,7 +5331,7 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
     viewBox: `0 0 ${TEMPERATURE_COMPACT_VIEWBOX.width} ${TEMPERATURE_COMPACT_VIEWBOX.height}`,
     preserveAspectRatio: "none",
     role: "img",
-    "aria-label": "재실 확률, 정답 재실 구간, 출입 이벤트",
+    "aria-label": "재실 확률, 재실 구간, 출입 이벤트",
   });
   const box = OCCUPANCY_COMPACT_BOX;
   svg.appendChild(svgNode("rect", {
@@ -5345,7 +5372,9 @@ function renderTemperatureOccupancyProbabilityGraph(chart, options = {}) {
       y2: TEMPERATURE_COMPACT_VIEWBOX.height,
     }));
   }
-  root.append(head, svg);
+  root.append(head, svg, renderTemperatureCompactLegend([
+    ["temperature-compact-legend-swatch temperature-compact-legend-prob", "재실 확률"],
+  ]));
   return root;
 }
 
@@ -5700,7 +5729,7 @@ function renderTemperatureAnomalyGraph(assessment, chart = null, options = {}) {
   const legend = document.createElement("div");
   legend.className = "temperature-anomaly-legend";
   [
-    ["band", temperatureBandLabel(assessment)],
+    ["band", temperatureBandLegendLabel(assessment)],
     ["actual", "실측 온도"],
     ["median", temperatureAssessmentUsesForecast(assessment) ? "예측 중앙값" : "context 중앙값"],
     ["range", "이상 구간"],
