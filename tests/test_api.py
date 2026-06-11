@@ -77,7 +77,7 @@ def test_index_serves_forecast_workbench(client):
     assert resp.text.index('id="temperature-events-control"') < resp.text.index(
         'id="controls-title"'
     )
-    assert "TSFM Usecase Demo" in resp.text
+    assert "시계열 Foundation 모델(TSFM) Usecase Demo" in resp.text
     assert "Forecasting · Classification · Anomaly Detection" in resp.text
     assert 'class="runtime-menu usecase-runtime"' in resp.text
     assert 'class="runtime-summary-label">Engine' in resp.text
