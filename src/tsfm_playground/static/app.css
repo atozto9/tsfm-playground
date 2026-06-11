@@ -27,8 +27,7 @@
   --temperature-band-fill: rgba(79, 178, 134, 0.32);
   --temperature-band-border: rgba(35, 138, 87, 0.58);
   --temperature-actual-line: #273244;
-  --temperature-anomaly-fill: rgba(220, 65, 78, 0.14);
-  --temperature-anomaly-fill-critical: rgba(220, 65, 78, 0.22);
+  --temperature-anomaly-fill: rgba(220, 65, 78, 0.22);
   --temperature-anomaly-border: rgba(220, 65, 78, 0.42);
   --range-fill: rgba(40, 102, 204, 0.12);
   --range-border: rgba(40, 102, 204, 0.38);
@@ -1190,7 +1189,7 @@ textarea {
 
 .temperature-compact-flow-current.is-alert,
 .temperature-anomaly-graph-compact.is-alert .temperature-compact-flow-current {
-  color: var(--warn);
+  color: var(--err);
 }
 
 .temperature-compact-flow-spark {
@@ -1259,16 +1258,11 @@ textarea {
 }
 
 .temperature-compact-segment-span {
-  fill: color-mix(in srgb, var(--warn) 22%, transparent);
-  stroke: color-mix(in srgb, var(--warn) 70%, var(--temperature-anomaly-border));
+  fill: var(--temperature-anomaly-fill);
+  stroke: var(--err);
   stroke-width: 0.75;
   opacity: 0.92;
   vector-effect: non-scaling-stroke;
-}
-
-.temperature-compact-segment-span.usecase-status-critical {
-  fill: color-mix(in srgb, var(--err) 20%, transparent);
-  stroke: color-mix(in srgb, var(--err) 72%, var(--temperature-anomaly-border));
 }
 
 .temperature-anomaly-graph-compact .temperature-anomaly-band {
@@ -1309,7 +1303,7 @@ textarea {
 }
 
 .temperature-anomaly-graph-compact.is-alert .temperature-compact-now-dot {
-  stroke: var(--warn);
+  stroke: var(--err);
 }
 
 .temperature-occupancy-graph {
@@ -1384,10 +1378,6 @@ textarea {
   stroke-width: 1;
 }
 
-.temperature-anomaly-range.usecase-status-critical {
-  fill: var(--temperature-anomaly-fill-critical);
-}
-
 .temperature-anomaly-actual,
 .temperature-anomaly-median,
 .temperature-anomaly-line {
@@ -1410,19 +1400,14 @@ textarea {
 }
 
 .temperature-anomaly-line {
-  stroke: var(--warn);
+  stroke: var(--err);
   stroke-width: 3;
   opacity: 0.9;
 }
 
-.temperature-anomaly-line.usecase-status-critical,
-.temperature-anomaly-dot.usecase-status-critical {
-  stroke: var(--err);
-}
-
 .temperature-anomaly-dot {
   fill: var(--panel-bg);
-  stroke: var(--warn);
+  stroke: var(--err);
   stroke-width: 2.4;
 }
 
@@ -1667,8 +1652,8 @@ textarea {
 }
 
 .temperature-live-pill.is-alert {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--err);
+  background: color-mix(in srgb, var(--err) 16%, transparent);
 }
 
 .temperature-live-windows {
@@ -1980,7 +1965,7 @@ textarea {
   width: 14px;
   height: 8px;
   border: 1px solid var(--temperature-anomaly-border);
-  background: var(--temperature-anomaly-fill-critical);
+  background: var(--temperature-anomaly-fill);
 }
 
 .temperature-anomaly-swatch.temperature-anomaly-event {

@@ -198,9 +198,11 @@ def test_app_css_preserves_hidden_controls(client):
     assert "temperature-compact-bound" not in resp.text
     assert (
         ".temperature-compact-segment-span {\n"
-        "  fill: color-mix(in srgb, var(--warn) 22%, transparent);"
+        "  fill: var(--temperature-anomaly-fill);\n"
+        "  stroke: var(--err);"
         in resp.text
     )
+    assert ".temperature-compact-segment-span.usecase-status-critical" not in resp.text
     assert ".temperature-compact-window" not in resp.text
     assert ".temperature-compact-now-dot {\n  stroke: var(--accent-strong);" in resp.text
     assert ".temperature-live-windows {\n  display: grid;" in resp.text
@@ -1003,10 +1005,27 @@ def test_temperature_usecase_reference_layout_css(client):
     assert ".temperature-summary-row" in resp.text
     assert ".temperature-input-event-lane-bg" in resp.text
     assert ".temperature-input-event-caption" in resp.text
+    assert "--temperature-anomaly-fill: rgba(220, 65, 78, 0.22);" in resp.text
+    assert "--temperature-anomaly-fill-critical" not in resp.text
     assert "--temperature-band-fill: rgba(79, 178, 134, 0.32);" in resp.text
     assert "fill: var(--temperature-band-fill);" in resp.text
     assert "stroke: var(--temperature-band-border);" in resp.text
     assert ".temperature-anomaly-graph-compact .temperature-anomaly-band {\n  opacity: 0.82;" in resp.text
+    assert ".temperature-anomaly-range.usecase-status-critical" not in resp.text
+    assert ".temperature-anomaly-line {\n  stroke: var(--err);" in resp.text
+    assert ".temperature-anomaly-dot {\n  fill: var(--panel-bg);\n  stroke: var(--err);" in resp.text
+    assert (
+        ".temperature-anomaly-graph-compact.is-alert .temperature-compact-now-dot {\n"
+        "  stroke: var(--err);"
+        in resp.text
+    )
+    assert (
+        ".temperature-compact-flow-current.is-alert,\n"
+        ".temperature-anomaly-graph-compact.is-alert .temperature-compact-flow-current {\n"
+        "  color: var(--err);"
+        in resp.text
+    )
+    assert ".temperature-live-pill.is-alert {\n  color: var(--err);" in resp.text
     assert ".temperature-anomaly-swatch.temperature-anomaly-event" in resp.text
     assert ".temperature-input-events-panel" not in resp.text
     assert ".temperature-usecase-result-ready .temperature-anomaly-graph svg" in resp.text
