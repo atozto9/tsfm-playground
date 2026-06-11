@@ -386,6 +386,40 @@ def test_llm_manager_stream_emits_deltas_and_final_result():
     assert streamed_text == events[-1].text
 
 
+def test_prompt_text_includes_output_writing_guidance():
+    from tsfm_playground.llm import _prompt_text
+
+    text = _prompt_text(
+        {
+            "system": "system",
+            "user": {
+                "instruction": "instruction",
+                "facts": {
+                    "writing_guidance": {
+                        "avoid": ["전보식 요약", "fallback 템플릿 문장 그대로 복사"],
+                    },
+                },
+                "output_contract": {
+                    "must_include": ["08:57"],
+                    "must_not_include": ["JSON"],
+                    "writing_guidance": {
+                        "autonomy": "choose natural wording",
+                        "avoid_terse_summary": True,
+                    },
+                },
+            },
+        }
+    )
+
+    assert "Writing guidance:" in text
+    assert "choose natural wording" in text
+    assert "avoid_terse_summary" in text
+    assert "Style bans:" in text
+    assert "전보식 요약" in text
+    assert "Facts to preserve, not copy verbatim:" in text
+    assert "Required points:" not in text
+
+
 def test_llm_manager_logs_stream_fallback(caplog):
     GENERATORS["failing"] = FailingStreamGenerator
     try:

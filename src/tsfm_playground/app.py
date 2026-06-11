@@ -664,9 +664,9 @@ def _temperature_segment_llm_prompt(
     occupancy_guidance = _temperature_segment_occupancy_guidance(exact, body.phase)
     has_occupancy = occupancy_guidance is not None
     phase_purpose = (
-        "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 설명"
+        "새 이상 구간이 방금 시작되었음을 현재 시점 기준으로 운영자가 이해하도록 설명"
         if body.phase == "start"
-        else "방금 완료된 이상 구간을 누적 결과 기준으로 정리"
+        else "방금 완료된 이상 구간을 누적 결과와 후속 확인 맥락까지 정리"
     )
     prompt_exact = dict(exact)
     prompt_exact.pop("occupancy_state", None)
@@ -675,30 +675,30 @@ def _temperature_segment_llm_prompt(
         sentence_plan = [
             {
                 "role": "checkpoint",
-                "must_use_exact_fields": [
+                "fact_fields_to_preserve": [
                     "phase_label",
                     "time_range",
                     "observed_temperature",
                 ],
-                "purpose": "현재 재생 지점에서 새 이상 구간이 감지되었음을 설명",
+                "purpose": "현재 재생 지점에서 새 이상 구간이 감지되었음을 완성된 문장으로 설명",
             },
             {
                 "role": "evidence",
-                "must_use_exact_fields": [
+                "fact_fields_to_preserve": [
                     "reference_basis",
                     "temperature_deviation",
                 ],
-                "purpose": "기준 구간과 이탈 온도만 근거로 제시",
+                "purpose": "기준 구간과 이탈 온도를 운영 판단 근거로 자연스럽게 연결",
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": ["severity_reason"],
+                "fact_fields_to_preserve": ["severity_reason"],
                 "must_use_guidance": ["occupancy_guidance"] if has_occupancy else [],
                 "purpose": (
-                    "구간이 진행 중이므로 원인과 종료를 단정하지 않고, "
-                    "재실/부재 정보는 사용자 주의/알림 맥락으로 자연스럽게 제시"
+                    "구간이 진행 중이므로 원인과 종료를 단정하지 않되, "
+                    "위험 기준과 재실/부재 정보를 현재 확인 필요성 맥락으로 자연스럽게 제시"
                     if has_occupancy
-                    else "구간이 진행 중이므로 원인과 종료를 단정하지 않음"
+                    else "구간이 진행 중이므로 원인과 종료를 단정하지 않고 현재 확인 필요성을 제시"
                 ),
             },
         ]
@@ -706,42 +706,51 @@ def _temperature_segment_llm_prompt(
         sentence_plan = [
             {
                 "role": "checkpoint",
-                "must_use_exact_fields": [
+                "fact_fields_to_preserve": [
                     "phase_label",
                     "time_range",
                     "duration",
                 ],
-                "purpose": "방금 종료된 이상 구간의 시간 범위와 지속 시간을 설명",
+                "purpose": "방금 종료된 이상 구간의 시간 범위와 지속 시간을 완성된 문장으로 설명",
             },
             {
                 "role": "evidence",
-                "must_use_exact_fields": [
+                "fact_fields_to_preserve": [
                     "direction",
                     "observed_temperature",
                     "temperature_deviation",
                     "reference_basis",
                 ],
-                "purpose": "누적된 구간 관측값과 기준 이탈을 요약",
+                "purpose": "누적된 구간 관측값과 기준 이탈을 운영 판단 근거로 자연스럽게 연결",
             },
             {
                 "role": "next_watch",
-                "must_use_exact_fields": ["severity_reason"],
+                "fact_fields_to_preserve": ["severity_reason"],
                 "must_use_guidance": ["occupancy_guidance"] if has_occupancy else [],
                 "purpose": (
                     "이후 정상 복귀 여부를 계속 확인하고, 재실/부재 정보는 "
-                    "사용자 주의/알림 맥락으로 자연스럽게 제시"
+                    "후속 점검 필요성 맥락으로 자연스럽게 제시"
                     if has_occupancy
-                    else "이후 정상 복귀 여부를 계속 확인한다고 표현"
+                    else "이후 정상 복귀 여부를 계속 확인한다고 자연스럽게 표현"
                 ),
             },
         ]
-    copy_fields = [
+    required_fact_fields = [
         "phase_label",
         "time_range",
         "observed_temperature",
         "temperature_deviation",
         "reference_basis",
     ]
+    if body.phase == "end":
+        required_fact_fields.append("duration")
+    detail_floor = (
+        "감지 시점, 관측 온도, 기준 대비 이탈 정도, 위험/주의 기준, "
+        "현재 확인 필요성을 모두 자연스럽게 연결한다."
+        if body.phase == "start"
+        else "구간 시간 범위, 지속 시간, 관측 온도 범위, 최대 이탈, "
+        "정상 복귀와 후속 점검 맥락을 모두 자연스럽게 연결한다."
+    )
     must_include = [
         exact["phase_label"],
         exact["time_range"],
@@ -750,24 +759,30 @@ def _temperature_segment_llm_prompt(
     ]
     must_address = ["재실/부재 사용자 주의 맥락"] if has_occupancy else []
     return {
-        "schema_version": "temperature_realtime_segment_prompt.v4",
+        "schema_version": "temperature_realtime_segment_prompt.v5",
         "system": (
-            "You write a concise Korean real-time operator note for one temperature "
-            "anomaly playback checkpoint. Use only the supplied facts. The playback "
-            "only knows points reached so far. Do not mention unseen future points or "
-            "claim a confirmed root cause. Use occupancy only as user attention/"
-            "notification context, never as a root cause. Do not repeat the same "
-            "occupancy sentence across start and end events."
+            "You write a Korean real-time operator note for one temperature anomaly "
+            "playback checkpoint. Use only the supplied facts, but write like a "
+            "human operator explanation rather than a compressed checklist. Preserve "
+            "the numeric facts, time, phase, and direction, while freely choosing "
+            "natural Korean wording and sentence structure. The playback only knows "
+            "points reached so far. Do not mention unseen future points or claim a "
+            "confirmed root cause. Use occupancy only as user attention/notification "
+            "context, never as a root cause. Do not repeat the same occupancy sentence "
+            "across start and end events."
         ),
         "user": {
             "instruction": (
-                "실시간 탐지 재생 중 현재 도달한 이상온도 이벤트를 1~2문장으로 설명하라. "
-                "facts.narrative_plan 순서대로 현재 체크포인트, 관측 온도, 기준, 이탈 정도를 "
-                "짧게 말하고, 시작 이벤트에서는 종료/원인을 단정하지 말라. "
-                "재실/부재 정보가 있으면 occupancy_guidance의 의미만 반영하고, "
-                "감지와 종료에서 같은 문장을 반복하지 말라. "
-                "숫자, 단위, 시간, 구간, '이상 시작/이상 종료' 표현은 "
-                "exact_output_values 문자열을 그대로 복사하라."
+                "실시간 탐지 재생 중 현재 도달한 이상온도 이벤트를 2~4개의 완성된 "
+                "한국어 문장으로 설명하라. fallback 템플릿을 복사하지 말고, "
+                "facts.narrative_plan의 순서를 참고해 운영자가 바로 이해할 수 있는 "
+                "자연스러운 설명문으로 작성하라. 숫자, 시간, 온도, 방향, 단계는 "
+                "정확히 보존하되 exact_output_values 문구를 그대로 복사할 필요는 없다. "
+                "시작 이벤트에서는 종료/원인을 단정하지 말고, 종료 이벤트에서는 누적 "
+                "구간과 후속 확인 맥락을 분명히 정리하라. 재실/부재 정보가 있으면 "
+                "occupancy_guidance의 의미만 반영하고, 감지와 종료에서 같은 문장을 "
+                "반복하지 말라. '~해야 함' 같은 메모식 종결, 필드명 나열, JSON/Markdown은 "
+                "사용하지 말라."
             ),
             "facts": {
                 "scenario": "temperature_realtime_segment_event",
@@ -775,10 +790,28 @@ def _temperature_segment_llm_prompt(
                     "language": "ko",
                     "audience": "demo_operator",
                     "format": "plain_text",
-                    "length": "1~2 sentences",
+                    "length": "2~4 complete Korean sentences",
+                    "detail_level": "operator_note_not_terse_summary",
                     "timing": "on_demand_playback_checkpoint",
                 },
                 "exact_output_values": prompt_exact,
+                "writing_guidance": {
+                    "autonomy": (
+                        "문장 구성과 표현은 자유롭게 선택하되, 수치와 시간, 방향, "
+                        "단계 의미는 바꾸지 않는다."
+                    ),
+                    "detail_floor": detail_floor,
+                    "style": (
+                        "짧은 키워드 요약이 아니라 관측 사실, 판단 근거, 확인 맥락이 "
+                        "이어지는 운영자 설명문으로 쓴다."
+                    ),
+                    "avoid": [
+                        "전보식 요약",
+                        "'관리해야 함' 같은 명사형/메모형 종결",
+                        "필드명 또는 계약 내용을 그대로 나열",
+                        "fallback 템플릿 문장 그대로 복사",
+                    ],
+                },
                 "narrative_plan": {
                     "goal": phase_purpose,
                     "sentence_order": sentence_plan,
@@ -808,8 +841,16 @@ def _temperature_segment_llm_prompt(
                 ],
             },
             "output_contract": {
-                "tone": "realtime_operator_brief",
-                "must_copy_exact_values": copy_fields,
+                "tone": "realtime_operator_note",
+                "sentence_count": "2~4 complete Korean sentences",
+                "required_fact_fields": required_fact_fields,
+                "may_rephrase_exact_values": True,
+                "writing_guidance": {
+                    "preserve": "numbers, units, time/range, phase, direction, severity meaning",
+                    "autonomy": "choose natural wording; exact string copy is optional",
+                    "minimum_detail": detail_floor,
+                    "avoid_terse_summary": True,
+                },
                 "sentence_plan": sentence_plan,
                 "must_include": must_include,
                 "must_address": must_address,

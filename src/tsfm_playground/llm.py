@@ -119,13 +119,30 @@ def _prompt_text(prompt: dict[str, Any]) -> str:
     output_contract = user.get("output_contract", {})
     must_include = output_contract.get("must_include", [])
     must_not_include = output_contract.get("must_not_include", [])
+    fact_guidance = facts.get("writing_guidance", {}) if isinstance(facts, dict) else {}
+    style_bans = fact_guidance.get("avoid", []) if isinstance(fact_guidance, dict) else []
+    writing_guidance = output_contract.get("writing_guidance")
+    writing_guidance_text = (
+        "Writing guidance:\n"
+        f"{json.dumps(writing_guidance, ensure_ascii=False)}\n\n"
+        if writing_guidance
+        else ""
+    )
+    style_bans_text = (
+        "Style bans:\n"
+        f"{json.dumps(style_bans, ensure_ascii=False)}\n\n"
+        if style_bans
+        else ""
+    )
     return (
         f"{prompt.get('system', '')}\n\n"
         f"Instruction:\n{instruction}\n\n"
         "Write only the final Korean natural-language description. "
         "If facts.narrative_plan exists, use it as the primary writing order. "
         "Do not return JSON, Markdown, code fences, field names, or a copy of the contract.\n\n"
-        "Required points:\n"
+        f"{writing_guidance_text}"
+        f"{style_bans_text}"
+        "Facts to preserve, not copy verbatim:\n"
         f"{json.dumps(must_include, ensure_ascii=False)}\n\n"
         "Forbidden content:\n"
         f"{json.dumps(must_not_include, ensure_ascii=False)}\n\n"

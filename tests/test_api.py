@@ -2517,6 +2517,50 @@ def test_temperature_segment_description_endpoint_streams_realtime_llm_text():
     assert done["llm"]["extra"]["segment_validation"]["status"] == "ok"
 
 
+def test_temperature_segment_description_prompt_allows_natural_rephrasing():
+    from tsfm_playground.app import _temperature_segment_llm_prompt
+    from tsfm_playground.schemas import TemperatureAnomalySegmentDescriptionRequest
+
+    body = TemperatureAnomalySegmentDescriptionRequest(
+        phase="start",
+        series_name="temperature_living",
+        segment={
+            "segment_id": "segment_hot",
+            "start_index": 5,
+            "end_index": 6,
+            "time_range": "08:57",
+            "direction": "rise",
+            "observed_min": 33.0,
+            "observed_max": 33.0,
+            "max_breach_delta_c": 8.2,
+            "severity": "critical",
+            "severity_reason": "위험 기준은 기준 이탈 3.0 °C 이상입니다.",
+        },
+        assessment={"band": {"basis_label": "TSFM 예측 구간"}},
+        occupancy_context={
+            "average_p_occupy": 0.08,
+            "occupied_point_ratio": 0.0,
+            "events": [{"label": "LEAVE_HOME_LAST", "type": "leave"}],
+        },
+    )
+
+    prompt = _temperature_segment_llm_prompt(body)
+    facts = prompt["user"]["facts"]
+    contract = prompt["user"]["output_contract"]
+
+    assert prompt["schema_version"] == "temperature_realtime_segment_prompt.v5"
+    assert "2~4개의 완성된" in prompt["user"]["instruction"]
+    assert "그대로 복사할 필요는 없다" in prompt["user"]["instruction"]
+    assert facts["response_mode"]["length"] == "2~4 complete Korean sentences"
+    assert facts["response_mode"]["detail_level"] == "operator_note_not_terse_summary"
+    assert "전보식 요약" in facts["writing_guidance"]["avoid"]
+    assert "fact_fields_to_preserve" in facts["narrative_plan"]["sentence_order"][0]
+    assert "must_use_exact_fields" not in json.dumps(facts, ensure_ascii=False)
+    assert contract["may_rephrase_exact_values"] is True
+    assert contract["writing_guidance"]["avoid_terse_summary"] is True
+    assert "must_copy_exact_values" not in contract
+
+
 def test_temperature_segment_description_endpoint_accepts_semantic_llm_text():
     from tsfm_playground.llm import LlmResult
 
