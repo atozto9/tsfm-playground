@@ -2134,9 +2134,10 @@ def test_temperature_usecase_compares_range_holdout_to_sliding_context_band(clie
     assert raw["segment_summaries"][0]["max_breach_delta_c"] == 1.7
     assert raw["segment_summaries"][0]["reference_low"] == 21.4
     assert raw["segment_summaries"][0]["reference_high"] == 21.6
-    assert "주의로 표시" in raw["segment_summaries"][0]["severity_reason"]
-    assert "위험 기준은 기준 이탈 3.0 °C 이상" in raw["segment_summaries"][0]["severity_reason"]
-    assert "위험 기준 3.0 °C 미만" in body["raw"]["status_reason"]
+    assert "주의 수준으로 표시" in raw["segment_summaries"][0]["severity_reason"]
+    assert "3.0 °C" not in raw["segment_summaries"][0]["severity_reason"]
+    assert "위험 수준에는 미치지 않습니다" in body["raw"]["status_reason"]
+    assert "3.0 °C" not in body["raw"]["status_reason"]
     assert [event["index"] for event in raw["segments"]] == [5]
     assert [event["index"] for event in raw["point_events"]] == [5, 6]
     prompt = body["raw"]["llm_prompt"]
@@ -2670,6 +2671,8 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     assert facts["occupancy_guidance"]["preferred_sentence"] == (
         "비재실 가능성이 높아 원격 알림 및 실내 상태 점검을 우선적으로 수행합니다."
     )
+    assert facts["exact_output_values"]["severity_summary"] == "위험 수준으로 표시되었습니다."
+    assert "severity_reason" not in facts["exact_output_values"]
     assert facts["occupancy_guidance"]["subject_rule"] == (
         "재실/부재 상태의 주어는 온도 자체가 아니라 이상 구간 또는 당시 실내 상태다."
     )
@@ -2678,9 +2681,118 @@ def test_temperature_segment_description_prompt_allows_natural_rephrasing():
     assert "현재 커서" not in prompt_json
     assert "원격 알림 및 실내 상태 점검" in prompt_json
     assert "다른 시점이나 전체 타임라인" in prompt_json
+    assert "기준 이탈 3.0 °C" not in prompt_json
+    assert "위험 기준은 기준 이탈" not in prompt_json
     assert contract["may_rephrase_exact_values"] is True
     assert contract["writing_guidance"]["avoid_terse_summary"] is True
     assert "must_copy_exact_values" not in contract
+
+
+def test_temperature_segment_description_rejects_threshold_detail():
+    from tsfm_playground.llm import LlmResult
+
+    class ThresholdDetailLlm:
+        def generate(self, _prompt):
+            return LlmResult(
+                status="generated",
+                provider="fake",
+                model_id="threshold-detail",
+                text=(
+                    "08:57에 이상 시작 이벤트가 확인되었습니다. 관측 온도는 33.0 °C이며 "
+                    "TSFM 예측 구간 대비 상승 방향으로 기준보다 최대 8.2 °C 높음입니다. "
+                    "위험 기준은 기준 이탈 3.0 °C 이상입니다."
+                ),
+            )
+
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "fallback_enabled": True,
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_hot",
+            "start_index": 5,
+            "end_index": 5,
+            "time_range": "08:57",
+            "direction": "rise",
+            "observed_min": 33.0,
+            "observed_max": 33.0,
+            "max_breach_delta_c": 8.2,
+            "severity": "critical",
+            "severity_reason": "위험 기준은 기준 이탈 3.0 °C 이상입니다.",
+        },
+        "assessment": {"band": {"basis_label": "TSFM 예측 구간"}},
+    }
+
+    with TestClient(app) as test_client:
+        app.state.llm_manager = ThresholdDetailLlm()
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is True
+    assert "위험 수준으로 표시되었습니다." in body["text_description"]
+    assert "기준 이탈 3.0 °C" not in body["text_description"]
+    assert "위험 기준" not in body["text_description"]
+    validation = body["llm"]["extra"]["segment_validation"]
+    assert validation["status"] == "invalid"
+    assert validation["reason"] == "over_specific_threshold"
+    assert validation["force_fallback"] is True
+
+
+def test_temperature_segment_description_softens_occupied_start_attention():
+    settings = Settings(
+        backend=BackendSettings(name="fake"),
+        forecast=ForecastSettings(horizon=6, quantiles=[0.01, 0.5, 0.99], max_horizon=6),
+        llm=LlmSettings(enabled=True, provider="fake", model_id="fake-qwen"),
+    )
+    app = create_app(settings)
+    payload = {
+        "phase": "start",
+        "series_name": "temperature_living",
+        "segment": {
+            "segment_id": "segment_cold",
+            "start_index": 5,
+            "end_index": 5,
+            "time_range": "00:16",
+            "direction": "drop",
+            "observed_min": 22.8,
+            "observed_max": 22.8,
+            "max_breach_delta_c": 2.0,
+            "severity": "warning",
+            "severity_reason": "TSFM 예측 구간보다 낮은 온도가 감지되었습니다.",
+        },
+        "assessment": {"band": {"basis_label": "TSFM 예측 구간"}},
+        "occupancy_context": {
+            "threshold": 0.5,
+            "start_index": 5,
+            "end_index": 6,
+            "average_p_occupy": 0.94,
+            "occupied_point_ratio": 1.0,
+        },
+    }
+
+    with TestClient(app) as test_client:
+        resp = test_client.post(
+            "/api/usecases/temperature_anomaly/segment-description",
+            json=payload,
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["fallback"] is False
+    assert "사용자 방해를 최소화" in body["text_description"]
+    assert "체감 불편 여부" in body["text_description"]
+    assert "즉시 안내" not in body["text_description"]
+    assert "즉시 알림" not in body["text_description"]
 
 
 def test_temperature_segment_description_prompt_keeps_mixed_occupancy_distinct():
@@ -3814,8 +3926,8 @@ def test_temperature_usecase_llm_uses_paired_occupancy_attention():
     assert facts["occupancy_context"]["events"][0]["label"] == "귀가/재실 전환"
     assert exact["occupancy_state"] == "재실 가능성 높음(평균 재실 확률 96.0%, 재실 판정 100.0%)"
     assert exact["occupancy_attention"] == (
-        "재실 가능성이 높아 사용자가 체감하는 온도 변화와 불편 여부를 "
-        "먼저 확인하도록 안내합니다."
+        "재실 가능성이 높아 사용자 방해를 최소화하면서 체감 온도 변화와 "
+        "불편 여부를 확인하도록 안내합니다."
     )
     assert exact["occupancy_attention"] in body["text_description"]
     assert "occupancy_attention" in facts["copy_verbatim_contract"]["fields"]

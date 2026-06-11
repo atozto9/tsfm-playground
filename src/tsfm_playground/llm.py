@@ -264,6 +264,7 @@ class FakeTextGenerator:
         deviation = exact.get("temperature_deviation", "기준 이탈")
         basis = exact.get("reference_basis", "정상 기준 구간")
         duration = exact.get("duration", "")
+        severity = exact.get("severity_summary", "")
         state_label = guidance.get("state_label")
         if state_label == "비재실 가능성 높음":
             note = (
@@ -276,24 +277,28 @@ class FakeTextGenerator:
             note = (
                 "재실 상태에서 이어진 구간이므로 사용자 불편 여부와 조치 이력을 확인합니다."
                 if exact.get("phase") == "end"
-                else "재실 가능성이 높으므로 사용자의 체감 불편 여부를 함께 확인합니다."
+                else (
+                    "재실 가능성이 높은 시점이므로 사용자 방해를 최소화하면서 "
+                    "체감 불편 여부와 실내 상태를 확인합니다."
+                )
             )
         else:
             note = "재실/부재 정보는 사용자 주의 맥락으로 함께 확인합니다." if guidance else ""
         attention_text = f" {note}" if note else ""
+        severity_text = f" {severity}" if severity else ""
         if exact.get("phase") == "end":
             duration_text = f" {duration} 동안" if duration else ""
             return (
                 f"{time_range}의 이상온도 구간에서 {phase} 이벤트가 확인되었습니다."
                 f"{duration_text} 관측 온도는 {observed}였고 "
                 f"{basis} 대비 {deviation}이 관측되었으며, "
-                "이후 정상 범위 복귀 여부를 이어서 확인합니다."
+                f"이후 정상 범위 복귀 여부를 이어서 확인합니다.{severity_text}"
                 f"{attention_text}"
             )
         return (
             f"{time_range}에 이상온도 구간 {phase} 이벤트가 발생했습니다. "
             f"관측 온도는 {observed}이며 {basis} 대비 {deviation}입니다. "
-            "원인은 단정하지 않고 주변 운전 조건과 센서 상태를 함께 확인합니다."
+            f"원인은 단정하지 않고 주변 운전 조건과 센서 상태를 함께 확인합니다.{severity_text}"
             f"{attention_text}"
         )
 

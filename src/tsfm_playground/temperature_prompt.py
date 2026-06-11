@@ -1103,8 +1103,8 @@ def _occupancy_attention_text(occupancy_context: dict[str, Any] | None) -> str:
     state = str(occupancy_context.get("state") or "mixed")
     if state == "occupied":
         return (
-            "재실 가능성이 높아 사용자가 체감하는 온도 변화와 불편 여부를 "
-            "먼저 확인하도록 안내합니다."
+            "재실 가능성이 높아 사용자 방해를 최소화하면서 체감 온도 변화와 "
+            "불편 여부를 확인하도록 안내합니다."
         )
     if state == "unoccupied":
         return (
@@ -1119,7 +1119,10 @@ def _occupancy_attention_text(occupancy_context: dict[str, Any] | None) -> str:
 def _occupancy_next_step(occupancy_context: dict[str, Any]) -> tuple[str, str]:
     state = str(occupancy_context.get("state") or "mixed")
     if state == "occupied":
-        return ("재실 사용자 확인", "재실 가능성이 높으므로 체감 온도 변화와 불편 여부를 확인한다.")
+        return (
+            "재실 사용자 확인",
+            "재실 가능성이 높으므로 사용자 방해를 최소화하면서 체감 온도 변화와 불편 여부를 확인한다.",
+        )
     if state == "unoccupied":
         return ("부재 상태 알림", "비재실 가능성이 높으므로 원격 알림과 실내 상태를 우선 확인한다.")
     return ("재실 전환 확인", "재실/부재 전환 시점과 온도 이상 시점이 겹치는지 확인한다.")

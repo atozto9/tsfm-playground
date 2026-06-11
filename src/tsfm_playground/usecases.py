@@ -613,17 +613,16 @@ def _temperature_breach_reason(
 ) -> str:
     deviation = _temperature_deviation_reason_text(delta_c, direction)
     status = _temperature_breach_status(breach_score, delta_c=delta_c)
-    critical_rule = f"위험 기준은 기준 이탈 {_TEMPERATURE_CRITICAL_DEVIATION_C:.1f} °C 이상입니다."
     if status == "critical":
         if deviation:
-            return f"{basis_label}보다 {deviation} {critical_rule} 위험으로 표시합니다."
+            return f"{basis_label}보다 {deviation} 위험 수준으로 표시합니다."
         return (
-            f"{basis_label} 밖 이탈 정도가 위험 기준을 만족해 위험으로 표시합니다."
+            f"{basis_label} 밖 이탈 정도가 커 위험 수준으로 표시합니다."
         )
     if deviation:
-        return f"{basis_label}보다 {deviation} 주의로 표시합니다. {critical_rule}"
+        return f"{basis_label}보다 {deviation} 주의 수준으로 표시합니다."
     return (
-        f"{basis_label} 밖으로 벗어났지만 위험 기준보다는 낮아 주의로 표시합니다."
+        f"{basis_label} 밖으로 벗어나 주의 수준으로 표시합니다."
     )
 
 
@@ -666,8 +665,7 @@ def _temperature_metric_status_reason(
             return f"실측 온도가 {basis_label} 경계 밖으로 벗어난 최대 온도 차이입니다."
         return (
             f"실측 온도가 {basis_label} 경계 밖으로 벗어난 최대 온도 차이입니다. "
-            f"현재 최대값은 {max_breach_delta_c:.1f} °C입니다. "
-            f"위험 기준은 {_TEMPERATURE_CRITICAL_DEVIATION_C:.1f} °C 이상입니다."
+            f"현재 최대값은 {max_breach_delta_c:.1f} °C입니다."
         )
     if label == "어노멀리 구간":
         return (
@@ -675,8 +673,7 @@ def _temperature_metric_status_reason(
         )
     return {
         "critical": (
-            f"기준 이탈 온도 {_TEMPERATURE_CRITICAL_DEVIATION_C:.1f} °C 이상이라 "
-            "즉시 확인 대상으로 표시합니다."
+            "기준 이탈 온도가 커 위험 수준의 확인 대상으로 표시합니다."
         ),
         "warning": "주의 기준을 만족해 우선 확인 대상으로 표시합니다.",
         "ok": "현재 기준을 벗어나지 않아 정상으로 표시합니다.",
@@ -712,9 +709,7 @@ def _temperature_response_status_reason(
             )
             return (
                 f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 있고 "
-                f"최대 기준 이탈 온도가 위험 기준 "
-                f"{_TEMPERATURE_CRITICAL_DEVIATION_C:.1f} °C 이상이라 "
-                f"위험으로 분류됩니다{delta_text}."
+                f"최대 기준 이탈 온도가 커 위험으로 분류됩니다{delta_text}."
             )
         return (
             f"{segment_count}개 이상 구간, {point_count}개 이상 시점이 fallback "
@@ -722,8 +717,7 @@ def _temperature_response_status_reason(
         )
     if status == "warning":
         delta_text = (
-            f" 최대 기준 이탈 {max_delta_c:.1f} °C는 위험 기준 "
-            f"{_TEMPERATURE_CRITICAL_DEVIATION_C:.1f} °C 미만입니다."
+            f" 최대 기준 이탈은 {max_delta_c:.1f} °C로 위험 수준에는 미치지 않습니다."
             if max_delta_c is not None
             else ""
         )
