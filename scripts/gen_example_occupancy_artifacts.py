@@ -180,13 +180,13 @@ def _sensor_frame(unix, y_state, door, rng, sensors=None):
     # per-capability base signals - state caps (contact, switch) are clean binary so rising edges
     # land exactly on door rows; analog caps keep their natural variation.
     cap_signals = {
-            "motion": np.clip(occ * 0.7 + door * 0.3 + rng.normal(0, 0.08, n), 0.0, 1.0),
-            "contact": np.clip(door + rng.normal(0, 0.02, n), 0.0, 1.0),
-            "temperature": 21.0 + occ * 1.5 + tod * 2.0 + rng.normal(0, 0.2, n),
-            "power": power,
-            "energy": np.cumsum(power) * STEP_SECONDS / 3600.0,
-            "humidity": 45.0 + occ * 5.0 + rng.normal(0, 1.0, n),
-            "switch": (occ + rng.normal(0, 0.1, n) > 0.6).astype(float),
+        "motion": np.clip(occ * 0.7 + door * 0.3 + rng.normal(0, 0.08, n), 0.0, 1.0),
+        "contact": door,
+        "temperature": 21.0 + occ * 1.5 + tod * 2.0 + rng.normal(0, 0.2, n),
+        "power": power,
+        "energy": np.cumsum(power) * STEP_SECONDS / 3600.0,
+        "humidity": 45.0 + occ * 5.0 + rng.normal(0, 1.0, n),
+        "switch": occ.astype(float),
     }
     cols: dict[str, np.ndarray] = {"timestamp_unix": unix.astype("int64")}
     for s in sensors or SENSORS:
