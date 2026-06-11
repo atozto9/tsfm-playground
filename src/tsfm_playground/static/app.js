@@ -5830,6 +5830,12 @@ function cancelTemperatureRaf() {
   }
 }
 
+function scheduleTemperaturePlaybackTick(pb = state.temperaturePlayback) {
+  if (!pb) return;
+  if (pb.rafId != null) cancelAnimationFrame(pb.rafId);
+  pb.rafId = requestAnimationFrame(temperaturePlaybackTick);
+}
+
 function abortTemperatureSegmentStreams(pb = state.temperaturePlayback) {
   if (!pb?.segmentStreamControllers) return;
   pb.segmentStreamControllers.forEach((controller) => {
@@ -5863,6 +5869,7 @@ function temperaturePlaybackState(response = null) {
       descriptions: {},
       descriptionLog: [],
       segmentStreamControllers: new Set(),
+      resumeAfterSegmentDescriptionKey: "",
       view: selectedTemperatureAnomalyView(),
       panel: null,
       assessment: null,
@@ -5918,6 +5925,7 @@ function teardownTemperaturePlayback() {
   cancelTemperatureRaf();
   if (!state.temperaturePlayback) return;
   state.temperaturePlayback.playing = false;
+  state.temperaturePlayback.resumeAfterSegmentDescriptionKey = "";
   syncTemperaturePlayButton();
 }
 
@@ -5951,7 +5959,7 @@ function initTemperaturePlayback(response, assessment, chart, panel) {
   syncTemperaturePlayButton();
   if (pb.playing && pb.rafId == null) {
     pb.lastTs = window.performance ? performance.now() : 0;
-    pb.rafId = requestAnimationFrame(temperaturePlaybackTick);
+    scheduleTemperaturePlaybackTick(pb);
   }
 }
 
@@ -6031,6 +6039,11 @@ function temperatureSegmentDescriptionRequestBody(trigger) {
   };
 }
 
+function temperatureSegmentDescriptionKey(trigger) {
+  const segment = trigger?.segment || {};
+  return `${trigger?.phase}:${trigger?.segmentId || segment.id}`;
+}
+
 function renderTemperaturePlaybackDescription() {
   const pb = state.temperaturePlayback;
   const host = pb?.panel?.querySelector(".temperature-stream-description");
@@ -6059,12 +6072,28 @@ function renderTemperaturePlaybackDescription() {
   });
 }
 
+function resumeTemperaturePlaybackAfterSegmentDescription(key) {
+  const pb = state.temperaturePlayback;
+  if (!pb || pb.resumeAfterSegmentDescriptionKey !== key) return;
+  pb.resumeAfterSegmentDescriptionKey = "";
+  if (pb.playing || !pb.timeline || pb.timeline.n <= 0 || !pb.panel || isBusy()) return;
+  if (pb.frac >= pb.timeline.n - 1) {
+    syncTemperaturePlayButton();
+    return;
+  }
+  pb.playing = true;
+  pb.lastTs = window.performance ? performance.now() : 0;
+  applyTemperatureFrame();
+  scheduleTemperaturePlaybackTick(pb);
+}
+
 function triggerTemperatureSegmentDescription(trigger) {
   const pb = temperaturePlaybackState();
   const segment = trigger.segment || {};
-  const key = `${trigger.phase}:${trigger.segmentId || segment.id}`;
+  const key = temperatureSegmentDescriptionKey(trigger);
   if (pb.descriptions[key]) {
     renderTemperaturePlaybackDescription();
+    resumeTemperaturePlaybackAfterSegmentDescription(key);
     return;
   }
   const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
@@ -6094,6 +6123,7 @@ function triggerTemperatureSegmentDescription(trigger) {
     entry.llm = data.llm || null;
     setStatus(`이상온도 ${temperatureSegmentPhaseLabel(trigger.phase)} 설명 완료`, "ok");
     renderTemperaturePlaybackDescription();
+    resumeTemperaturePlaybackAfterSegmentDescription(key);
   };
   if (!window.ReadableStream || !window.TextDecoder) {
     api("/api/usecases/temperature_anomaly/segment-description", {
@@ -6108,6 +6138,7 @@ function triggerTemperatureSegmentDescription(trigger) {
         entry.text = `설명 생성 실패: ${err.message}`;
         setStatus(entry.text, "warn");
         renderTemperaturePlaybackDescription();
+        resumeTemperaturePlaybackAfterSegmentDescription(key);
       });
     return;
   }
@@ -6147,6 +6178,7 @@ function triggerTemperatureSegmentDescription(trigger) {
     entry.text = streamedText || `설명 생성 실패: ${err.message}`;
     setStatus(entry.text, "warn");
     renderTemperaturePlaybackDescription();
+    resumeTemperaturePlaybackAfterSegmentDescription(key);
   }).finally(() => {
     if (controller) pb.segmentStreamControllers?.delete(controller);
   });
@@ -6371,6 +6403,7 @@ function maybeTriggerTemperatureCurrentSegmentStart() {
   if (!transition.trigger) return false;
   pb.frac = temperaturePlaybackUtils.offsetForIndex(pb.timeline, transition.snapIndex);
   pb.playing = false;
+  pb.resumeAfterSegmentDescriptionKey = temperatureSegmentDescriptionKey(transition.trigger);
   triggerTemperatureSegmentDescription(transition.trigger);
   applyTemperatureFrame();
   return true;
@@ -6379,6 +6412,7 @@ function maybeTriggerTemperatureCurrentSegmentStart() {
 function toggleTemperaturePlayback() {
   const pb = temperaturePlaybackState();
   if (!pb.timeline || pb.timeline.n <= 0) return;
+  pb.resumeAfterSegmentDescriptionKey = "";
   if (pb.playing) {
     teardownTemperaturePlayback();
     applyTemperatureFrame();
@@ -6393,12 +6427,13 @@ function toggleTemperaturePlayback() {
   pb.playing = true;
   pb.lastTs = window.performance ? performance.now() : 0;
   applyTemperatureFrame();
-  pb.rafId = requestAnimationFrame(temperaturePlaybackTick);
+  scheduleTemperaturePlaybackTick(pb);
 }
 
 function temperaturePlaybackTick(now) {
   const pb = temperaturePlaybackState();
   const TP = temperaturePlaybackUtils;
+  pb.rafId = null;
   if (!pb.playing || !pb.timeline || !TP) return;
   const previousFrame = TP.frameAt(pb.timeline, pb.frac);
   const dt = Math.min(250, now - pb.lastTs);
@@ -6424,12 +6459,13 @@ function temperaturePlaybackTick(now) {
   pb.frac = nextFrac;
   if (transition.trigger) {
     pb.playing = false;
+    pb.resumeAfterSegmentDescriptionKey = temperatureSegmentDescriptionKey(transition.trigger);
     triggerTemperatureSegmentDescription(transition.trigger);
   } else if (pb.frac >= pb.timeline.n - 1) {
     pb.playing = false;
   }
   applyTemperatureFrame();
-  if (pb.playing) pb.rafId = requestAnimationFrame(temperaturePlaybackTick);
+  if (pb.playing) scheduleTemperaturePlaybackTick(pb);
 }
 
 function renderTemperaturePlaybackControls() {
@@ -6453,6 +6489,7 @@ function renderTemperaturePlaybackControls() {
   scrub.setAttribute("aria-label", "온도 이상탐지 재생 위치");
   scrub.addEventListener("input", () => {
     const pb = temperaturePlaybackState();
+    pb.resumeAfterSegmentDescriptionKey = "";
     pb.frac = Number(scrub.value);
     const frame = temperaturePlaybackUtils.frameAt(pb.timeline, pb.frac);
     temperaturePlaybackUtils.syncActiveSegment(pb.eventState, pb.segments, frame.index);

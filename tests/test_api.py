@@ -601,6 +601,13 @@ def test_app_js_embeds_temperature_demo_sources(client):
     assert '"temperature-segment-fallback-enabled",' in resp.text
     assert "abortTemperatureSegmentStreams" in resp.text
     assert "segmentStreamControllers: new Set()" in resp.text
+    assert "function scheduleTemperaturePlaybackTick" in resp.text
+    assert 'resumeAfterSegmentDescriptionKey: ""' in resp.text
+    assert "function temperatureSegmentDescriptionKey(trigger)" in resp.text
+    assert "function resumeTemperaturePlaybackAfterSegmentDescription(key)" in resp.text
+    assert "resumeTemperaturePlaybackAfterSegmentDescription(key);" in resp.text
+    assert "pb.resumeAfterSegmentDescriptionKey = temperatureSegmentDescriptionKey(transition.trigger);" in resp.text
+    assert 'pb.resumeAfterSegmentDescriptionKey = "";' in resp.text
     assert "segment_llm_delta" in resp.text
     assert "segment_llm_done" in resp.text
     assert "temperatureContext: null" in resp.text
