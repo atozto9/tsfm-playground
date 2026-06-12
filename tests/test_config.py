@@ -83,6 +83,7 @@ def test_chronos2_qwen_local_config_enables_lazy_llm():
     assert settings.llm.top_k == 40
     assert settings.llm.repetition_penalty == 1.08
     assert settings.llm.llm_options["task"] == "text-generation"
+    assert "quantization" not in settings.llm.llm_options
     assert "trust_remote_code" not in settings.llm.llm_options
 
 

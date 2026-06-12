@@ -369,6 +369,7 @@ class TransformersTextGenerator:
         self._model: Any = None
         self._kind = "image-text-to-text"
         self._device: str | None = None
+        self._quantization: str | None = None
 
     def load(self, cfg: LlmSettings) -> None:
         _guard_remote_source(cfg)
@@ -378,6 +379,7 @@ class TransformersTextGenerator:
         options = dict(cfg.llm_options)
         self._kind = str(options.pop("task", "image-text-to-text"))
         model_kwargs = dict(options.pop("model_kwargs", {}))
+        self._quantization = _normalize_quantization(options.pop("quantization", None))
         revision = options.pop("revision", model_kwargs.get("revision"))
         trust_remote_code = bool(
             options.pop("trust_remote_code", model_kwargs.pop("trust_remote_code", False))
@@ -410,6 +412,9 @@ class TransformersTextGenerator:
         dtype_name = options.pop("torch_dtype", None)
         if dtype_name:
             model_kwargs["torch_dtype"] = _torch_dtype(torch, str(dtype_name))
+        if self._quantization == "8bit":
+            model_kwargs["quantization_config"] = _bitsandbytes_quantization_config()
+            model_kwargs.setdefault("device_map", "auto")
 
         if self._kind == "text-generation":
             self._tokenizer = AutoTokenizer.from_pretrained(source, **loader_kwargs)
@@ -418,15 +423,20 @@ class TransformersTextGenerator:
             self._processor = AutoProcessor.from_pretrained(source, **loader_kwargs)
             self._model = AutoModelForImageTextToText.from_pretrained(source, **model_kwargs)
 
-        device = _resolve_torch_device(torch, cfg.device)
-        if device:
+        quantized_load = _uses_quantized_loader(model_kwargs)
+        device = None if quantized_load else _resolve_torch_device(torch, cfg.device)
+        if device and not quantized_load:
             self._model.to(device)
-        self._device = device or str(getattr(self._model, "device", "cpu"))
+        self._device = _model_device_label(self._model, device)
         self.source_ref = source
         self._cfg = cfg
 
     def info_extra(self) -> dict[str, Any]:
-        return {"task": self._kind, "device": self._device}
+        return {
+            "task": self._kind,
+            "device": self._device,
+            "quantization": self._quantization or "none",
+        }
 
     def generate(self, prompt: dict[str, Any]) -> str:
         if self._model is None or self._cfg is None:
@@ -593,6 +603,48 @@ def _torch_dtype(torch: Any, name: str) -> Any:
     if not attr or not hasattr(torch, attr):
         raise LlmLoadError(f"Unsupported torch_dtype {name!r}.")
     return getattr(torch, attr)
+
+
+def _normalize_quantization(value: Any) -> str | None:
+    if value in (None, False):
+        return None
+    mode = str(value).strip().lower().replace("_", "-")
+    if mode in {"", "none", "off", "false", "no"}:
+        return None
+    if mode in {"8bit", "8-bit", "int8", "bnb-8bit", "bitsandbytes-8bit"}:
+        return "8bit"
+    raise LlmLoadError(
+        "Unsupported llm_options.quantization. Use '8bit' or omit it / set 'none'."
+    )
+
+
+def _bitsandbytes_quantization_config() -> Any:
+    try:
+        import accelerate  # noqa: F401
+        import bitsandbytes  # noqa: F401
+        from transformers import BitsAndBytesConfig
+    except ImportError as exc:
+        raise LlmLoadError(
+            "llm_options.quantization='8bit' requires bitsandbytes and accelerate "
+            "in the server environment."
+        ) from exc
+    return BitsAndBytesConfig(load_in_8bit=True)
+
+
+def _uses_quantized_loader(model_kwargs: dict[str, Any]) -> bool:
+    return any(
+        key in model_kwargs
+        for key in ("quantization_config", "load_in_8bit", "load_in_4bit")
+    )
+
+
+def _model_device_label(model: Any, fallback: str | None = None) -> str:
+    if fallback:
+        return fallback
+    device_map = getattr(model, "hf_device_map", None)
+    if device_map:
+        return f"device_map={device_map}"
+    return str(getattr(model, "device", "cpu"))
 
 
 def _resolve_torch_device(torch: Any, requested: str | None) -> str | None:

@@ -136,6 +136,25 @@ Qwen 설명 생성은 텍스트만 입력하므로 `text-generation` 경로를 �
 이미 캐시한 서버에서 요청마다 Hugging Face metadata 확인이 느리면 `HF_HUB_OFFLINE=1`을
 설정해 로컬 캐시만 사용한다.
 
+기본 LLM 로딩은 양자화하지 않는다. CUDA 서버에서 메모리를 줄이고 싶으면 같은 환경에
+bitsandbytes/accelerate를 설치한 뒤 config의 `llm_options.quantization`을 켠다.
+
+```bash
+uv pip install bitsandbytes accelerate
+```
+
+```yaml
+llm:
+  llm_options:
+    task: text-generation
+    torch_dtype: auto
+    quantization: 8bit
+```
+
+끄려면 `quantization` 줄을 지우거나 `quantization: none`으로 둔다. 8bit 로딩은
+Transformers의 `BitsAndBytesConfig(load_in_8bit=True)`와 `device_map="auto"`를 사용하며,
+quantized model에는 별도의 `model.to(...)`를 호출하지 않는다.
+
 ### 헬스체크
 
 ```bash

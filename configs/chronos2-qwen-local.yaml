@@ -55,3 +55,5 @@ llm:
   llm_options:
     task: text-generation
     torch_dtype: auto
+    # Default is unquantized. Set to 8bit on CUDA hosts after installing bitsandbytes.
+    # quantization: 8bit

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sys
+import types
+
 from tsfm_playground.config import LlmSettings
 from tsfm_playground.llm import (
     GENERATORS,
@@ -7,6 +10,7 @@ from tsfm_playground.llm import (
     LlmManager,
     LlmResult,
     TransformersTextGenerator,
+    _normalize_quantization,
     _resolve_torch_device,
     apply_llm_description,
 )
@@ -494,6 +498,83 @@ def test_transformers_llm_rejects_unpinned_remote_trust_code_in_model_kwargs():
         assert "commit SHA" in str(exc)
     else:
         raise AssertionError("expected unpinned trust_remote_code to be rejected")
+
+
+def test_transformers_quantization_option_normalizes_off_and_8bit():
+    assert _normalize_quantization(None) is None
+    assert _normalize_quantization(False) is None
+    assert _normalize_quantization("none") is None
+    assert _normalize_quantization("off") is None
+    assert _normalize_quantization("8bit") == "8bit"
+    assert _normalize_quantization("8-bit") == "8bit"
+    assert _normalize_quantization("int8") == "8bit"
+
+    try:
+        _normalize_quantization("4bit")
+    except LlmLoadError as exc:
+        assert "Unsupported llm_options.quantization" in str(exc)
+    else:
+        raise AssertionError("expected unsupported quantization mode to be rejected")
+
+
+def test_transformers_8bit_quantization_uses_bnb_config_and_skips_device_move(monkeypatch):
+    calls = {}
+
+    class FakeBitsAndBytesConfig:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakeTokenizer:
+        @classmethod
+        def from_pretrained(cls, source, **kwargs):
+            calls["tokenizer"] = {"source": source, "kwargs": kwargs}
+            return object()
+
+    class FakeModel:
+        device = "cpu"
+        hf_device_map = {"": 0}
+
+        def to(self, device):
+            calls["to"] = device
+
+    class FakeAutoModelForCausalLM:
+        @classmethod
+        def from_pretrained(cls, source, **kwargs):
+            calls["model"] = {"source": source, "kwargs": kwargs}
+            return FakeModel()
+
+    fake_transformers = types.ModuleType("transformers")
+    fake_transformers.AutoModelForCausalLM = FakeAutoModelForCausalLM
+    fake_transformers.AutoModelForImageTextToText = object
+    fake_transformers.AutoProcessor = object
+    fake_transformers.AutoTokenizer = FakeTokenizer
+    fake_transformers.BitsAndBytesConfig = FakeBitsAndBytesConfig
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
+    monkeypatch.setitem(sys.modules, "accelerate", types.ModuleType("accelerate"))
+    monkeypatch.setitem(sys.modules, "bitsandbytes", types.ModuleType("bitsandbytes"))
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+
+    generator = TransformersTextGenerator()
+    generator.load(
+        LlmSettings(
+            enabled=True,
+            provider="transformers",
+            model_id="qwen-test",
+            device="cuda",
+            llm_options={
+                "task": "text-generation",
+                "torch_dtype": "auto",
+                "quantization": "8bit",
+            },
+        )
+    )
+
+    model_kwargs = calls["model"]["kwargs"]
+    assert model_kwargs["device_map"] == "auto"
+    assert model_kwargs["torch_dtype"] == "auto"
+    assert model_kwargs["quantization_config"].kwargs == {"load_in_8bit": True}
+    assert "to" not in calls
+    assert generator.info_extra()["quantization"] == "8bit"
 
 
 def test_transformers_generation_kwargs_include_sampling_controls():
