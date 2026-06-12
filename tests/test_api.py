@@ -1299,7 +1299,7 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert body["raw"]["bill"]["tier_schedule"][1]["tier"] == "2단계"
     assert body["raw"]["bill"]["tier_schedule"][2]["tier"] == "3단계"
     prompt = body["raw"]["llm_prompt"]
-    assert prompt["schema_version"] == "power_tax_llm_prompt.v4"
+    assert prompt["schema_version"] == "power_tax_llm_prompt.v5"
     facts = prompt["user"]["facts"]
     assert facts["exact_output_values"]["estimated_bill"] == "12,650 원"
     assert facts["exact_output_values"]["billing_month"] == "2026년 6월"
@@ -1319,14 +1319,20 @@ def test_power_tax_usecase_runs_forecast_and_description(client):
     assert facts["progressive_tariff"]["active_tier"] == "1단계"
     assert facts["estimated_bill_krw"]["total"] == 12650
     savings = facts["savings_recommendation"]
-    assert savings["scenario"] == "reduce_projected_month_total_by_5_percent"
-    assert savings["usage_reduction_kwh"] == 3.9
-    assert savings["projected_month_total_after_reduction_kwh"] == 73.1
+    assert savings["scenario"] == "reduce_remaining_month_usage_by_5_percent"
+    assert savings["reduction_scope"] == "remaining_month_usage"
+    assert savings["basis"] == "remaining_month_usage_only_same_tariff_options_as_estimated_bill"
+    assert savings["remaining_month_usage_before_reduction_kwh"] == 27.0
+    assert savings["usage_reduction_kwh"] == 1.4
+    assert savings["remaining_month_usage_after_reduction_kwh"] == 25.6
+    assert savings["projected_month_total_after_reduction_kwh"] == 75.6
     assert savings["estimated_bill_before_reduction_krw"] == 12650
-    assert savings["estimated_bill_after_reduction_krw"] == 12050
-    assert savings["estimated_bill_savings_krw"] == 600
+    assert savings["estimated_bill_after_reduction_krw"] == 12430
+    assert savings["estimated_bill_savings_krw"] == 220
+    assert savings["estimated_bill_savings_percent"] == 1.7
     assert savings["tier_change"] == "same_tier"
     assert savings["tip"] == facts["exact_output_values"]["savings_tip"]
+    assert "남은 기간 예상 사용량" in savings["tip"]
     component_labels = [
         component["label"] for component in facts["estimated_bill_krw"]["components"]
     ]
@@ -1471,13 +1477,17 @@ def test_power_tax_usecase_can_replace_description_with_configured_llm():
 
     assert resp.status_code == 200
     body = resp.json()
-    exact = body["raw"]["llm_prompt"]["user"]["facts"]["exact_output_values"]
+    facts = body["raw"]["llm_prompt"]["user"]["facts"]
+    exact = facts["exact_output_values"]
+    savings = facts["savings_recommendation"]
+    assert savings["reduction_scope"] == "remaining_month_usage"
     assert "월말 예측 전력 사용량" in body["text_description"]
     assert exact["current_cumulative"] in body["text_description"]
     assert exact["projected_month_total"] in body["text_description"]
     assert exact["active_tier"] in body["text_description"]
     assert exact["estimated_bill"] in body["text_description"]
     assert exact["savings_tip"] in body["text_description"]
+    assert "남은 기간 예상 사용량" in body["text_description"]
     assert "화석료" not in body["text_description"]
     assert "전력산업금" not in body["text_description"]
     assert body["raw"]["llm"]["status"] == "generated"

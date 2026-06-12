@@ -6,7 +6,7 @@ from typing import Any
 
 from .power_tariff import calculate_residential_bill, format_krw, format_kwh_label, round_kwh
 
-_SCHEMA_VERSION = "power_tax_llm_prompt.v4"
+_SCHEMA_VERSION = "power_tax_llm_prompt.v5"
 _CHARGE_LABEL_WHITELIST = [
     "기본요금",
     "전력량요금",
@@ -92,6 +92,7 @@ def build_power_llm_prompt(
     }
     savings_recommendation = _savings_recommendation(
         projected_month_kwh=projected_month_kwh,
+        remaining_month_kwh=forecast_to_month_end_kwh,
         bill=bill,
         period=period,
     )
@@ -168,6 +169,10 @@ def build_power_llm_prompt(
             (
                 "forecast_added_until_month_end는 예측 구간 합계이고, "
                 "실제 요금은 projected_month_total 기준 계산값이다."
+            ),
+            (
+                "5% 절감 시나리오는 이미 사용한 current_cumulative가 아니라 "
+                "남은 기간 forecast_added_until_month_end에만 적용한다."
             ),
         ],
     }
@@ -347,13 +352,17 @@ def _operator_next_steps(bill: dict[str, Any], risk_text: str) -> list[dict[str,
 def _savings_recommendation(
     *,
     projected_month_kwh: float,
+    remaining_month_kwh: float,
     bill: dict[str, Any],
     period: dict[str, Any],
 ) -> dict[str, Any]:
     reduction_rate = 0.05
     current_bill_krw = int(bill["estimated_bill_krw"])
-    reduced_projected_kwh = round_kwh(max(0.0, projected_month_kwh * (1.0 - reduction_rate)))
-    reduction_kwh = round_kwh(max(0.0, projected_month_kwh - reduced_projected_kwh))
+    reduction_kwh = round_kwh(max(0.0, remaining_month_kwh * reduction_rate))
+    reduced_projected_kwh = round_kwh(max(0.0, projected_month_kwh - reduction_kwh))
+    reduced_remaining_month_kwh = round_kwh(
+        max(0.0, remaining_month_kwh - reduction_kwh)
+    )
     reduced_bill = calculate_residential_bill(
         reduced_projected_kwh,
         _tariff_options_for_recalculation(bill, period),
@@ -370,14 +379,14 @@ def _savings_recommendation(
     )
     if savings_krw > 0:
         tip = (
-            "절감 권고: 월말까지 사용량을 "
+            "절감 권고: 남은 기간 예상 사용량을 "
             f"5%({format_kwh_label(reduction_kwh)} kWh) 줄이는 시나리오에서는 "
             f"예상 요금이 {format_krw(current_bill_krw)} 원에서 "
             f"{format_krw(reduced_bill_krw)} 원으로 약 {savings_percent}% 낮아질 수 있습니다."
         )
     else:
         tip = (
-            "절감 권고: 월말까지 사용량을 5% 줄이는 시나리오에서도 "
+            "절감 권고: 남은 기간 예상 사용량을 5% 줄이는 시나리오에서도 "
             "계산상 예상 요금 절감 폭은 제한적입니다."
         )
     if tier_change == "lower_tier":
@@ -388,10 +397,13 @@ def _savings_recommendation(
     else:
         tip = f"{tip} 누진 구간은 {bill['active_tier']}로 유지됩니다."
     return {
-        "scenario": "reduce_projected_month_total_by_5_percent",
-        "basis": "same_tariff_options_as_estimated_bill",
+        "scenario": "reduce_remaining_month_usage_by_5_percent",
+        "reduction_scope": "remaining_month_usage",
+        "basis": "remaining_month_usage_only_same_tariff_options_as_estimated_bill",
         "reduction_percent": reduction_rate * 100.0,
+        "remaining_month_usage_before_reduction_kwh": remaining_month_kwh,
         "usage_reduction_kwh": reduction_kwh,
+        "remaining_month_usage_after_reduction_kwh": reduced_remaining_month_kwh,
         "projected_month_total_after_reduction_kwh": reduced_projected_kwh,
         "estimated_bill_before_reduction_krw": current_bill_krw,
         "estimated_bill_after_reduction_krw": reduced_bill_krw,
